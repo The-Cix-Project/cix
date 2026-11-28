@@ -30,6 +30,54 @@
 #
 set -e
 
+# 0 when ELF file $1 carries bytes past the end of everything its own
+# headers describe: an appended payload, which strip would cut off.
+#
+# Measured on gibsson-1, 2026-11-28: Claude Code's native binary is a
+# runtime with the application appended after the ELF. Stripped, the
+# installed copy printed "1.4.4" (the bare runtime) instead of
+# "2.1.326 (Claude Code)", while the package's own install gate, which
+# runs before this policy, had passed. A binary like that is kept whole.
+#
+# The end is the furthest byte any section (other than SHT_NOBITS) or
+# any program segment occupies, or the section header table itself. A
+# normally linked ELF ends exactly at its section header table, so one
+# read of the header settles almost every file and only a longer file
+# gets the per-section walk. od, as above: host byte order, and every
+# ELF this platform builds is little-endian x86-64. Anything that is not
+# ELFCLASS64 is left to the old rule (returns 1).
+cix_elf_has_payload() {
+	local f="$1" class size shoff shentsize shnum phoff phentsize phnum end i at v o s t
+
+	class=$(LC_ALL=C od -An -t u1 -j 4 -N 1 "$f" 2>/dev/null) || return 1
+	test "${class// /}" = 2 || return 1
+	size=$(wc -c < "$f") || return 1
+	phoff=$(LC_ALL=C od -An -t u8 -j 32 -N 8 "$f"); phoff=${phoff// /}
+	shoff=$(LC_ALL=C od -An -t u8 -j 40 -N 8 "$f"); shoff=${shoff// /}
+	# e_phentsize, e_phnum, e_shentsize, e_shnum: four u16 from offset 54.
+	v=$(LC_ALL=C od -An -t u2 -j 54 -N 8 "$f")
+	set -- $v
+	phentsize=$1 phnum=$2 shentsize=$3 shnum=$4
+	end=$((shoff + shnum * shentsize))
+	test "$size" -gt "$end" || return 1
+
+	for ((i = 0; i < shnum; i++)); do
+		at=$((shoff + i * shentsize))
+		t=$(LC_ALL=C od -An -t u4 -j $((at + 4)) -N 4 "$f"); t=${t// /}
+		test "$t" = 8 && continue
+		o=$(LC_ALL=C od -An -t u8 -j $((at + 24)) -N 8 "$f"); o=${o// /}
+		s=$(LC_ALL=C od -An -t u8 -j $((at + 32)) -N 8 "$f"); s=${s// /}
+		test $((o + s)) -gt "$end" && end=$((o + s))
+	done
+	for ((i = 0; i < phnum; i++)); do
+		at=$((phoff + i * phentsize))
+		o=$(LC_ALL=C od -An -t u8 -j $((at + 8)) -N 8 "$f"); o=${o// /}
+		s=$(LC_ALL=C od -An -t u8 -j $((at + 32)) -N 8 "$f"); s=${s// /}
+		test $((o + s)) -gt "$end" && end=$((o + s))
+	done
+	test "$size" -gt "$end"
+}
+
 cix_finalize() {
 	local dest="$1"
 	local elfmagic armagic f base stem magic arsize t compiler_runtimes
@@ -250,12 +298,20 @@ cix_finalize() {
 	# Kernel modules here are unsigned (no CONFIG_MODULE_SIG), so
 	# rewriting them does not invalidate a signature.
 	for f in "${elf_dyn[@]}"; do
+		if cix_elf_has_payload "$f"; then
+			echo "cix: kept $f unstripped: it carries data after the end its ELF headers describe (an appended payload, which strip would cut off)" >&2
+			continue
+		fi
 		if ! strip --strip-unneeded "$f"; then
 			echo "cix: strip --strip-unneeded failed on $f" >&2
 			return 1
 		fi
 	done
 	for f in "${elf_rel[@]}"; do
+		if cix_elf_has_payload "$f"; then
+			echo "cix: kept $f unstripped: it carries data after the end its ELF headers describe (an appended payload, which strip would cut off)" >&2
+			continue
+		fi
 		if ! strip --strip-debug "$f"; then
 			echo "cix: strip --strip-debug failed on $f" >&2
 			return 1

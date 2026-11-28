@@ -125,6 +125,30 @@ static void wr_elf_rel(const char *path)
 	wr_elf_typed(path, ET_REL_TYPE);
 }
 
+/*
+ * A minimal, well-formed ELF64 executable: a 64-byte header whose
+ * section header table (one 64-byte SHT_NULL entry) starts at offset 64,
+ * so everything its headers describe ends at byte 128. `payload` more
+ * bytes follow, as Claude Code's native binary carries its application
+ * after the ELF (measured on gibsson-1, 2026-11-28: stripped, it printed
+ * the bare runtime's version). Little-endian fields at explicit offsets.
+ */
+static void wr_elf64_payload(const char *path, size_t payload)
+{
+	char buf[128 + 256];
+
+	memset(buf, 0, sizeof(buf));
+	memcpy(buf, "\177ELF", 4);
+	buf[4] = 2;    /* ELFCLASS64 */
+	buf[5] = 1;    /* little-endian */
+	buf[16] = ET_EXEC_TYPE;
+	buf[40] = 64;  /* e_shoff = 64 */
+	buf[58] = 64;  /* e_shentsize = 64 */
+	buf[60] = 1;   /* e_shnum = 1 */
+	memset(buf + 128, 'P', payload);
+	wr(path, buf, 128 + payload, 0755);
+}
+
 static void wr_ar(const char *path)
 {
 	char buf[64];
@@ -299,6 +323,12 @@ static void case_classification(const char *root)
 	wr_elf_rel(path);
 	snprintf(path, sizeof(path), "%s/usr/lib/mod.ko", dest);
 	wr_elf_rel(path);
+	/* An ELF with an appended payload is kept whole; the same ELF with
+	 * nothing after its headers' end is stripped as before. */
+	snprintf(path, sizeof(path), "%s/usr/bin/bundled", dest);
+	wr_elf64_payload(path, 200);
+	snprintf(path, sizeof(path), "%s/usr/bin/plain64", dest);
+	wr_elf64_payload(path, 0);
 	/*
 	 * A relocatable object whose name says nothing: Go's race runtime.
 	 * Stripped with --strip-unneeded, as a name-based classifier did, it
@@ -462,6 +492,18 @@ static void case_classification(const char *root)
 	if (log_has(log, "usr/lib/libtcc1.a"))
 		fail("a kept archive was passed to strip -- go-bootstrap ships Go .a "
 		     "files that strip rejects, so kept archives are left alone");
+	if (log_has(log, "usr/bin/bundled"))
+		fail("an ELF carrying data after its headers' end was passed to strip, which "
+		     "cuts the payload off (Claude Code then ran as its bare runtime)");
+	if (!log_has(log, "usr/bin/plain64"))
+		fail("a well-formed ELF64 with nothing after its headers' end was not stripped");
+	{
+		struct stat bst;
+
+		snprintf(path, sizeof(path), "%s/usr/bin/bundled", dest);
+		if (stat(path, &bst) != 0 || bst.st_size != 128 + 200)
+			fail("the ELF with an appended payload did not keep its size");
+	}
 	if (log_has(log, "libc.so.6.link"))
 		fail("a symlink was passed to strip");
 	if (log_has(log, "usr/lib/libc.so\n"))

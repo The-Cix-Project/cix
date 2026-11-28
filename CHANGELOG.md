@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### Finalize keeps an ELF with an appended payload whole
+
+- **Before:** ADR-0251's finalize stripped every ELF in a package. Claude Code's native binary is a runtime with the application appended after the ELF, so `claude-code@2.1.326-2` passed its own install gate (`claude --version`, which runs before finalize) and then, installed, printed `1.4.4`, the bare runtime, instead of `2.1.326 (Claude Code)` (gibsson-1, 2026-11-28).
+- **Now:** before stripping, finalize compares the file's size with the furthest byte its section headers, sections and segments describe. An ELF with data beyond that is kept unstripped, with one line saying so. A normally linked ELF ends at its section header table, so one header read settles almost every file. `test_pkg_finalize` adds an ELF64 with an appended payload (kept whole) beside the same ELF without one (stripped).
+
 ### A registered DNS server answers localhost itself and never forwards it
 
 - **Before:** dnsmasq on dns-1/dns-2 runs with `-h` (no `/etc/hosts`) and forwarded `localhost` upstream like any name. Measured on gibsson-1, 2026-11-28: Quad9 answers it with 127.0.0.1 and Google with NXDOMAIN, so a container with no `/etc/hosts` resolved `localhost` or not depending on which upstream its DNS server last used. The forge's push hook calls `https://localhost:443`, and every push was refused from 15:41 UTC (`pre-receive hook declined`, `Internal Server Connection Error`) while dns-1 was on Google.
