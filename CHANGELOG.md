@@ -8,8 +8,9 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 ### Finalize keeps an ELF with an appended payload whole
 
-- **Before:** ADR-0251's finalize stripped every ELF in a package. Claude Code's native binary is a runtime with the application appended after the ELF, so `claude-code@2.1.326-2` passed its own install gate (`claude --version`, which runs before finalize) and then, installed, printed `1.4.4`, the bare runtime, instead of `2.1.326 (Claude Code)` (gibsson-1, 2026-11-28).
+- **Before:** ADR-0251's finalize stripped every ELF in a package. Claude Code's native binary is a runtime with the application appended after the ELF, so `claude-code@2.1.326-2` passed its own install gate (`claude --version`, which runs before finalize) and then, installed, printed `1.4.4`, the bare runtime, instead of `2.1.326 (Claude Code)` (2026-11-28).
 - **Now:** before stripping, finalize compares the file's size with the furthest byte its section headers, sections and segments describe. An ELF with data beyond that is kept unstripped, with one line saying so. A normally linked ELF ends at its section header table, so one header read settles almost every file. `test_pkg_finalize` adds an ELF64 with an appended payload (kept whole) beside the same ELF without one (stripped).
+- **Correction, measured after release:** the premise about Claude Code was wrong. Rebuilt under 0.2.57-734, `claude-code@2.1.326-3` was still stripped (371,372,712 bytes against the original 371,429,904) and still printed `1.4.4`: its application lies inside the ELF's own extent and is found by fixed file offsets, so this rule does not see it. The rule stands for genuinely appended payloads; Claude Code needs a recipe declaration that a file stays byte-exact (cix-build-system#323).
 
 ### A registered DNS server answers localhost itself and never forwards it
 
