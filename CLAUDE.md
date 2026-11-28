@@ -247,6 +247,10 @@ This was written after a real incident: a kernel was compiled in the dev sandbox
 
 **Foreign images are allowed, and they never touch Cix's distro** (the owner, 2026-11-27: *"we will have debian, alpine and rpm images at some stage ... they will never polute cix and cix's distro"*). A Debian, Alpine or RPM image is a separate, clearly marked kind of image whose content comes from its own repositories, installed by its own package manager from a pinned, signature-checked snapshot that cixd fetches and hands in (apt `file:` repositories, dnf `baseurl=file://`, apk `--repository`). Its packages never enter Cix's package store, its artifact cache, the control-plane root or `cix-recipes`, and this mandate keeps governing everything Cix itself ships. The same shape applies to hibr's catalogue: hibr installs its own tools, from a pinned copy, while the image is built (hibr#649, `catalogue install --from DIR --verified`).
 
+**One named exception: Claude Code** (the owner, 2026-11-28: *"approved"*). Claude Code is proprietary with no source, so `claude-code` carries Anthropic's prebuilt native binary: one pinned version with its sha256 from Anthropic's release manifest, the self-updater off (`DISABLE_AUTOUPDATER=1` in the container), installed only into the `claude` image and run as a non-root user. The recipe lives in the site's own repository, never the public catalogue, because the exception is this site's. It extends to no other prebuilt binary. Finalize keeps such a binary whole: an ELF with data after the end its headers describe is never stripped (0.2.57-734), since stripping made the installed `claude` run as its bare runtime.
+
+**A Rust crate is a declared source** ([ADR-0400](docs/adr/0400-a-crate-is-a-declared-source.md)). A build container is sealed, so a Rust application's recipe declares every crate of its `Cargo.lock` (the `.crate` url and the lock's sha256), and each git dependency as the forge's archive of the pinned commit, then assembles cargo's vendor directory and builds `--offline --locked`. A recipe may declare up to 4096 sources. Never vendor crates outside a Cix host, and never `cargo update` a lock to get past a rust-version: read every crate's declared `rust-version` first (crates.io's API answers it, and a failed lookup is not "none") and wait for the Rust that satisfies it.
+
 ## API-First Mandate (no exceptions)
 
 The REST daemon is the **only** process with direct access to the runtime library (`container.h`) and any other host/network/DNS/PKI primitive. The CLI and the web dashboard are pure REST API clients — they hold no namespace, cgroup, mount, rtnetlink, or filesystem logic of their own, and never link against the runtime library directly. Every capability either surface offers must first exist as a REST endpoint; a CLI or web feature with no corresponding endpoint is not allowed to exist. This applies to every subsystem as it's built (containers, networking, DNS, PKI), not just the ones designed so far.
@@ -496,6 +500,13 @@ Stated by the owner on 2026-09-26, in these words: *"we should never ever have a
 - **A hit is still hashed,** and an entry that fails is removed.
 - **Walked and evicted only by the disk snapshot's child,** within `source_max_bytes`, like the artifact cache (ADR-0377). Never walk or evict it anywhere else.
 
+## A registered DNS server answers localhost itself
+
+**cixd's rendered servers file starts with `server=/localhost/` and its hosts file with `127.0.0.1 localhost` and `::1 localhost`, so the site's DNS answers the localhost zone locally and never forwards it (RFC 6761)** -- 0.2.57-733, #772. Measured on the box, 2026-11-28: with localhost forwarded, Quad9 answered it and Google did not, so a container with no `/etc/hosts` resolved localhost depending on the upstream its DNS server last used, and the forge's push hook (`https://localhost:443`) refused every push.
+
+- **Never let a container's own name for itself depend on an upstream resolver.** The wider fix, a minimal `/etc/hosts` in every container, is #772.
+- **The forwarders are a site choice, both providers kept** (Quad9 and Google, measured 0 loss); a change to them is verified with 20 unique names through dns-1 and dns-2, as lab does.
+
 ## DHCP is served by an ISC dhcpd failover pair
 
 **Every DHCP range is served by registered ISC dhcpd containers: one server, or two forming a failover pair in load-balancing mode. dnsmasq serves DHCP nowhere; it keeps DNS and relaying** -- [ADR-0386](docs/adr/0386-dhcp-is-served-by-an-isc-dhcpd-failover-pair.md), the owner's decisions of 2026-11-20 (*"go ahead with dhcpd, load-balancing"*, *"auto ... don't get cixd involved"*), over Kea (*"too big ... I don't want bulky rubbish"*). dhcpd's maintenance ended in 2022 (4.4.3-P1); a security fix is a patch in the `isc-dhcp` recipe.
@@ -663,6 +674,15 @@ Stated by the owner on 2026-09-26, in these words: *"we should never ever have a
 
 - **The refusal belongs to the request, not to `pkg_install_start()`.** Dependencies, hostbuild, build environments, image-recipe apply and the rolling drain pass images the daemon chose; do not move the check down into them.
 - **A test that installs into its own image creates it first** (`create_image()` in `test_pkg`; the loop in `test_pkg_cache`). An omitted image is `base`, which the daemon creates at boot.
+
+## An image changes through a versioned recipe; a site's hold lives in its own repository
+
+**An image's content changes through a new version of its recipe in git, and rolling alone decides what a live container runs** (the owner, 2026-11-28, after asking why scratch copies were made: *"we should never need to do anything hacky, and we follow best practices"*).
+
+- **No scratch copies of an image, and no pinning a container to an image version.** A pinned version would be a second answer to "what does this container run". A delicate change is rehearsed by the roll itself: roll order (#776), a ready probe that must pass (#774), and ADR-0323's rollback.
+- **The public catalogue holds generic images** (`router` gained pbr as router@1.4.0); a site detail never goes in it.
+- **A site's temporary hold** (e.g. a package pinned during a canary) **lives in the site's own repository**, never the public catalogue (the owner: *"in our own repo, yes"*). The design, to be built after the hibr 560 canary (*"after the canary"*): a hold only narrows an entry the public recipe declares, at a published version; it is the pinned manifest entry the box already understands; one function computes the effective entries and every reader asks it; git-first, like `deployment commit`. Each hold carries a reason and an end date, and **at its end date it shows as overdue on every surface** (*"overdue"*), never lapses silently.
+- Until that exists, a box-side pin on a `recipe=manual` image is a legitimate use of ADR-0320's policy, and every one is recorded in memory with how it ends.
 
 
 ## The control plane upgrades in place (live; first switch 2026-11-07)
