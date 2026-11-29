@@ -194,15 +194,16 @@
  * declares every crate in its Cargo.lock as a source, since a build
  * container is sealed: measured 2026-11-28, vaultwarden's lock names
  * 638 registry crates, tuwunel's 566 plus 25 git dependencies, granian's
- * 185 plus 3. So the ceiling is sized for those, with room, and is a
- * refusal at publish, not a size anything is allocated at.
- *
- * It was 32 until then (16 before #684), because the sources were two
+ * 185 plus 3. 4096 until ADR-0404: Grafana's Go server declares 5,916
+ * module files (1,565 zips, 4,351 go.mod) across its 38-module workspace,
+ * measured 2026-11-29. So the ceiling is sized for that, with room, and
+ * is a refusal at publish, not a size anything is allocated at.
+ * It was 32 before ADR-0400 (16 before #684), because the sources were two
  * fixed arrays inside struct pkg_recipe, which lives on the stack of
  * about 25 functions: 577 bytes a source. They are no longer in the
  * struct: pkg.c's pkg_recipe_source() reads them from the recipe's
  * explain document, through a small cache of heap lists. */
-#define PKG_MAX_SOURCES 4096
+#define PKG_MAX_SOURCES 8192
 
 /*
  * Fallback URLs, pooled across every source of one recipe (#507).

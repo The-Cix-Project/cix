@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A recipe may declare up to 8192 sources (ADR-0404)
+
+- **Before:** ADR-0400 refused a recipe with more than 4096 sources, and `cbs explain` wrote into a 4 MiB buffer. Grafana's Go server needs 5,916 module files (1,565 zips and 4,351 `go.mod`, across a 38-module workspace, measured 2026-11-29), so it could not be one recipe.
+- **Now:** the ceiling is 8192 and the explain buffer is 16 MiB, still allocated per explain and freed after it. A recipe over the ceiling is still refused at publish, before git.
+
 ### A fetch reports every wrong checksum before it fails (#777)
 
 - **Before:** a package job verified its fetched sources one by one and failed at the first mismatch. Finding the hashes of a recipe whose sources are not published as sha256 took one fetch per source. That is about 6,000 fetches for Grafana's npm packages and Go modules.

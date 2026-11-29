@@ -92,9 +92,10 @@ extern char **environ;
  * Cargo.lock as a source (vaultwarden's has 638) explains to roughly
  * 250 bytes a source, which the old 64 KB filled near 200. The buffer
  * is allocated for each explain and freed after it, so the size costs
- * nothing between publishes.
+ * nothing between publishes. 16 MiB since ADR-0404: 8192 sources at
+ * ~250 bytes, plus an operation each to place them, is ~3.3 MB.
  */
-#define PKG_EXPLAIN_MAX (4 * 1024 * 1024)
+#define PKG_EXPLAIN_MAX (16 * 1024 * 1024)
 
 /* Left with headroom under LOGSTORE_MSG_MAX (4096) once the surrounding
  * "pkg %s@%s: build output: " prefix and name/image (up to
