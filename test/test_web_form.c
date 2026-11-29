@@ -202,7 +202,10 @@ static const char *const DOM_SHIM =
     "  createTextNode(t) { return { tag: \"#text\", textContent: t, dataset: {}, children: [] }; },\n"
     "  createElement(tag) {\n"
     "    const el = {\n"
-    "      tag: tag, dataset: {}, children: [], value: \"\",\n"
+    /* `checked` starts false, as a real input's does: an unticked box
+     * reads false, never undefined (ServiceReady.required, ADR-0402,
+     * was the first boolean inside a group a test leaves untouched). */
+    "      tag: tag, dataset: {}, children: [], value: \"\", checked: false,\n"
     "      appendChild(c) { this.children.push(c); },\n"
     /* A list's Remove button takes its row out this way (#592). */
     "      removeChild(c) { this.children.splice(this.children.indexOf(c), 1); },\n"
