@@ -1384,7 +1384,7 @@ int main(void)
 
 		/* #734: explicit sans that leave out the certificate's own
 		 * (qualified) name still get it, first; an entry equal to it
-		 * is not repeated; and seven others plus the name is the most
+		 * is not repeated; and twenty-three others plus the name is the most (eight before #778)
 		 * that fits. */
 		memset(&r, 0, sizeof(r));
 		if (cix_client_request(&client, "POST", "/v1/pki/certs",
@@ -1411,9 +1411,12 @@ int main(void)
 		memset(&r, 0, sizeof(r));
 		if (cix_client_request(&client, "POST", "/v1/pki/certs",
 		                       "{\"name\":\"full734\",\"sans\":[\"a1\",\"a2\",\"a3\",\"a4\",\"a5\","
-		                       "\"a6\",\"a7\",\"a8\"]}",
+		                       "\"a6\",\"a7\",\"a8\",\"a9\",\"a10\",\"a11\",\"a12\",\"a13\",\"a14\","
+		                       "\"a15\",\"a16\",\"a17\",\"a18\",\"a19\",\"a20\",\"a21\",\"a22\","
+		                       "\"a23\",\"a24\"]}",
 		                       &r) != 0 || r.status != 400) {
-			fprintf(stderr, "FAIL: #734 eight others plus the name were not refused: status=%d\n",
+			fprintf(stderr, "FAIL: #734 twenty-four others plus the name were not refused "
+			                "(PKI_MAX_SANS is 24 since #778): status=%d\n",
 			        r.status);
 			ok = 0;
 		}
