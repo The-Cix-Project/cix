@@ -5003,6 +5003,56 @@ int main(void)
 			}
 		}
 
+		/* #777: with BOTH extras wrong, the job still fails once, but
+		 * only after checking every source: its error says there are
+		 * more, and the log carries each computed hash -- so one fetch
+		 * measures a recipe's unknown hashes instead of one per try. */
+		if (write_multisrc_recipe(&client, "multisrcboth", "1.0", ms_tarball, ms_tarball_sha,
+		                           extra1_path,
+		                           "0000000000000000000000000000000000000000000000000000000000000000",
+		                           extra2_path,
+		                           "0000000000000000000000000000000000000000000000000000000000000000") !=
+		    0) {
+			fprintf(stderr, "FAIL: could not write multisrcboth recipe\n");
+			ok = 0;
+		} else {
+			memset(&r, 0, sizeof(r));
+			if (cix_client_request(&client, "POST", "/v1/pkg/install", "{\"name\":\"multisrcboth\"}",
+			                       &r) != 0 ||
+			    r.status != 202) {
+				fprintf(stderr, "FAIL: POST install multisrcboth, status=%d\n", r.status);
+				ok = 0;
+			}
+			cix_response_free(&r);
+			if (poll_pkg_state(&client, "multisrcboth", state, sizeof(state), 30) != 0 ||
+			    strcmp(state, "failed") != 0) {
+				fprintf(stderr, "FAIL: #777 multisrcboth did not fail (state '%s')\n", state);
+				ok = 0;
+			}
+			memset(&r, 0, sizeof(r));
+			if (cix_client_request(&client, "GET", "/v1/pkg/multisrcboth", NULL, &r) != 0 ||
+			    r.body == NULL || strstr(r.body, "checksum mismatch (source 1)") == NULL ||
+			    strstr(r.body, "and more") == NULL) {
+				fprintf(stderr, "FAIL: #777 multisrcboth's error does not name source 1 and "
+				                "say there are more: %.300s\n",
+				        r.body != NULL ? r.body : "(null)");
+				ok = 0;
+			}
+			cix_response_free(&r);
+			memset(&r, 0, sizeof(r));
+			if (cix_client_request(&client, "GET",
+			                       "/v1/system/logs?source=cixd&regex=multisrcboth&tail=20",
+			                       NULL, &r) != 0 ||
+			    r.body == NULL || strstr(r.body, "source 1 hashes to the wrong value") == NULL ||
+			    strstr(r.body, "source 2 hashes to the wrong value") == NULL) {
+				fprintf(stderr, "FAIL: #777 the log does not carry both mismatches with their "
+				                "computed hashes: %.400s\n",
+				        r.body != NULL ? r.body : "(null)");
+				ok = 0;
+			}
+			cix_response_free(&r);
+		}
+
 		/* 15a. #771: forty extras, more than the 32 sources a recipe
 		 * was capped at, the shape of a Rust application declaring its
 		 * crates. It must publish, fetch and verify every source, and

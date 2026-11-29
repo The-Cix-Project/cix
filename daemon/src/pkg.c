@@ -14354,6 +14354,10 @@ int pkg_fetch_completed(int chain_idx, int exit_status, struct container_spec *s
 	 * the recipe's sources at all in that case.
 	 */
 	if (!e->cache_hit) {
+		int mismatches = 0, first_bad = -1;
+		long long first_bad_bytes = 0;
+		char first_bad_hash[PKG_SHA256_MAX + 16], first_bad_declared[PKG_SHA256_MAX];
+
 		for (i = 0; i < recipe.source_count; i++) {
 			char src_path[PATH_MAX];
 			char source_url[PKG_URL_MAX];
@@ -14475,14 +14479,37 @@ int pkg_fetch_completed(int chain_idx, int exit_status, struct container_spec *s
 				 * enough to recognise, and path and url are in the
 				 * log line above, whose address is named exactly.
 				 */
-				pkg_fail(e, job_upgrade, PIPELINE_FETCH,
-				         "checksum mismatch (source %d): %lld bytes hash to %s, recipe declares "
-				         "%.12s... -- path and url: GET /v1/system/logs?source=cixd",
-				         i, (long long)sst.st_size,
-				         sha_out[0] != '\0' ? sha_out : "(unreadable)", source_sha);
-				chain_release(chain_idx);
-				return 0;
+				/*
+				 * Every source is checked before the job fails, each
+				 * mismatch logged in full above, so one fetch of a
+				 * recipe with many unknown hashes reports them all
+				 * instead of one per attempt (#777: Grafana declares
+				 * thousands). The job's own error names the first.
+				 */
+				if (mismatches++ == 0) {
+					first_bad = i;
+					first_bad_bytes = (long long)sst.st_size;
+					snprintf(first_bad_hash, sizeof(first_bad_hash), "%s",
+					         sha_out[0] != '\0' ? sha_out : "(unreadable)");
+					snprintf(first_bad_declared, sizeof(first_bad_declared), "%s",
+					         source_sha);
+				}
+				continue;
 			}
+		}
+		if (mismatches > 0) {
+			if (mismatches > 1)
+				logstore_write("cixd", "error",
+				               "pkg %s@%s: %d of %d sources failed their checksum; each is "
+				               "logged above with its computed hash",
+				               e->name, recipe.version, mismatches, recipe.source_count);
+			pkg_fail(e, job_upgrade, PIPELINE_FETCH,
+			         "checksum mismatch (source %d): %lld bytes hash to %s, recipe declares "
+			         "%.12s...%s -- path and url: GET /v1/system/logs?source=cixd",
+			         first_bad, first_bad_bytes, first_bad_hash, first_bad_declared,
+			         mismatches > 1 ? " (and more: every mismatch is in the log)" : "");
+			chain_release(chain_idx);
+			return 0;
 		}
 	}
 

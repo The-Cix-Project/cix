@@ -6,6 +6,16 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A fetch reports every wrong checksum before it fails (#777)
+
+- **Before:** a package job verified its fetched sources one by one and failed at the first mismatch. Finding the hashes of a recipe whose sources are not published as sha256 took one fetch per source. That is about 6,000 fetches for Grafana's npm packages and Go modules.
+- **Now:** every source is checked before the job fails. Each mismatch is logged in full with its computed hash, as before, and the job's error names the first one and says when there are more. So one fetch measures a whole recipe. `test_pkg` adds a recipe with two wrong extras: one failure, an error saying there are more, and both computed hashes in the log.
+
+### #778 follow-ups: the name-count refusal needs pki_names; a reissue never stages a mismatched pair
+
+- The refusal of a certificate that would need more than 24 names applied to every `pki_issue` definition, so one with very many networks that used to start would be refused at its next start. It now applies only when `pki_names` is present.
+- A reissue keeps the old key as a hard link while it renames the new pair in, and puts it back if the certificate rename fails. If even that fails, the certificate is removed, so that create fails and the next one issues afresh, rather than staging a new key beside the old certificate.
+
 ### A container's certificate may carry extra names, and is reissued when its names change (#778)
 
 - **Before:** `pki_issue` issued a certificate for the container's name, its site-qualified name and its addresses, and nothing else, so a friendly alias pointed at the container by a DNS record (`search.<site>` for SearXNG) failed verification. A certificate, once issued, was kept by every later create of that container even when its names were no longer right: an address that moved left a stale IP SAN, a recorded limit.
