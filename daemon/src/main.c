@@ -40578,8 +40578,6 @@ static void roll_back(struct container_def *def, const char *reason)
 	snprintf(name, sizeof(name), "%s", def->name);
 	snprintf(from, sizeof(from), "%s", def->roll_from);
 	snprintf(to, sizeof(to), "%s", def->roll_to);
-	/* keep_version may be def->roll_from, which the clear below empties. */
-	snprintf(keep, sizeof(keep), "%s", keep_version);
 	root = def->body != NULL ? json_parse(def->body, def->body_len) : NULL;
 	img = root != NULL ? json_as_string(json_object_get(root, "image")) : NULL;
 	snprintf(image, sizeof(image), "%s", img != NULL ? img : "");
