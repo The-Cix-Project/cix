@@ -2462,6 +2462,23 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 66 build tar
 - **#689 live:** 687 ran its first drain at 11:02:26 (`image gc: set aside 3 version(s)`). At 11:10 `cixctl process ls` showed no cixd child but procfuse and the watchdog. A look logs nothing when it finds the drops settled or still pending, so that absence alone cannot tell a working check from one that never ran. Nor does the gap between staging and switching prove it: 9 s at 687 → 688, but 5 s at 686 → 687, on the old code, so a short gap shows only that no check was pending then. What holds the change is `test_blocking_waits` and the code. A `deleted subvolumes were still being freed after 7200 s` line would show the looks ran for two hours without holding anything, and that drops are not settling on .95.
 - **#690 shown live at the next switch.** It acts in the process that *writes* the handover, and 686 wrote this one, so the kernel log again took 2,180 lines at 11:02:26. At the 687 → 688 switch (12:22:12, 687 writing), the kernel log has no line at all from two seconds before to five seconds after.
 
+## Part 383: roll groups roll in declared order with a canary, and a ready probe may be required to pass (#776, #774, ADR-0401, ADR-0402, 0.2.57-735)
+
+**What shipped.**
+- **ADR-0401 (#776):** a roll-group member may declare `roll_order` (0-999, lower first). A member waits while a lower-ordered member's image roll is unconfirmed (pending, or inside its rollback window), so the first member is a canary. The container read carries `roll_order` and `roll_held`, the reason a daemon-chosen restart waits, set through an announcing setter and shown by `cixctl container show` and the dashboard.
+- **Two faults in ADR-0385's promise, fixed with it:**
+  - a member whose roll was already armed restarted onto a version the member before it had just failed on; the gate now asks the bad marks and withdraws a blocked roll;
+  - after an in-place switch, a roll that had not happened was confirmed while the container kept the old version; it is now armed again.
+- **ADR-0402 (#774):** `ready: {..., required: true}` keeps a service not ready past its probe's timeout (reported once, still probed). A command probe now meets the timeout too; before, it was never timed out. `CIXINIT_VERSION` is 5.
+
+**How it was verified.**
+- **Compile probes:** `probe-cix-compile@0.2.57-839` (#776 alone) and `@0.2.57-841` (both) passed the full selftest. 838 failed to compile: a `sed` had put two lines into `roll_back()`. 840 failed `test_web_form`, whose DOM stand-in had no `checked` property, so the new boolean in the ready group read as undefined.
+- **What the tests prove:**
+  - `test_rolling_restart` adds an ordered pair. On a crash-looping version the second member's read says it is held, it never restarts, and its roll is withdrawn. On a healthy version it rolls only after the first member's 10 s rollback window.
+  - `test_cix_init` cases 13-14: a command probe is timed out; a required probe holds its dependent until the file it tests for appears.
+  - `test_cixinit_table` parses the field.
+- **Live:** 0.2.57-735 switched in place at 12:13 UTC on 2026-11-29. 30 containers were running, container reads carried `roll_order` and `roll_held`, and vpn-1 and vpn-2 had dial tone. Applying the fields to the cores and VPN exits is the lab session's, on the owner's go.
+
 ## Part 382: DHCP is served by an ISC dhcpd failover pair (#107, ADR-0386, 0.2.57-707 to -709)
 
 **What shipped.**
