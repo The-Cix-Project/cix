@@ -12099,6 +12099,7 @@ static enum pkg_error start_fetch_for(const char *name, int chain_idx, pid_t *ou
 	char recipe_path[PATH_MAX];
 	struct pkg_entry *e;
 	int i, slot = -1;
+	char kept[PKG_NAME_MAX] = "";
 	int is_upgrade;
 	int cache_hit;
 	struct artifact_want main_want;
@@ -12173,8 +12174,15 @@ static enum pkg_error start_fetch_for(const char *name, int chain_idx, pid_t *ou
 			e = &g_packages[slot];
 		} else {
 			pkg_entry_free_files(e); /* retry after a previous FAILED attempt */
+			/* #770: a kept failed build container that still exists
+			 * outlives the retry's reset; the retry runs in another
+			 * slot, and `pkg resume` finds the tree by this name. */
+			if (e->kept_build_container[0] != '\0' && g_build_container_live_fn != NULL &&
+			    g_build_container_live_fn(e->kept_build_container))
+				snprintf(kept, sizeof(kept), "%s", e->kept_build_container);
 		}
 		memset(e, 0, sizeof(*e));
+		snprintf(e->kept_build_container, sizeof(e->kept_build_container), "%s", kept);
 		e->in_use = 1;
 		strncpy(e->name, recipe.name, sizeof(e->name) - 1);
 		strncpy(e->image, g_chains[chain_idx].image, sizeof(e->image) - 1);
@@ -12220,8 +12228,10 @@ static enum pkg_error start_fetch_for(const char *name, int chain_idx, pid_t *ou
 	 * failed build container's name is no longer this entry's story --
 	 * unless that container still exists (#770): this attempt runs in
 	 * another slot (chain_alloc() skips a kept one), and the kept name is
-	 * how `pkg resume` finds the tree. The memset() above already clears
-	 * it for the fresh-slot case; this covers the upgrade-reuse case. */
+	 * how `pkg resume` finds the tree. The reset above carries it across
+	 * a retry of a FAILED entry (probes 848 and 849 failed test_pkg's
+	 * #770 case while it did not); this covers an installed entry's
+	 * upgrade. */
 	if (e->kept_build_container[0] != '\0' &&
 	    (g_build_container_live_fn == NULL ||
 	     !g_build_container_live_fn(e->kept_build_container)))
