@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A package build has no address-space limit beneath its cgroup (cbs#324)
+
+- **Before:** CBS gave every recipe command an 8 GiB `RLIMIT_AS`. Grafana's front end died with V8's `Committing semi space failed` at VmSize 8.0 GiB while using 0.9 GiB of memory, because V8 reserves about 10 GiB of address space for each WebAssembly memory, and yarn runs libzip as WebAssembly.
+- **Now:** cixd passes `--limit-address-space-mb 0` to `cbs build` (CBS v0.1.136). A build's memory stays bounded by its cgroup: the shared build budget, raised to a recipe's declared `resources { memory }` within the operator's ceiling. The test floor's cbs moves to v0.1.138-2, because an older engine refuses the option.
+
 ### Finalize leaves a recipe's verbatim files as built (cbs#323)
 
 - **Before:** the finalize policy stripped every ELF a package staged. Claude Code's binary finds its embedded application by fixed file offsets, so the stripped copy ran as the bare runtime (`1.4.4`). 0.2.57-734's appended-payload rule could not see it, because the application sits inside the ELF's own extent.

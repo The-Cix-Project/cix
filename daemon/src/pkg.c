@@ -5163,6 +5163,16 @@ static int prepare_artifact_dir(const char *tree)
  * is what the install takes (ADR-0367). In the build container, after
  * the build, so it costs no step of its own on the daemon's side; under
  * `set -e`, so a build whose artifact cannot be read fails as a build.
+ *
+ * `--limit-address-space-mb 0` (cbs v0.1.136, cix-build-system#324): no
+ * address-space limit on recipe commands. A build's memory is bounded by
+ * its cgroup (the shared build budget, raised to a recipe's declared
+ * resources { memory }); cbs's own 8 GiB RLIMIT_AS beneath it is the
+ * stricter limit for any runtime that reserves address space. Measured on
+ * Grafana's front end, 2026-11-29: node at VmSize 8.0 GiB, RSS 0.9 GiB,
+ * then V8 "Committing semi space failed" (each WebAssembly memory reserves
+ * about 10 GiB). Needs the build engine and the test floor at v0.1.136 or later (both are
+ * v0.1.138).
  */
 static void pkg_cbs_build_command(int chain_idx, struct pkg_entry *e, const char *version,
                                   unsigned declared_phases)
@@ -5174,7 +5184,7 @@ static void pkg_cbs_build_command(int chain_idx, struct pkg_entry *e, const char
 	snprintf(e->build_argv_cmd, sizeof(e->build_argv_cmd),
 	         "set -e; cbs build /build/recipe.cbs --arch %s --staged %s --cache %s "
 	         "--output-dir %s --finalize-command /build/finalize.sh --events human "
-	         "--events-file %s%s; cbs extract /%s --into %s",
+	         "--limit-address-space-mb 0 --events-file %s%s; cbs extract /%s --into %s",
 	         pkg_host_arch(), PKG_CBS_WORKSPACE, PKG_CBS_CACHE_DIR, PKG_CBS_ARTIFACT_DIR,
 	         PKG_CBS_EVENTS,
 	         g_chains[chain_idx].hostbuild_extra_config_symbols[0] != '\0'
