@@ -5496,6 +5496,9 @@ function renderContainerDetail(name) {
 	if (c.restart_refused)
 		fields.appendChild(fieldBlock("Restart refused",
 		    c.restart_refused + " — retried at most every 30 s until it succeeds, or until it is stopped or deleted"));
+	/* ADR-0401: a daemon-chosen restart waiting on its roll group. */
+	if (c.roll_held)
+		fields.appendChild(fieldBlock("Restart held", c.roll_held));
 	/* The image links to its own page (#592): an image is a Software
 	 * subject with no tree leaf of its own, so the container that runs
 	 * it is the natural way in, and this was plain text. */

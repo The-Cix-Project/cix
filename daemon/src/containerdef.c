@@ -237,6 +237,29 @@ int containerdef_set_restart_refused(const char *name, const char *why)
 }
 
 /*
+ * ADR-0401. Why a daemon-chosen restart of this container is held. In
+ * memory only: the gate asks again every few seconds while the restart
+ * is due, so the next process re-establishes it. Announces only on a
+ * change (ADR-0339), so a hold re-asked every five seconds is one
+ * announcement, not one per check.
+ */
+int containerdef_set_roll_held(const char *name, const char *why)
+{
+	struct container_def *d = containerdef_find(name);
+	char next[sizeof(d->roll_held)];
+
+	if (d == NULL)
+		return 0;
+	snprintf(next, sizeof(next), "%s", why != NULL ? why : "");
+	if (strcmp(next, d->roll_held) == 0)
+		return 0;
+	snprintf(d->roll_held, sizeof(d->roll_held), "%s", next);
+	events_announce(EV_listContainers);
+	events_announce(EV_getContainer);
+	return 1;
+}
+
+/*
  * ADR-0270: a waiting definition has just been created for real.
  *
  * Clears the wait and writes the policy fields deployment_mark_pending()
@@ -438,6 +461,16 @@ void containerdef_write_json_labels(const struct json_value *root, struct json_w
 		else
 			jw_null(w);
 	}
+	/* ADR-0401: an integer the create validated, read here as stored. */
+	{
+		const struct json_value *jo = root != NULL ? json_object_get(root, "roll_order") : NULL;
+
+		jw_key(w, "roll_order");
+		if (jo != NULL && jo->type == JSON_NUMBER)
+			jw_int(w, (int)json_as_number(jo));
+		else
+			jw_null(w);
+	}
 }
 
 void containerdef_write_json_volumes(const struct json_value *root, struct json_writer *w)
@@ -503,6 +536,8 @@ static void write_stopped_def_json_one(struct container_def *d, struct json_writ
 	/* ADR-0346: why its last automatic create was refused, "" if none. */
 	jw_key(w, "restart_refused");
 	jw_str(w, d->restart_refused);
+	jw_key(w, "roll_held"); /* ADR-0401 */
+	jw_str(w, d->roll_held);
 	jw_key(w, "paused");
 	jw_bool(w, 0);
 	jw_key(w, "pid");

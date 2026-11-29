@@ -15457,6 +15457,8 @@ static const char *container_body_unknown_key(const struct json_value *root)
 		"follow_rolling_jitter_seconds", "depends_on", "memory_max", "memory_swap_max",
 		/* ADR-0385: never restarted together with its group by the daemon. */
 		"roll_group",
+		/* ADR-0401: its place in its roll group's image rolls. */
+		"roll_order",
 		/* ADR-0399: where the container is shown; changes nothing that runs. */
 		"category",
 		"cpu_max", "pids_max", "cpuset_cpus", "disk_quota_bytes", "ldap_client",
@@ -17102,6 +17104,22 @@ static int container_roll_group_ok(const struct json_value *jrg)
 	return 1;
 }
 
+/* ADR-0401: an integer 0-999; absent is fine. Asked by the create and by
+ * a re-apply that stores a body with no restart, like roll_group. */
+#define CONTAINER_ROLL_ORDER_RULE "roll_order must be an integer from 0 to 999 (ADR-0401)"
+
+static int container_roll_order_ok(const struct json_value *jro)
+{
+	double v;
+
+	if (jro == NULL)
+		return 1;
+	if (jro->type != JSON_NUMBER)
+		return 0;
+	v = json_as_number(jro);
+	return v >= 0 && v <= 999 && v == (double)(int)v;
+}
+
 static int container_category_ok(const struct json_value *jcat)
 {
 	const char *cat = json_as_string(jcat);
@@ -17135,19 +17153,21 @@ static int container_category_ok(const struct json_value *jcat)
  * reader takes from the stored body when it uses them, so storing b is
  * the whole change and nothing needs restarting. A field is listed here
  * only when nothing derived from it is held anywhere but the stored
- * body: roll_group_of() parses it at each use, and the container reads
- * write both through containerdef_write_json_labels(). a, the new body,
- * has a category and roll group the create would accept.
+ * body: roll_group_of() and roll_order_of() parse them at each use, and
+ * the container reads write all three through
+ * containerdef_write_json_labels(). a, the new body, has a category,
+ * roll group and roll order the create would accept.
  */
 static int bodies_equal_but_live(const struct json_value *a, const struct json_value *b)
 {
-	static const char *const live[] = { "roll_group", "category" };
+	static const char *const live[] = { "roll_group", "category", "roll_order" };
 	const struct json_value *objs[2] = { a, b };
 	size_t i, k, o;
 
 	if (a == NULL || b == NULL || a->type != JSON_OBJECT || b->type != JSON_OBJECT ||
 	    !container_category_ok(json_object_get(a, "category")) ||
-	    !container_roll_group_ok(json_object_get(a, "roll_group")))
+	    !container_roll_group_ok(json_object_get(a, "roll_group")) ||
+	    !container_roll_order_ok(json_object_get(a, "roll_order")))
 		return 0;
 	/* Every key of each that is not live has an equal value in the other. */
 	for (o = 0; o < 2; o++) {
@@ -17516,6 +17536,12 @@ static int create_container_from_body(const char *body, size_t body_len,
 		json_free(root);
 		snprintf(err_msg, err_msg_size,
 		         "roll_group must be 1-63 characters of letters, digits, '_' or '-'");
+		return 400;
+	}
+	/* ADR-0401: read from the body by roll_order_of() at the gate. */
+	if (!container_roll_order_ok(json_object_get(root, "roll_order"))) {
+		json_free(root);
+		snprintf(err_msg, err_msg_size, CONTAINER_ROLL_ORDER_RULE);
 		return 400;
 	}
 
@@ -24239,13 +24265,15 @@ static void deployment_replace(int fd, const char *name, struct container_def *d
 	 * anything is stored, rather than leaving the container down at its
 	 * next start. */
 	if (proot != NULL && (!container_category_ok(json_object_get(proot, "category")) ||
-	                      !container_roll_group_ok(json_object_get(proot, "roll_group")))) {
+	                      !container_roll_group_ok(json_object_get(proot, "roll_group")) ||
+	                      !container_roll_order_ok(json_object_get(proot, "roll_order")))) {
 		json_free(proot);
 		json_free(oroot);
 		jw_free(&w);
 		respond_error(fd, 400, "Bad Request",
 		              CONTAINER_CATEGORY_RULE "; roll_group must be 1-63 characters of letters, "
-		                                      "digits, '_' or '-' -- nothing was changed");
+		                                      "digits, '_' or '-'; " CONTAINER_ROLL_ORDER_RULE
+		                                      " -- nothing was changed");
 		return;
 	}
 
@@ -26191,6 +26219,8 @@ static void arm_rolling_restart_timer(const char *name, int delay_seconds);
 static void arm_roll_watch_timer(const char *name, int delay_seconds);
 static void handle_roll_watch_timer_event(struct conn *cc);
 static void roll_back(struct container_def *def, const char *reason);
+static int image_version_blocked(const char *image, const char *version, char *why,
+                                 size_t why_size);
 static void start_roll_watch(const char *name);
 static int rolling_jitter_seconds(int window);
 
@@ -40006,23 +40036,54 @@ static int roll_group_of(const struct container_def *def, char *out, size_t out_
 }
 
 /*
- * 1, naming the peer, when another member of def's group is not running
- * and ready, or is stopping. A member an operator stopped, and one with
- * restart "no" that is not running, will not come back by themselves
- * and do not hold the group.
+ * ADR-0401: this member's roll_order, or -1 when it declares none. Read
+ * from the body at each use, like roll_group, so a re-apply changes it
+ * with no restart.
  */
-static int roll_group_peer_busy(const struct container_def *def, char *peer, size_t peer_size)
+static int roll_order_of(const struct container_def *def)
+{
+	struct json_value *root;
+	const struct json_value *jo;
+	int order = -1;
+
+	if (def == NULL || def->body == NULL)
+		return -1;
+	root = json_parse(def->body, def->body_len);
+	if (root == NULL)
+		return -1;
+	jo = json_object_get(root, "roll_order");
+	if (jo != NULL && jo->type == JSON_NUMBER)
+		order = (int)json_as_number(jo);
+	json_free(root);
+	return order;
+}
+
+/*
+ * 1, with the reason in why, when def's restart must wait for its roll
+ * group:
+ *
+ * - ADR-0385: another member is not running and ready, or is stopping;
+ * - ADR-0401: def is being rolled (roll_to is set), and a member with a
+ *   lower roll_order has a roll that is not yet confirmed -- pending, or
+ *   inside its rollback window -- so the first member is a canary.
+ *
+ * A member an operator stopped, and one with restart "no" that is not
+ * running, will not come back by themselves and hold neither.
+ */
+static int roll_group_hold(const struct container_def *def, char *why, size_t why_size)
 {
 	static char names[CONTAINERDEF_MAX][REGISTRY_NAME_MAX];
 	char group[ROLL_GROUP_MAX], other[ROLL_GROUP_MAX];
-	int n, i;
+	int n, i, order;
 
 	if (!roll_group_of(def, group, sizeof(group)))
 		return 0;
+	order = def->roll_to[0] != '\0' ? roll_order_of(def) : -1;
 	n = containerdef_list_names(names, CONTAINERDEF_MAX);
 	for (i = 0; i < n; i++) {
 		struct container_def *od;
 		struct registry_entry *e;
+		int peer_order;
 
 		if (strcmp(names[i], def->name) == 0)
 			continue;
@@ -40031,35 +40092,73 @@ static int roll_group_peer_busy(const struct container_def *def, char *peer, siz
 		    strcmp(other, group) != 0)
 			continue;
 		e = registry_find(names[i]);
-		if (e != NULL && e->running && e->ready && e->teardown_kind == REGISTRY_TEARDOWN_NONE)
-			continue;
 		if ((e == NULL || !e->running) && strcmp(od->restart_policy, "no") == 0)
 			continue;
-		snprintf(peer, peer_size, "%s", names[i]);
-		return 1;
+		if (e == NULL || !e->running || !e->ready || e->teardown_kind != REGISTRY_TEARDOWN_NONE) {
+			snprintf(why, why_size, "%s, in its roll group, is not running and ready (ADR-0385)",
+			         names[i]);
+			return 1;
+		}
+		if (order < 0 || od->roll_to[0] == '\0')
+			continue;
+		peer_order = roll_order_of(od);
+		if (peer_order >= 0 && peer_order < order) {
+			snprintf(why, why_size,
+			         "%s rolls first (roll_order %d before %d) and its roll to image version "
+			         "%.12s is not confirmed yet (ADR-0401)",
+			         names[i], peer_order, order, od->roll_to);
+			return 1;
+		}
 	}
 	return 0;
 }
 
-/* Which members are waiting, so each wait is said once, not every
- * recheck. */
-static char g_roll_group_waiting[CONTAINERDEF_MAX][REGISTRY_NAME_MAX];
-
-static int roll_group_waiting_slot(const char *name, int claim)
+/*
+ * ADR-0401 decision 4: 1 when def is being rolled onto an image version
+ * that now carries a package marked bad -- typically because the member
+ * of its roll group that went first failed on it. The roll is withdrawn:
+ * the definition is re-pinned to keep_version (the version it runs, or
+ * the one it ran before the roll when it is down), its roll record is
+ * cleared, and nothing restarts onto the marked version.
+ *
+ * The rolling pass only patches a pin when the version is not blocked
+ * (ADR-0323 answer 4), but the pass patches every follower and arms
+ * every timer at once. A mark that arrives after the pass, while this
+ * timer waits for the group, is only seen here.
+ */
+static int roll_withdraw_if_blocked(struct container_def *def, const char *keep_version)
 {
-	int i, free_slot = -1;
+	char image[PKGBAD_NAME_MAX], to[72], keep[72], why[PKGBAD_NAME_MAX + PKGBAD_VERSION_MAX + 32];
+	struct json_value *root;
+	const char *img;
 
-	for (i = 0; i < CONTAINERDEF_MAX; i++) {
-		if (strcmp(g_roll_group_waiting[i], name) == 0)
-			return i;
-		if (free_slot < 0 && g_roll_group_waiting[i][0] == '\0')
-			free_slot = i;
+	if (def->roll_to[0] == '\0' || keep_version == NULL || keep_version[0] == '\0')
+		return 0;
+	root = def->body != NULL ? json_parse(def->body, def->body_len) : NULL;
+	img = root != NULL ? json_as_string(json_object_get(root, "image")) : NULL;
+	snprintf(image, sizeof(image), "%s", img != NULL ? img : "");
+	json_free(root);
+	if (image[0] == '\0' || !image_version_blocked(image, def->roll_to, why, sizeof(why)))
+		return 0;
+	snprintf(to, sizeof(to), "%s", def->roll_to);
+	/* keep_version may be def->roll_from, which the clear below empties. */
+	snprintf(keep, sizeof(keep), "%s", keep_version);
+	containerdef_clear_roll(def->name);
+	containerdef_set_roll_held(def->name, "");
+	/* The rolling pass then skips this version without saying so again. */
+	snprintf(def->roll_skipped, sizeof(def->roll_skipped), "%s", to);
+	if (containerdef_patch_image_version(def->name, keep) != 0) {
+		logstore_write("cixd", "error",
+		               "%s: withdrawing the roll to image version %.12s failed: the definition "
+		               "could not be re-pinned to %.12s",
+		               def->name, to, keep);
+		return 1;
 	}
-	if (claim && free_slot >= 0) {
-		snprintf(g_roll_group_waiting[free_slot], REGISTRY_NAME_MAX, "%s", name);
-		return -2; /* newly waiting */
-	}
-	return -1;
+	logstore_write("cixd", "warn",
+	               "%s: roll to image version %.12s withdrawn: it carries %s, marked bad; stays on "
+	               "%.12s (ADR-0401)",
+	               def->name, to, why, keep);
+	return 1;
 }
 
 static void handle_rolling_restart_timer_event(struct conn *cc)
@@ -40113,36 +40212,46 @@ static void handle_rolling_restart_timer_event(struct conn *cc)
 		 * container stopped and never replay it.
 		 */
 		if (live != NULL && live->running) {
-			char peer[REGISTRY_NAME_MAX];
-			int slot;
+			char why[sizeof(def->roll_held)];
 
 			/*
-			 * ADR-0385: not while another member of its roll group
-			 * is down or going down. Asked again shortly, and said
-			 * once. Only here, where a running container would be
-			 * taken down: one already down is only being brought
-			 * back.
+			 * ADR-0401 decision 4: never onto a version marked bad
+			 * since the rolling pass patched the pin -- the roll is
+			 * withdrawn and the running container is left alone.
 			 */
-			if (roll_group_peer_busy(def, peer, sizeof(peer))) {
-				if (roll_group_waiting_slot(def->name, 1) == -2)
-					logstore_write_container(def->name, "info",
-					                         "restart waits: %s, in its roll group, is not "
-					                         "running and ready (ADR-0385)",
-					                         peer);
+			if (roll_withdraw_if_blocked(def, live->image_version)) {
+				free(cc);
+				return;
+			}
+			/*
+			 * ADR-0385, ADR-0401: not while another member of its
+			 * roll group is down or going down, nor while a member
+			 * that rolls first has its roll unconfirmed. Asked again
+			 * shortly; the reason is the container's roll_held, said
+			 * in the log when it changes. Only here, where a running
+			 * container would be taken down: one already down is
+			 * only being brought back.
+			 */
+			if (roll_group_hold(def, why, sizeof(why))) {
+				if (containerdef_set_roll_held(def->name, why))
+					logstore_write_container(def->name, "info", "restart waits: %s", why);
 				arm_rolling_restart_timer(def->name, ROLL_GROUP_RECHECK_SECONDS);
 				free(cc);
 				return;
 			}
-			slot = roll_group_waiting_slot(def->name, 0);
-			if (slot >= 0) {
-				g_roll_group_waiting[slot][0] = '\0';
+			if (containerdef_set_roll_held(def->name, ""))
 				logstore_write_container(def->name, "info",
-				                         "its roll group is ready: restarting (ADR-0385)");
-			}
+				                         "nothing in its roll group holds it now: restarting "
+				                         "(ADR-0385)");
 			begin_container_stop(live, REGISTRY_TEARDOWN_RESTART);
 			free(cc);
 			return;
 		}
+		/*
+		 * Down already: brought back, but not onto a version marked bad
+		 * (ADR-0401 decision 4) -- onto the one it ran before the roll.
+		 */
+		roll_withdraw_if_blocked(def, def->roll_from);
 		if (live != NULL) {
 			/*
 			 * Exited but still registered -- no stop needed, just the
@@ -40469,6 +40578,8 @@ static void roll_back(struct container_def *def, const char *reason)
 	snprintf(name, sizeof(name), "%s", def->name);
 	snprintf(from, sizeof(from), "%s", def->roll_from);
 	snprintf(to, sizeof(to), "%s", def->roll_to);
+	/* keep_version may be def->roll_from, which the clear below empties. */
+	snprintf(keep, sizeof(keep), "%s", keep_version);
 	root = def->body != NULL ? json_parse(def->body, def->body_len) : NULL;
 	img = root != NULL ? json_as_string(json_object_get(root, "image")) : NULL;
 	snprintf(image, sizeof(image), "%s", img != NULL ? img : "");
@@ -40608,9 +40719,28 @@ static void rearm_roll_watches(void)
 
 		if (def == NULL || def->roll_to[0] == '\0')
 			continue;
-		if (def->roll_deadline == 0)
+		if (def->roll_deadline == 0) {
+			struct registry_entry *live = registry_find(def->name);
+
+			/*
+			 * ADR-0401 decision 6: after an in-place switch
+			 * (ADR-0375) a container keeps running the version it
+			 * had. One whose roll had not happened yet is still on
+			 * the old version, and starting its window would
+			 * confirm a roll that never ran. Its restart is armed
+			 * again instead, and passes the gate like any other.
+			 */
+			if (live != NULL && live->running &&
+			    strcmp(live->image_version, def->roll_to) != 0) {
+				logstore_write("cixd", "info",
+				               "%s: its roll to image version %.12s had not happened when "
+				               "this cixd started; restart armed again (ADR-0401)",
+				               def->name, def->roll_to);
+				arm_rolling_restart_timer(def->name, 0);
+				continue;
+			}
 			start_roll_watch(def->name);
-		else
+		} else
 			arm_roll_watch_timer(def->name, def->roll_deadline > now
 			                                    ? (int)(def->roll_deadline - now)
 			                                    : 0);

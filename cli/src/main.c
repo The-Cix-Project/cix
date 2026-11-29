@@ -1120,6 +1120,13 @@ static void fmt_container_line(const struct json_value *v)
 			printf("%-20s waiting for image %s to be built\n", "", awaiting);
 		if (refused != NULL && refused[0] != '\0')
 			printf("%-20s restart refused: %s -- retried at most every 30 s\n", "", refused);
+		/* ADR-0401: a daemon-chosen restart held for its roll group. */
+		{
+			const char *held = json_str_field(v, "roll_held");
+
+			if (held != NULL && held[0] != '\0')
+				printf("%-20s restart held: %s\n", "", held);
+		}
 	}
 }
 

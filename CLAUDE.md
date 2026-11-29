@@ -548,6 +548,9 @@ Stated by the owner on 2026-09-26, in these words: *"we should never ever have a
 - **One gate, in `handle_rolling_restart_timer_event()`**, where every daemon-chosen restart passes. Never add a restart path that takes a running container down without going through it.
 - **A member that is down holds the group;** an operator-stopped member, or a `restart: "no"` one that is not running, does not. Operator actions are not held.
 - **On .95:** cr-1/cr-2 are `cores`, dns-1/dns-2 are `dns`. Adding the field recreates the container, so do one member at a time.
+- **A group rolls in declared order, and its first member is the canary** ([ADR-0401](docs/adr/0401-a-roll-group-rolls-in-declared-order-and-its-first-member-is-the-canary.md), #776). `roll_order` (0-999, lower first, a live field): a member waits while a lower-ordered member's image roll is unconfirmed, pending or inside its rollback window. Order is only as good as each member's ready probe.
+- **The gate withdraws a roll onto a version marked bad** before restarting anyone, whatever the order. A mark can arrive after the rolling pass armed every timer, so never rely on the pass alone to keep a member off a bad version.
+- **A held restart is `roll_held` on the container, set through its announcing setter;** never keep a hold only in memory or only in the log. And a roll still pending at an in-place switch is armed again, never confirmed by `rearm_roll_watches()`.
 
 ## A deployment is re-applied in place, and keeps its secrets
 

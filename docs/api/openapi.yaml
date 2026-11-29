@@ -18808,8 +18808,24 @@ components:
             or two DNS servers, declares one group. Operator actions are
             not held. It is also the group every container read reports
             and every client draws (ADR-0399). A deployment re-apply
-            that changes only this field and `category` stores it with no
+            that changes only this field, `roll_order` and `category` stores it with no
             restart.
+        roll_order:
+          title: Roll order
+          type: integer
+          minimum: 0
+          maximum: 999
+          description: >
+            Where this member comes in its roll group's image rolls
+            (ADR-0401): lower first. A member waits while any member of
+            its group with a lower roll_order has an image roll that is
+            not yet confirmed -- pending, or still inside its rollback
+            window (ADR-0323) -- so the first member is a canary. A
+            member without it, and members with equal values, are not
+            ordered against each other. DHCP-driven restarts are not
+            ordered. Meaningless without roll_group. A deployment
+            re-apply that changes only this field, `roll_group` and
+            `category` stores it with no restart.
         category:
           title: Category
           type: string
@@ -20060,6 +20076,22 @@ components:
             ADR-0385); null when it declares none. The only source of a
             group: clients group containers by this value and never
             infer one from names (ADR-0399).
+        roll_order:
+          type: integer
+          nullable: true
+          description: >
+            This member's place in its roll group's image rolls, from its
+            stored definition (ContainerCreateRequest.roll_order,
+            ADR-0401); null when it declares none.
+        roll_held:
+          type: string
+          description: >
+            ADR-0401. Why the daemon is holding this container's restart
+            -- a member of its roll group is not running and ready
+            (ADR-0385), or a member that rolls first has a roll not yet
+            confirmed -- and "" when nothing is held. Set while a
+            daemon-chosen restart is due and waiting; cleared when it
+            proceeds or is withdrawn.
         category:
           type: string
           nullable: true

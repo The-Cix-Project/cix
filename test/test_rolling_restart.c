@@ -38,6 +38,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 extern char **environ;
@@ -398,6 +399,45 @@ static int fetch_container_pid_version(const struct cix_client *c, const char *n
 	}
 	cix_response_free(&r);
 	return rc;
+}
+
+/* ADR-0401: a container read's roll_held, "" when absent. */
+static void fetch_roll_held(const struct cix_client *c, const char *name, char *out, size_t size)
+{
+	struct cix_response r;
+	char path[300];
+	const char *held;
+
+	out[0] = '\0';
+	snprintf(path, sizeof(path), "/v1/containers/%s", name);
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(c, "GET", path, NULL, &r) == 0 && r.status == 200) {
+		held = json_str_field(r.json, "roll_held");
+		if (held != NULL)
+			snprintf(out, size, "%s", held);
+	}
+	cix_response_free(&r);
+}
+
+/* ADR-0401: one member of the ordered pair rpair. */
+static int create_pair_member(const struct cix_client *c, const char *name, int order)
+{
+	struct cix_response r;
+	char body[600];
+	int ok;
+
+	snprintf(body, sizeof(body),
+	         "{\"name\":\"%s\",\"image\":\"rollctrimg\","
+	         "\"services\":[{\"name\":\"main\",\"on_exit\":\"fail-container\","
+	         "\"cmd\":[\"/usr/bin/rollsvc\",\"300\",\"0\"]}],"
+	         "\"restart\":\"always\",\"follow_rolling\":true,\"follow_rolling_jitter_seconds\":0,"
+	         "\"roll_group\":\"rpair\",\"roll_order\":%d}",
+	         name, order);
+	memset(&r, 0, sizeof(r));
+	ok = cix_client_request(c, "POST", "/v1/containers", body, &r) == 0 && r.status == 201 &&
+	     r.json != NULL && (int)json_as_number(json_object_get(r.json, "roll_order")) == order;
+	cix_response_free(&r);
+	return ok ? 0 : -1;
 }
 
 int main(void)
@@ -806,7 +846,10 @@ int main(void)
 		char tarball_v4[512], sha_v4[128], tarball_v5[512], sha_v5[128];
 		char from[128], to[128], ver[128];
 		const char *const followers[] = { "rollctr-jitter" };
-		long pid, pid_settled;
+		long pid, pid_settled, pair_p1_pid, pair_p2_pid, pair_pid;
+		char held[200];
+		int held_seen;
+		time_t p1_rolled_at, p2_rolled_at;
 		int k, back;
 
 		memset(&r, 0, sizeof(r));
@@ -858,6 +901,35 @@ int main(void)
 		                                               sizeof(good_version)) == 0,
 		      "read rollctrimg's last good version");
 
+		/*
+		 * ADR-0401: an ordered pair on the same image. rollctr-p1 rolls
+		 * first; rollctr-p2 must never restart onto 4.0, because p1
+		 * fails on it and the version is marked bad while p2 waits.
+		 */
+		memset(&r, 0, sizeof(r));
+		CHECK(cix_client_request(&client, "POST", "/v1/containers",
+		                         "{\"name\":\"rollctr-badorder\",\"image\":\"rollctrimg\","
+		                         "\"services\":[{\"name\":\"main\",\"cmd\":[\"/usr/bin/rollsvc\",\"300\",\"0\"]}],"
+		                         "\"restart\":\"always\",\"roll_group\":\"rpair\",\"roll_order\":1000}",
+		                         &r) == 0 &&
+		          r.status == 400 && r.body != NULL && strstr(r.body, "roll_order") != NULL,
+		      "a roll_order above 999 is refused (400)");
+		cix_response_free(&r);
+		CHECK(create_pair_member(&client, "rollctr-p1", 1) == 0,
+		      "POST rollctr-p1 (roll_group rpair, roll_order 1), read back with its order");
+		CHECK(create_pair_member(&client, "rollctr-p2", 2) == 0,
+		      "POST rollctr-p2 (roll_group rpair, roll_order 2), read back with its order");
+		pair_p2_pid = 0;
+		for (i = 0; i < ROLL_POLL_ATTEMPTS && pair_p2_pid <= 0; i++) {
+			if (fetch_container_pid_version(&client, "rollctr-p2", &pair_p2_pid, ver,
+			                                 sizeof(ver)) != 0)
+				pair_p2_pid = 0;
+			if (pair_p2_pid <= 0)
+				usleep(200000);
+		}
+		CHECK(pair_p2_pid > 0 && strcmp(ver, good_version) == 0,
+		      "rollctr-p2 runs the last good version");
+
 		CHECK(stage_binary_fixture(scratch_dir, "4.0", "/usr/bin/false", tarball_v4,
 		                            sizeof(tarball_v4), sha_v4, sizeof(sha_v4)) == 0,
 		      "stage rollsvc 4.0 (/usr/bin/false)");
@@ -873,6 +945,18 @@ int main(void)
 			usleep(200000);
 		}
 		CHECK(strcmp(bad_version, good_version) != 0, "rollctrimg advanced to the 4.0 version");
+
+		/* ADR-0401: while p1 tries 4.0, p2's restart is held, and says why. */
+		held_seen = 0;
+		for (i = 0; i < 2 * ROLL_POLL_ATTEMPTS && !held_seen; i++) {
+			fetch_roll_held(&client, "rollctr-p2", held, sizeof(held));
+			held_seen = held[0] != '\0';
+			if (!held_seen)
+				usleep(200000);
+		}
+		CHECK(held_seen, "rollctr-p2's read shows its restart held while rollctr-p1 rolls first");
+		if (held_seen)
+			printf("      rollctr-p2 roll_held: %s\n", held);
 
 		/* Three unstable exits under backoff, or a create that fails
 		 * outright: either way back within two minutes. */
@@ -912,6 +996,38 @@ int main(void)
 		if (r.body != NULL)
 			printf("      bad-versions: %.400s\n", r.body);
 		cix_response_free(&r);
+
+		/*
+		 * ADR-0401 decision 4: p1 went back too, and p2's roll onto
+		 * the marked version is withdrawn once p1 is ready again --
+		 * p2 never restarted, and nothing holds it any more.
+		 */
+		back = 0;
+		for (i = 0; i < 2 * ROLL_POLL_ATTEMPTS && !back; i++) {
+			back = fetch_container_pid_version(&client, "rollctr-p1", &pair_p1_pid, ver,
+			                                   sizeof(ver)) == 0 &&
+			       pair_p1_pid > 0 && strcmp(ver, good_version) == 0;
+			if (back) {
+				fetch_roll_held(&client, "rollctr-p2", held, sizeof(held));
+				back = held[0] == '\0';
+			}
+			if (!back)
+				usleep(200000);
+		}
+		CHECK(back, "rollctr-p1 went back to the last good version, and rollctr-p2 is no "
+		            "longer held");
+		CHECK(fetch_container_pid_version(&client, "rollctr-p2", &pair_pid, ver, sizeof(ver)) ==
+		              0 &&
+		          pair_pid == pair_p2_pid && strcmp(ver, good_version) == 0,
+		      "rollctr-p2 never restarted: same process, still on the last good version");
+		if (pair_pid != pair_p2_pid || strcmp(ver, good_version) != 0)
+			fprintf(stderr, "      rollctr-p2 pid %ld (was %ld) on %.12s; good=%.12s bad=%.12s\n",
+			        pair_pid, pair_p2_pid, ver, good_version, bad_version);
+		sleep(2 * 5 + 1); /* two of the gate's rechecks (ROLL_GROUP_RECHECK_SECONDS) */
+		CHECK(fetch_container_pid_version(&client, "rollctr-p2", &pair_pid, ver, sizeof(ver)) ==
+		              0 &&
+		          pair_pid == pair_p2_pid && strcmp(ver, good_version) == 0,
+		      "and its roll stays withdrawn: no restart onto 4.0 after further rechecks");
 
 		/* Any finished pkg job runs a rolling pass. The pass must leave
 		 * rollctr-jitter on the good version, not walk it back in. */
@@ -972,6 +1088,37 @@ int main(void)
 				break;
 			usleep(200000);
 		}
+
+		/*
+		 * ADR-0401: p1 rolls first, and p2 only once p1's 10 s rollback
+		 * window has passed with p1 ready -- p1 is the canary.
+		 */
+		p1_rolled_at = p2_rolled_at = 0;
+		held_seen = 0;
+		for (i = 0; i < 4 * ROLL_POLL_ATTEMPTS && p2_rolled_at == 0; i++) {
+			if (p1_rolled_at == 0 &&
+			    fetch_container_pid_version(&client, "rollctr-p1", &pid, ver, sizeof(ver)) == 0 &&
+			    pid > 0 && strcmp(ver, healthy_version) == 0)
+				p1_rolled_at = time(NULL);
+			if (fetch_container_pid_version(&client, "rollctr-p2", &pid, ver, sizeof(ver)) == 0 &&
+			    pid > 0 && strcmp(ver, healthy_version) == 0)
+				p2_rolled_at = time(NULL);
+			if (p1_rolled_at != 0 && p2_rolled_at == 0 && !held_seen) {
+				fetch_roll_held(&client, "rollctr-p2", held, sizeof(held));
+				held_seen = strstr(held, "rolls first") != NULL;
+				if (held_seen)
+					printf("      rollctr-p2 roll_held: %s\n", held);
+			}
+			if (p2_rolled_at == 0)
+				usleep(200000);
+		}
+		CHECK(p1_rolled_at != 0 && p2_rolled_at != 0, "both members of rpair rolled to 5.0");
+		CHECK(p1_rolled_at != 0 && p2_rolled_at >= p1_rolled_at + 9,
+		      "rollctr-p2 rolled only after rollctr-p1's 10 s rollback window");
+		CHECK(held_seen, "meanwhile rollctr-p2's read said it waits for rollctr-p1 to roll first");
+		if (p1_rolled_at == 0 || p2_rolled_at < p1_rolled_at + 9)
+			fprintf(stderr, "      p1 rolled at %ld, p2 at %ld\n", (long)p1_rolled_at,
+			        (long)p2_rolled_at);
 		pid = 0;
 		for (i = 0; i < ROLL_POLL_ATTEMPTS; i++) {
 			if (fetch_container_pid_version(&client, "rollctr-jitter", &pid, ver, sizeof(ver)) ==

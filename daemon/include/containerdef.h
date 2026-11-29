@@ -156,6 +156,15 @@ struct container_def {
 	 * exists, and the next attempt re-establishes it if it is still true.
 	 */
 	char restart_refused[192];
+	/*
+	 * ADR-0401: why the daemon is holding this container's restart -- a
+	 * roll-group peer not running and ready (ADR-0385), or a peer that
+	 * rolls first with its roll unconfirmed -- "" when nothing is held.
+	 * GET reports it as roll_held. In memory only: the hold is asked
+	 * again every few seconds while the restart is due, so a new process
+	 * re-establishes it at the next check.
+	 */
+	char roll_held[192];
 	int in_use;
 };
 
@@ -251,6 +260,13 @@ int containerdef_rollback_window_set(int seconds);
 int containerdef_set_restart_refused(const char *name, const char *why);
 
 /*
+ * ADR-0401: record why this container's daemon-chosen restart is held
+ * ("" when it is not). In memory only. Returns 1 when the reason changed,
+ * which is when it announces and when a caller says so in the log.
+ */
+int containerdef_set_roll_held(const char *name, const char *why);
+
+/*
  * ADR-0270: a definition that was waiting for its image has now been
  * created. Clears the wait and writes the policy fields the apply could
  * only default, taking them from create_container_from_body()'s own
@@ -289,7 +305,8 @@ struct container_def *containerdef_find(const char *name);
 void containerdef_write_json_volumes(const struct json_value *root, struct json_writer *w);
 
 /*
- * ADR-0399: "roll_group" and "category" from the already-parsed persisted
+ * ADR-0399: "roll_group" and "category" (and ADR-0401's "roll_order", an
+ * integer) from the already-parsed persisted
  * body, each null when the body declares none (NULL root writes both
  * null). Shared by both writers for the same reason as the volumes: the
  * stored body is the one source, read when written, never mirrored.

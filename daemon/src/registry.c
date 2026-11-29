@@ -1277,6 +1277,8 @@ void registry_write_json_one(const struct registry_entry *entry, struct json_wri
 			jw_int(w, def->follow_rolling_jitter_seconds);
 		else
 			jw_null(w);
+		jw_key(w, "roll_held"); /* ADR-0401 */
+		jw_str(w, def != NULL ? def->roll_held : "");
 		jw_key(w, "depends_on");
 		jw_arr_open(w);
 		if (def != NULL) {
