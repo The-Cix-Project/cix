@@ -2462,6 +2462,17 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 66 build tar
 - **#689 live:** 687 ran its first drain at 11:02:26 (`image gc: set aside 3 version(s)`). At 11:10 `cixctl process ls` showed no cixd child but procfuse and the watchdog. A look logs nothing when it finds the drops settled or still pending, so that absence alone cannot tell a working check from one that never ran. Nor does the gap between staging and switching prove it: 9 s at 687 → 688, but 5 s at 686 → 687, on the old code, so a short gap shows only that no check was pending then. What holds the change is `test_blocking_waits` and the code. A `deleted subvolumes were still being freed after 7200 s` line would show the looks ran for two hours without holding anything, and that drops are not settling on .95.
 - **#690 shown live at the next switch.** It acts in the process that *writes* the handover, and 686 wrote this one, so the kernel log again took 2,180 lines at 11:02:26. At the 687 → 688 switch (12:22:12, 687 writing), the kernel log has no line at all from two seconds before to five seconds after.
 
+## Part 384: a re-apply asks the create's checks before it stops anything; a pending roll survives a switch (#775, #773, ADR-0403, 0.2.57-736)
+
+**What shipped.**
+- **ADR-0403 (#775):** a deployment re-apply that changes a definition first runs the create's own checks, up to the create's first write. The create function takes a check-only flag (`create_or_check_container()`), wrapped as `container_body_check()`, so there is no second validator. A definition the create would refuse is the request's 400 or 409, and nothing is stored or stopped. On 2026-11-28 a `ready.timeout_seconds` of 600 in a re-apply had stopped a VPN exit for three minutes.
+- **#773** was fixed by 0.2.57-735's ADR-0401 decision 6. After a handover, a roll that had not happened yet used to be logged and later confirmed while the container kept its old image; it is now armed again.
+
+**How it was verified.**
+- **Compile probe:** `probe-cix-compile@0.2.57-842` passed the full selftest. `test_deployment` re-applies a running container with a 600 s ready timeout and gets 400 with the same pid, still running; with 300 s it gets 202 restarting.
+- **#773 live,** at the 734 to 735 in-place switch on 2026-11-29: `agent-1: its roll to image version d4c607d11c00 had not happened when this cixd started; restart armed again (ADR-0401)` at 12:13:28, rolled at 12:13:30, confirmed at 12:18:30, and `GET /v1/containers/agent-1` then reported the agent image's current version.
+- **0.2.57-736** switched in place at 13:25 UTC on 2026-11-29 (`cixctl boot`).
+
 ## Part 383: roll groups roll in declared order with a canary, and a ready probe may be required to pass (#776, #774, ADR-0401, ADR-0402, 0.2.57-735)
 
 **What shipped.**
