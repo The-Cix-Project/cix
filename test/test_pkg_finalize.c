@@ -510,6 +510,52 @@ static void case_classification(const char *root)
 		fail("the ASCII linker script was passed to strip");
 }
 
+/*
+ * Case 1b (cbs#323, CBS ADR-0040): a file the recipe declares `verbatim
+ * file` is never passed to strip. cixd stages the list as
+ * finalize-verbatim.list beside the finalizer; this case does the same,
+ * with a copy of the policy in its own directory. Two identical ELFs:
+ * the listed one is kept as built, the other is stripped.
+ */
+static void case_verbatim(const char *root)
+{
+	char dest[512], bin[512], log[512], err[512], path[512], dir[512], cmd[2048];
+	struct stat st;
+	int rc;
+
+	snprintf(dest, sizeof(dest), "%s/c1v", root);
+	snprintf(bin, sizeof(bin), "%s/c1vbin", root);
+	snprintf(log, sizeof(log), "%s/c1v.striplog", root);
+	snprintf(err, sizeof(err), "%s/c1v.err", root);
+	snprintf(dir, sizeof(dir), "%s/c1vpolicy", root);
+
+	snprintf(path, sizeof(path), "%s/usr/bin/claude", dest);
+	wr_elf64_payload(path, 0);
+	snprintf(path, sizeof(path), "%s/usr/bin/other", dest);
+	wr_elf64_payload(path, 0);
+	snprintf(path, sizeof(path), "%s/finalize-verbatim.list", dir);
+	wr_text(path, "usr/bin/claude\n");
+	snprintf(cmd, sizeof(cmd), "cp '%s' '%s/finalize.sh' && chmod 0755 '%s/finalize.sh'", POLICY,
+	         dir, dir);
+	if (system(cmd) != 0) {
+		fail("could not copy the policy beside its verbatim list");
+		return;
+	}
+	make_stub_bin(bin, log, 1);
+	snprintf(cmd, sizeof(cmd), "PATH='%s' '%s/finalize.sh' '%s' 2>'%s'", bin, dir, dest, err);
+	rc = system(cmd);
+	rc = rc == -1 ? -1 : WEXITSTATUS(rc);
+	if (rc != 0)
+		fail("the policy failed with a verbatim list beside it (exit %d)", rc);
+	if (log_has(log, "usr/bin/claude"))
+		fail("a file the recipe declared verbatim was passed to strip");
+	if (!log_has(log, "usr/bin/other"))
+		fail("an undeclared ELF beside a verbatim one was not stripped");
+	snprintf(path, sizeof(path), "%s/usr/bin/claude", dest);
+	if (stat(path, &st) != 0 || st.st_size != 128)
+		fail("the verbatim file did not keep its size");
+}
+
 /* Case 2: a package with no ELF at all needs no strip and must succeed. */
 static void case_data_only(const char *root)
 {
@@ -664,6 +710,7 @@ int main(void)
 	}
 
 	case_classification(root);
+	case_verbatim(root);
 	case_data_only(root);
 	case_missing_strip(root);
 	case_missing_wc(root);

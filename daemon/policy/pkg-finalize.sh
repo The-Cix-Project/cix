@@ -297,7 +297,26 @@ cix_finalize() {
 	# so it gets --strip-debug instead.
 	# Kernel modules here are unsigned (no CONFIG_MODULE_SIG), so
 	# rewriting them does not invalidate a signature.
+	# cbs#323 (CBS ADR-0040): files the recipe declared `verbatim file`
+	# reach the artifact byte for byte. cixd stages cbs explain's list,
+	# staged-root relative, one per line, in finalize-verbatim.list beside
+	# this script (/build in a build container);
+	# CBS fails the build if this script changes one anyway. Bash only:
+	# a build need not declare grep.
+	local -A verbatim=()
+	local v
+	local vlist="${BASH_SOURCE[0]%/*}/finalize-verbatim.list"
+	if test -r "$vlist"; then
+		while IFS= read -r v || test -n "$v"; do
+			test -n "$v" && verbatim["$v"]=1
+		done < "$vlist"
+	fi
+
 	for f in "${elf_dyn[@]}"; do
+		if test -n "${verbatim[${f#"$dest"/}]:-}"; then
+			echo "cix: kept $f as built: the recipe declares it verbatim" >&2
+			continue
+		fi
 		if cix_elf_has_payload "$f"; then
 			echo "cix: kept $f unstripped: it carries data after the end its ELF headers describe (an appended payload, which strip would cut off)" >&2
 			continue
@@ -308,6 +327,10 @@ cix_finalize() {
 		fi
 	done
 	for f in "${elf_rel[@]}"; do
+		if test -n "${verbatim[${f#"$dest"/}]:-}"; then
+			echo "cix: kept $f as built: the recipe declares it verbatim" >&2
+			continue
+		fi
 		if cix_elf_has_payload "$f"; then
 			echo "cix: kept $f unstripped: it carries data after the end its ELF headers describe (an appended payload, which strip would cut off)" >&2
 			continue

@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### Finalize leaves a recipe's verbatim files as built (cbs#323)
+
+- **Before:** the finalize policy stripped every ELF a package staged. Claude Code's binary finds its embedded application by fixed file offsets, so the stripped copy ran as the bare runtime (`1.4.4`). 0.2.57-734's appended-payload rule could not see it, because the application sits inside the ELF's own extent.
+- **Now:** CBS v0.1.138 lets a recipe declare `verbatim file "${dest}/..."` (CBS ADR-0040), and `cbs explain` lists the paths in a top-level `verbatim` array. cixd writes that list as `finalize-verbatim.list` beside `finalize.sh` for every build (empty when there is none, so a slot's previous list never applies), and the policy leaves each listed file as built. CBS itself fails a build whose finalizer changed a declared file. `test_pkg_finalize` adds a case with two identical ELFs: the declared one is left alone, the other is stripped.
+
 ### A kept build container is not a free slot (#770)
 
 - **Before:** a build kept by `--keep-on-failure` (ADR-0175) left its container `__pkgbuild-<slot>`, but the slot counted as free once its chain ended. The next build took that slot and failed at spawn (`a registry entry with this name already exists`), and its fetch cleared the entry's kept name, so `pkg resume` answered 404. The only way on was deleting the container by hand. It happened four times on 2026-11-28 and 2026-11-29.

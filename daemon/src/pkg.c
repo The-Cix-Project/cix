@@ -4865,6 +4865,52 @@ static int write_finalize_script(const char *tree)
 }
 
 /*
+ * cbs#323 (CBS ADR-0040): the files a recipe declares `verbatim file`,
+ * from its stored `cbs explain` document's top-level "verbatim" array
+ * (staged-root relative, sorted, [] when none), one per line at
+ * /build/finalize-verbatim.list, where pkg-finalize.sh reads them and
+ * leaves them as built. CBS's finalize contract passes the finalizer
+ * nothing but the staged root, so the list travels as a file. Written
+ * for every build, empty when there is nothing to keep, so a stale list
+ * from a slot's previous build can never apply. CBS itself fails a
+ * build whose finalizer changed a declared file, so a missing list
+ * fails safe.
+ */
+static int write_verbatim_list(const char *tree, const char *recipe_path)
+{
+	char path[PATH_MAX], explain_path[PATH_MAX];
+	char *buf = NULL;
+	size_t len = 0;
+	struct json_value *root = NULL;
+	const struct json_value *jv;
+	FILE *f;
+	size_t i;
+	int rc = 0;
+
+	if ((size_t)snprintf(path, sizeof(path), "%s/build/finalize-verbatim.list", tree) >=
+	    sizeof(path))
+		return -1;
+	f = fopen(path, "w");
+	if (f == NULL)
+		return -1;
+	cbs_explain_path(recipe_path, explain_path, sizeof(explain_path));
+	if (persist_read_file(explain_path, &buf, &len) == 0 && buf != NULL)
+		root = json_parse(buf, len);
+	jv = root != NULL ? json_object_get(root, "verbatim") : NULL;
+	for (i = 0; jv != NULL && jv->type == JSON_ARRAY && i < jv->u.array.count; i++) {
+		const char *p = json_as_string(jv->u.array.items[i]);
+
+		if (p != NULL && p[0] != '\0' && strchr(p, '\n') == NULL && fprintf(f, "%s\n", p) < 0)
+			rc = -1;
+	}
+	json_free(root);
+	free(buf);
+	if (fclose(f) != 0)
+		rc = -1;
+	return rc;
+}
+
+/*
  * A CBS recipe's build (ADR-0305).
  *
  * `cbs build --staged W` treats W as a WORKSPACE, not as the staged
@@ -13968,6 +14014,9 @@ static int pkg_prepare_build_and_start(int chain_idx, struct pkg_entry *e,
 				 * that could not be given it does not run. */
 				prep_step = "write finalize.sh";
 				prep_errno = errno;
+			} else if (write_verbatim_list(e->build_tree, recipe_path) != 0) {
+				prep_step = "write finalize-verbatim.list";
+				prep_errno = errno;
 			} else if (prepare_artifact_dir(e->build_tree) != 0) {
 				prep_step = "create the artifact directory";
 				prep_errno = errno;
@@ -14906,6 +14955,8 @@ enum pkg_error pkg_resume_build(const char *name, const char *image, const char 
 	/* ADR-0251: staged wherever recipe.sh is, so the two cannot
 	 * disagree about whether the policy ran. */
 	if (write_finalize_script(e->build_tree) != 0)
+		return PKG_ERR_PERSIST_FAILED;
+	if (write_verbatim_list(e->build_tree, recipe_path) != 0)
 		return PKG_ERR_PERSIST_FAILED;
 	if (prepare_artifact_dir(e->build_tree) != 0)
 		return PKG_ERR_PERSIST_FAILED;
