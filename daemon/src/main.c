@@ -18606,7 +18606,10 @@ static int create_or_check_container(const char *body, size_t body_len,
 	 * its name and qualified name, one address per network, and each
 	 * pki_name with its qualified form -- rather than some being
 	 * dropped silently at the issue. */
-	if (pki_issue && 2 + net_count + 2 * pki_names_count > PKI_MAX_SANS) {
+	/* Only with pki_names: a definition without them issues what fits,
+	 * as before, so one with very many networks still starts. */
+	if (pki_issue && pki_names_count > 0 &&
+	    2 + net_count + 2 * pki_names_count > PKI_MAX_SANS) {
 		json_free(root);
 		snprintf(err_msg, err_msg_size,
 		         "the certificate would need %d names (its name twice, %d address(es), %d "

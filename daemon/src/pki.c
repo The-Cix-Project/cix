@@ -421,7 +421,9 @@ enum pki_error pki_intermediate_get(struct json_writer *w)
  * replace == 1 (#778): reissue the existing cert in place -- the new key
  * and cert are made beside the old ones and renamed over them only once
  * both exist and their metadata reads back, so a failure at any step
- * leaves the old cert, key and record exactly as they were.
+ * leaves the old cert, key and record as they were -- except when the
+ * certificate rename fails AND the old key cannot be put back, where the
+ * cert is removed rather than left as a mismatched pair.
  */
 static enum pki_error cert_issue(const char *name, const char *const *sans, int san_count,
                                  int days, const char *owner_container, struct json_writer *w,
@@ -577,13 +579,44 @@ static enum pki_error cert_issue(const char *name, const char *const *sans, int 
 	/* 3b. #778: a reissue's new pair replaces the live one only now,
 	 * with both made and readable. rename(2) within one directory. */
 	if (replace) {
-		if (rename(key_path, final_key_path) != 0 || rename(crt_path, final_crt_path) != 0) {
-			fprintf(stderr, "pki: reissue of leaf %s could not replace its files: %s\n", name,
+		char old_key_path[PATH_MAX + 8];
+
+		/*
+		 * The old key is kept as a hard link while the pair is
+		 * replaced, so a certificate rename that fails after the key's
+		 * puts the old key back: the live pair is always one pair,
+		 * never a new key beside the old certificate.
+		 */
+		snprintf(old_key_path, sizeof(old_key_path), "%s.old", final_key_path);
+		unlink(old_key_path);
+		if (link(final_key_path, old_key_path) != 0 || rename(key_path, final_key_path) != 0) {
+			fprintf(stderr, "pki: reissue of leaf %s could not replace its key: %s\n", name,
 			        strerror(errno));
+			unlink(old_key_path);
 			unlink(key_path);
 			unlink(crt_path);
 			return PKI_ERR_PERSIST_FAILED;
 		}
+		if (rename(crt_path, final_crt_path) != 0) {
+			fprintf(stderr, "pki: reissue of leaf %s could not replace its certificate: %s\n",
+			        name, strerror(errno));
+			if (rename(old_key_path, final_key_path) != 0) {
+				/* A new key beside the old certificate is not a cert
+				 * anyone may be given: it is removed entirely, so the
+				 * staging read fails this create and the next one
+				 * issues afresh. */
+				fprintf(stderr, "pki: and its old key could not be put back (%s), so the "
+				                "cert is removed\n",
+				        strerror(errno));
+				unlink(final_key_path);
+				unlink(final_crt_path);
+				memset(existing, 0, sizeof(*existing));
+				save_state();
+			}
+			unlink(crt_path);
+			return PKI_ERR_PERSIST_FAILED;
+		}
+		unlink(old_key_path);
 		snprintf(key_path, sizeof(key_path), "%s", final_key_path);
 		snprintf(crt_path, sizeof(crt_path), "%s", final_crt_path);
 	}
