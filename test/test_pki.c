@@ -770,6 +770,103 @@ int main(void)
 		}
 
 		/*
+		 * #778, the path an operator takes: a deployment re-apply that
+		 * changes pki_names restarts the container (ADR-0392) and its
+		 * certificate is reissued with the new names -- a new serial,
+		 * the new name on it, the old one gone.
+		 */
+		{
+			static const char dep_a[] =
+			    "{\"name\":\"aliasdep\",\"content\":\"{\\\"name\\\":\\\"aliasdep\\\","
+			    "\\\"image\\\":\\\"pkitest\\\",\\\"services\\\":[{\\\"name\\\":\\\"main\\\","
+			    "\\\"on_exit\\\":\\\"fail-container\\\",\\\"cmd\\\":[\\\"/bin/daemon_child\\\","
+			    "\\\"120\\\"]}],\\\"restart\\\":\\\"always\\\",\\\"pki_issue\\\":true,"
+			    "\\\"pki_names\\\":[\\\"alias-a\\\"]}\"}";
+			static const char dep_b[] =
+			    "{\"name\":\"aliasdep\",\"content\":\"{\\\"name\\\":\\\"aliasdep\\\","
+			    "\\\"image\\\":\\\"pkitest\\\",\\\"services\\\":[{\\\"name\\\":\\\"main\\\","
+			    "\\\"on_exit\\\":\\\"fail-container\\\",\\\"cmd\\\":[\\\"/bin/daemon_child\\\","
+			    "\\\"120\\\"]}],\\\"restart\\\":\\\"always\\\",\\\"pki_issue\\\":true,"
+			    "\\\"pki_names\\\":[\\\"alias-b\\\"]}\"}";
+			char s1[128] = "", s2[128] = "";
+			int has_b = 0, has_a = 1, k2;
+
+			memset(&r, 0, sizeof(r));
+			if (cix_client_request(&client, "POST", "/v1/deployments", dep_a, &r) != 0 ||
+			    r.status != 204) {
+				fprintf(stderr, "FAIL: #778 store aliasdep, status=%d: %s\n", r.status,
+				        err_of(&r));
+				ok = 0;
+			}
+			cix_response_free(&r);
+			memset(&r, 0, sizeof(r));
+			if (cix_client_request(&client, "POST", "/v1/deployments/aliasdep/apply", "{}", &r) !=
+			        0 ||
+			    r.status != 201) {
+				fprintf(stderr, "FAIL: #778 apply aliasdep, status=%d: %s\n", r.status,
+				        err_of(&r));
+				ok = 0;
+			}
+			cix_response_free(&r);
+			memset(&r, 0, sizeof(r));
+			if (cix_client_request(&client, "GET", "/v1/pki/certs/aliasdep", NULL, &r) == 0 &&
+			    r.json != NULL && json_str_field(r.json, "serial") != NULL)
+				snprintf(s1, sizeof(s1), "%s", json_str_field(r.json, "serial"));
+			cix_response_free(&r);
+
+			memset(&r, 0, sizeof(r));
+			if (cix_client_request(&client, "POST", "/v1/deployments", dep_b, &r) != 0 ||
+			    r.status != 204) {
+				fprintf(stderr, "FAIL: #778 store aliasdep with alias-b, status=%d\n", r.status);
+				ok = 0;
+			}
+			cix_response_free(&r);
+			memset(&r, 0, sizeof(r));
+			if (cix_client_request(&client, "POST", "/v1/deployments/aliasdep/apply", "{}", &r) !=
+			        0 ||
+			    r.status != 202) {
+				fprintf(stderr, "FAIL: #778 re-apply aliasdep, status=%d: %s\n", r.status,
+				        err_of(&r));
+				ok = 0;
+			}
+			cix_response_free(&r);
+
+			for (k2 = 0; k2 < 60 && !(has_b && !has_a); k2++) {
+				memset(&r, 0, sizeof(r));
+				if (cix_client_request(&client, "GET", "/v1/pki/certs/aliasdep", NULL, &r) == 0 &&
+				    r.json != NULL) {
+					const struct json_value *jsans = json_object_get(r.json, "sans");
+					size_t k;
+
+					has_a = has_b = 0;
+					for (k = 0; jsans != NULL && jsans->type == JSON_ARRAY &&
+					            k < jsans->u.array.count;
+					     k++) {
+						const char *s = json_as_string(jsans->u.array.items[k]);
+
+						has_a = has_a || str_eq(s, "alias-a");
+						has_b = has_b || str_eq(s, "alias-b");
+					}
+					if (json_str_field(r.json, "serial") != NULL)
+						snprintf(s2, sizeof(s2), "%s", json_str_field(r.json, "serial"));
+				}
+				cix_response_free(&r);
+				if (!(has_b && !has_a))
+					usleep(500000);
+			}
+			if (!has_b || has_a || s1[0] == '\0' || strcmp(s1, s2) == 0) {
+				fprintf(stderr, "FAIL: #778 the re-apply did not reissue the cert with the new "
+				                "names (alias-a=%d alias-b=%d serial %s -> %s)\n",
+				        has_a, has_b, s1, s2);
+				ok = 0;
+			}
+
+			memset(&r, 0, sizeof(r));
+			cix_client_request(&client, "DELETE", "/v1/containers/aliasdep", NULL, &r);
+			cix_response_free(&r);
+		}
+
+		/*
 		 * Ownership-scoped cleanup: a manually-created cert sharing a
 		 * container's exact name must survive that container's
 		 * deletion -- proves pki_cert_forget_owner() checks

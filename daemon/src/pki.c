@@ -416,10 +416,20 @@ enum pki_error pki_intermediate_get(struct json_writer *w)
 	return write_ca_json(w, g_intermediate_cert_path);
 }
 
-enum pki_error pki_cert_create(const char *name, const char *const *sans, int san_count, int days,
-                                const char *owner_container, struct json_writer *w)
+/*
+ * Issues a leaf. replace == 0: a new cert, refused when the name exists.
+ * replace == 1 (#778): reissue the existing cert in place -- the new key
+ * and cert are made beside the old ones and renamed over them only once
+ * both exist and their metadata reads back, so a failure at any step
+ * leaves the old cert, key and record exactly as they were.
+ */
+static enum pki_error cert_issue(const char *name, const char *const *sans, int san_count,
+                                 int days, const char *owner_container, struct json_writer *w,
+                                 int replace)
 {
 	char key_path[PATH_MAX], crt_path[PATH_MAX];
+	char final_key_path[PATH_MAX], final_crt_path[PATH_MAX];
+	struct pki_cert_record *existing;
 	char sanbuf[PKI_MAX_SANS * (DNS_NAME_MAX + 8) + 32];
 	char errbuf[512];
 	char serial[PKI_SERIAL_MAX];
@@ -440,21 +450,34 @@ enum pki_error pki_cert_create(const char *name, const char *const *sans, int sa
 
 	if (!pki_ca_bootstrapped())
 		return PKI_ERR_NOT_BOOTSTRAPPED;
-	if (cert_find(name) != NULL)
+	existing = cert_find(name);
+	if (!replace && existing != NULL)
 		return PKI_ERR_DUPLICATE;
+	if (replace && existing == NULL)
+		return PKI_ERR_NOT_FOUND;
 
-	for (i = 0; i < PKI_MAX_CERTS; i++) {
-		if (g_certs[i].name[0] == '\0') {
-			slot = i;
-			break;
+	if (replace) {
+		slot = (int)(existing - g_certs);
+	} else {
+		for (i = 0; i < PKI_MAX_CERTS; i++) {
+			if (g_certs[i].name[0] == '\0') {
+				slot = i;
+				break;
+			}
 		}
 	}
 	if (slot < 0)
 		return PKI_ERR_FULL;
 
-	if (snprintf(key_path, sizeof(key_path), "%s/%s.key", g_certs_dir, name) >=
+	if (snprintf(final_key_path, sizeof(final_key_path), "%s/%s.key", g_certs_dir, name) >=
+	        (int)sizeof(final_key_path) ||
+	    snprintf(final_crt_path, sizeof(final_crt_path), "%s/%s.crt", g_certs_dir, name) >=
+	        (int)sizeof(final_crt_path))
+		return PKI_ERR_INVALID_NAME;
+	/* A reissue writes beside the live pair and renames over it at the end. */
+	if (snprintf(key_path, sizeof(key_path), "%s%s", final_key_path, replace ? ".new" : "") >=
 	        (int)sizeof(key_path) ||
-	    snprintf(crt_path, sizeof(crt_path), "%s/%s.crt", g_certs_dir, name) >=
+	    snprintf(crt_path, sizeof(crt_path), "%s%s", final_crt_path, replace ? ".new" : "") >=
 	        (int)sizeof(crt_path))
 		return PKI_ERR_INVALID_NAME;
 
@@ -551,6 +574,20 @@ enum pki_error pki_cert_create(const char *name, const char *const *sans, int sa
 	snprintf(serial, sizeof(serial), "%s", fields.serial);
 	snprintf(not_after, sizeof(not_after), "%s", fields.not_after);
 
+	/* 3b. #778: a reissue's new pair replaces the live one only now,
+	 * with both made and readable. rename(2) within one directory. */
+	if (replace) {
+		if (rename(key_path, final_key_path) != 0 || rename(crt_path, final_crt_path) != 0) {
+			fprintf(stderr, "pki: reissue of leaf %s could not replace its files: %s\n", name,
+			        strerror(errno));
+			unlink(key_path);
+			unlink(crt_path);
+			return PKI_ERR_PERSIST_FAILED;
+		}
+		snprintf(key_path, sizeof(key_path), "%s", final_key_path);
+		snprintf(crt_path, sizeof(crt_path), "%s", final_crt_path);
+	}
+
 	/* 4. persist the metadata index entry */
 	rec = &g_certs[slot];
 	memset(rec, 0, sizeof(*rec));
@@ -564,9 +601,13 @@ enum pki_error pki_cert_create(const char *name, const char *const *sans, int sa
 		strncpy(rec->owner_container, owner_container, sizeof(rec->owner_container) - 1);
 
 	if (save_state() != 0) {
-		memset(rec, 0, sizeof(*rec));
-		unlink(key_path);
-		unlink(crt_path);
+		/* A reissue's files are already the live ones: keep them and
+		 * the record that describes them, and report the failure. */
+		if (!replace) {
+			memset(rec, 0, sizeof(*rec));
+			unlink(key_path);
+			unlink(crt_path);
+		}
 		return PKI_ERR_PERSIST_FAILED;
 	}
 
@@ -604,6 +645,18 @@ enum pki_error pki_cert_create(const char *name, const char *const *sans, int sa
 	free(key_pem);
 	free(cert_pem);
 	return PKI_OK;
+}
+
+enum pki_error pki_cert_create(const char *name, const char *const *sans, int san_count, int days,
+                                const char *owner_container, struct json_writer *w)
+{
+	return cert_issue(name, sans, san_count, days, owner_container, w, 0);
+}
+
+enum pki_error pki_cert_reissue(const char *name, const char *const *sans, int san_count, int days,
+                                 const char *owner_container, struct json_writer *w)
+{
+	return cert_issue(name, sans, san_count, days, owner_container, w, 1);
 }
 
 enum pki_error pki_cert_read_pem(const char *name, char **out_key_pem, char **out_chain_pem)

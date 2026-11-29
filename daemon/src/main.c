@@ -17494,6 +17494,23 @@ static int create_or_check_container(const char *body, size_t body_len,
 					         "pki_names[%zu] is not a valid DNS name (#778)", i);
 					return 400;
 				}
+				/* The qualified form is a SAN too, so it is checked
+				 * here, before the first write, not first by the
+				 * issue (#778: a re-apply passes this check and only
+				 * then stops the container). */
+				{
+					char q[3 * SITECONFIG_NAME_MAX];
+
+					siteconfig_qualify(pn, q, sizeof(q));
+					if (!dns_name_is_valid(q) || strlen(q) >= DNS_NAME_MAX) {
+						json_free(root);
+						snprintf(err_msg, err_msg_size,
+						         "pki_names[%zu] qualifies to a name that is not a valid "
+						         "DNS name (#778)",
+						         i);
+						return 400;
+					}
+				}
 				snprintf(pki_names_buf[pki_names_count++], sizeof(pki_names_buf[0]), "%s",
 				         pn);
 			}
@@ -18585,6 +18602,20 @@ static int create_or_check_container(const char *body, size_t body_len,
 		}
 	}
 
+	/* #778: every name the issued certificate will carry must fit --
+	 * its name and qualified name, one address per network, and each
+	 * pki_name with its qualified form -- rather than some being
+	 * dropped silently at the issue. */
+	if (pki_issue && 2 + net_count + 2 * pki_names_count > PKI_MAX_SANS) {
+		json_free(root);
+		snprintf(err_msg, err_msg_size,
+		         "the certificate would need %d names (its name twice, %d address(es), %d "
+		         "pki_names twice), over the limit of %d (#778)",
+		         2 + net_count + 2 * pki_names_count, net_count, pki_names_count,
+		         PKI_MAX_SANS);
+		return 400;
+	}
+
 	/* #775: a check stops here, at the first write, having refused
 	 * everything the create would refuse before it. */
 	if (check_only) {
@@ -19347,21 +19378,29 @@ static int create_or_check_container(const char *body, size_t body_len,
 			 * container's own issued cert: one it did not issue is
 			 * never replaced here.
 			 */
+			jw_init(&scratch);
 			if (pki_cert_owned_by(name, name) &&
 			    !pki_cert_sans_equal(name, pki_sans, pki_san_count)) {
-				if (pki_cert_delete(name) == PKI_OK)
+				/* Replaced only once the new one exists: a failure
+				 * keeps the old cert, which is then staged as before. */
+				perr = pki_cert_reissue(name, pki_sans, pki_san_count, pki_days, name,
+				                        &scratch);
+				if (perr == PKI_OK) {
 					logstore_write("pki", "info",
-					               "%s: its certificate's names changed, so it is reissued "
+					               "%s: its certificate's names changed, so it was reissued "
 					               "(#778)",
 					               name);
-				else
+				} else {
 					logstore_write("pki", "err",
-					               "%s: its certificate's names changed, but the old one could "
-					               "not be removed, so it is kept (#778)",
-					               name);
+					               "%s: its certificate's names changed, but reissuing it "
+					               "failed (err=%d), so the old one is kept (#778)",
+					               name, (int)perr);
+					perr = PKI_ERR_DUPLICATE; /* stage the existing cert */
+				}
+			} else {
+				perr = pki_cert_create(name, pki_sans, pki_san_count, pki_days, name,
+				                       &scratch);
 			}
-			jw_init(&scratch);
-			perr = pki_cert_create(name, pki_sans, pki_san_count, pki_days, name, &scratch);
 			jw_free(&scratch);
 
 			/* DUPLICATE means a cert for this name already exists --

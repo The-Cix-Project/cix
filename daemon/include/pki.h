@@ -139,6 +139,13 @@ enum pki_error pki_intermediate_get(struct json_writer *w);
 enum pki_error pki_cert_create(const char *name, const char *const *sans, int san_count, int days,
                                 const char *owner_container, struct json_writer *w);
 
+/* #778: reissue an existing cert in place with these SANs. The new key
+ * and cert replace the old only once both are made, so any failure
+ * leaves the old ones as they were. PKI_ERR_NOT_FOUND when there is no
+ * cert by that name. */
+enum pki_error pki_cert_reissue(const char *name, const char *const *sans, int san_count, int days,
+                                 const char *owner_container, struct json_writer *w);
+
 enum pki_error pki_cert_delete(const char *name);
 
 /* 1 if a cert named `name` exists and its owner_container is exactly
