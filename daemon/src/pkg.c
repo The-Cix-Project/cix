@@ -1427,8 +1427,26 @@ static void chain_handout(int i)
 	         PKG_RUN_TRIGGER_REQUEST);
 }
 
-/* Finds a free chain slot (name[0] == '\0'). Returns its index, or -1
- * if every slot is already in use. */
+/*
+ * #770: a slot whose build container still exists is not free, though
+ * no chain holds it -- a build kept by --keep-on-failure (ADR-0175) has
+ * that container. Handing the slot out made the next build's spawn fail
+ * on the name, and its fetch forgot the kept name, so resume could no
+ * longer find it. main.c owns the registry and answers through the
+ * liveness hook; without one, nothing is judged kept.
+ */
+static int chain_slot_container_kept(int i)
+{
+	char name[PKG_NAME_MAX];
+
+	if (g_build_container_live_fn == NULL)
+		return 0;
+	pkg_build_container_name(i, name, sizeof(name));
+	return g_build_container_live_fn(name);
+}
+
+/* Finds a free chain slot (name[0] == '\0', and no kept build container
+ * holds its name). Returns its index, or -1 if every slot is in use. */
 static int chain_alloc(void)
 {
 	int i;
@@ -1436,7 +1454,7 @@ static int chain_alloc(void)
 
 	chain_reap_stale();
 	for (i = 0; i < max_jobs; i++) {
-		if (g_chains[i].name[0] == '\0') {
+		if (g_chains[i].name[0] == '\0' && !chain_slot_container_kept(i)) {
 			chain_handout(i);
 			return i;
 		}
@@ -7644,7 +7662,11 @@ static void write_pkg_json(const struct pkg_entry *e, struct json_writer *w)
 	 * container's name, exactly when keep_on_failure preserved one for
 	 * this entry's most recent failed attempt -- null otherwise. */
 	jw_key(w, "kept_build_container");
-	if (e->kept_build_container[0] != '\0')
+	/* #770: the name survives a fresh attempt while the container exists,
+	 * so it is shown only while it does -- never a deleted one. */
+	if (e->kept_build_container[0] != '\0' &&
+	    (g_build_container_live_fn == NULL ||
+	     g_build_container_live_fn(e->kept_build_container)))
 		jw_str(w, e->kept_build_container);
 	else
 		jw_null(w);
@@ -12138,12 +12160,16 @@ static enum pkg_error start_fetch_for(const char *name, int chain_idx, pid_t *ou
 	e->status = PIPELINE_OK; /* the previous attempt's outcome is not this
 	                          * attempt's story; cleared alongside error[]
 	                          * rather than left to outlive it */
-	e->kept_build_container[0] = '\0'; /* ADR-0175: a fresh attempt starting means any
-	                                     * previously-preserved failed build container's
-	                                     * name is no longer this entry's current story --
-	                                     * the memset() above already clears it for the
-	                                     * fresh-slot case, this covers the upgrade-reuse
-	                                     * case (e != NULL, not memset()'d) too. */
+	/* ADR-0175: a fresh attempt starting means a previously-preserved
+	 * failed build container's name is no longer this entry's story --
+	 * unless that container still exists (#770): this attempt runs in
+	 * another slot (chain_alloc() skips a kept one), and the kept name is
+	 * how `pkg resume` finds the tree. The memset() above already clears
+	 * it for the fresh-slot case; this covers the upgrade-reuse case. */
+	if (e->kept_build_container[0] != '\0' &&
+	    (g_build_container_live_fn == NULL ||
+	     !g_build_container_live_fn(e->kept_build_container)))
+		e->kept_build_container[0] = '\0';
 	e->progress_known = 0; /* #388: the last attempt's phases are not this one's */
 	e->cache_hit = cache_hit;
 	/*

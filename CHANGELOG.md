@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A kept build container is not a free slot (#770)
+
+- **Before:** a build kept by `--keep-on-failure` (ADR-0175) left its container `__pkgbuild-<slot>`, but the slot counted as free once its chain ended. The next build took that slot and failed at spawn (`a registry entry with this name already exists`), and its fetch cleared the entry's kept name, so `pkg resume` answered 404. The only way on was deleting the container by hand. It happened four times on 2026-11-28 and 2026-11-29.
+- **Now:** `chain_alloc()` skips a slot whose build container still exists, asking main.c through the existing liveness hook, so the next build runs in another slot. When every slot holds a job or a kept container, an install queues as for full slots (ADR-0393). A fresh attempt keeps the entry's kept name while that container exists, and the read shows it only while it does. `test_pkg` adds a second attempt with the kept container still there: it fails for its own reason, the kept container survives, and the entry still names it.
+
 ### A recipe may declare up to 8192 sources (ADR-0404)
 
 - **Before:** ADR-0400 refused a recipe with more than 4096 sources, and `cbs explain` wrote into a 4 MiB buffer. Grafana's Go server needs 5,916 module files (1,565 zips and 4,351 `go.mod`, across a 38-module workspace, measured 2026-11-29), so it could not be one recipe.

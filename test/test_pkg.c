@@ -7482,6 +7482,52 @@ skip_hostbuild:
 		}
 		cix_response_free(&r);
 
+		/*
+		 * #770: with the kept container still there, a fresh attempt
+		 * must run in another slot -- failing for its own reason, never
+		 * "could not start the build container" on the kept one's name
+		 * -- and the entry must still name the kept container, which
+		 * still exists, so `pkg resume` can find it.
+		 */
+		memset(&r, 0, sizeof(r));
+		if (cix_client_request(&client, "POST", "/v1/pkg/install",
+		                       "{\"name\":\"keepfail\",\"upgrade\":true}", &r) != 0 ||
+		    r.status != 202) {
+			fprintf(stderr, "FAIL: #770 POST install keepfail again, status=%d\n", r.status);
+			ok = 0;
+		}
+		cix_response_free(&r);
+		if (poll_pkg_state(&client, "keepfail", state, sizeof(state), 200) != 0 ||
+		    strcmp(state, "failed") != 0) {
+			fprintf(stderr, "FAIL: #770 the second keepfail attempt ended in state '%s'\n", state);
+			ok = 0;
+		}
+		memset(&r, 0, sizeof(r));
+		if (cix_client_request(&client, "GET", "/v1/pkg/keepfail", NULL, &r) == 0 && r.json != NULL) {
+			const char *err = json_str_field(r.json, "error");
+			const char *kbc = json_str_field(r.json, "kept_build_container");
+
+			if (err != NULL && strstr(err, "could not start the build container") != NULL) {
+				fprintf(stderr, "FAIL: #770 the second attempt took the kept slot: %s\n", err);
+				ok = 0;
+			}
+			if (kbc == NULL || strcmp(kbc, kept_name) != 0) {
+				fprintf(stderr, "FAIL: #770 the entry forgot the kept container %s (now '%s')\n",
+				        kept_name, kbc != NULL ? kbc : "(null)");
+				ok = 0;
+			}
+		}
+		cix_response_free(&r);
+		snprintf(kf_container_path, sizeof(kf_container_path), "/v1/containers/%s", kept_name);
+		memset(&r, 0, sizeof(r));
+		if (cix_client_request(&client, "GET", kf_container_path, NULL, &r) != 0 || r.status != 200) {
+			fprintf(stderr, "FAIL: #770 the kept container %s is gone after a second attempt "
+			                "(status=%d)\n",
+			        kept_name, r.status);
+			ok = 0;
+		}
+		cix_response_free(&r);
+
 		/* explicit cleanup -- the completely ordinary DELETE path,
 		 * no new mechanism. */
 		snprintf(kf_container_path, sizeof(kf_container_path), "/v1/containers/%s", kept_name);
