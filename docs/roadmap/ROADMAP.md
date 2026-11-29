@@ -2462,6 +2462,22 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 66 build tar
 - **#689 live:** 687 ran its first drain at 11:02:26 (`image gc: set aside 3 version(s)`). At 11:10 `cixctl process ls` showed no cixd child but procfuse and the watchdog. A look logs nothing when it finds the drops settled or still pending, so that absence alone cannot tell a working check from one that never ran. Nor does the gap between staging and switching prove it: 9 s at 687 → 688, but 5 s at 686 → 687, on the old code, so a short gap shows only that no check was pending then. What holds the change is `test_blocking_waits` and the code. A `deleted subvolumes were still being freed after 7200 s` line would show the looks ran for two hours without holding anything, and that drops are not settling on .95.
 - **#690 shown live at the next switch.** It acts in the process that *writes* the handover, and 686 wrote this one, so the kernel log again took 2,180 lines at 11:02:26. At the 687 → 688 switch (12:22:12, 687 writing), the kernel log has no line at all from two seconds before to five seconds after.
 
+## Part 385: a container's certificate may carry extra names (#778, 0.2.57-737)
+
+**What shipped.**
+- `pki_names` on a container definition, with `pki_issue`, at most 8: extra DNS names for its issued certificate, each also in its site-qualified form. It is for aliases a DNS record points at the container, such as `search` for SearXNG.
+- Before staging, the create compares the container's own issued certificate with the names it wants now. When they differ it reissues the certificate in place (`pki_cert_reissue()`): the new key and certificate are made beside the old ones and renamed over them only once both exist, so a failure keeps the old certificate. This also ends the recorded limit that a moved address left a stale IP SAN.
+- The SAN limit is 24 (was 8), for `POST /v1/pki/certs` too.
+
+**How it was verified.**
+- **Compile probes:** `probe-cix-compile@0.2.57-845` passed the full selftest. 843 had failed `test_pki`'s #734 case, written for the old limit of 8. `test_pki` checks:
+  - the names are on the certificate;
+  - `pki_names` without `pki_issue` is a 400;
+  - a restart with unchanged names keeps the same serial;
+  - a deployment re-apply that changes `pki_names` reissues the certificate: new serial, new name present, old name gone.
+- **Before release,** the box's container-owned certificates were compared with what the create now wants. Only `ldap-2` differs: it predates #727 and lacks its qualified name, so it is reissued at its next start.
+- **Live:** 0.2.57-737 switched in place at 16:04 UTC on 2026-11-29. vpn-1 and vpn-2 had dial tone afterwards.
+
 ## Part 384: a re-apply asks the create's checks before it stops anything; a pending roll survives a switch (#775, #773, ADR-0403, 0.2.57-736)
 
 **What shipped.**
