@@ -17199,14 +17199,23 @@ static int bodies_equal_but_live(const struct json_value *a, const struct json_v
 	return 1;
 }
 
-static int create_container_from_body(const char *body, size_t body_len,
-                                       struct registry_entry **out_entry,
-                                       char out_restart_policy[16], int *out_restart_delay_seconds,
-                                       char out_depends_on[][REGISTRY_NAME_MAX],
-                                       int *out_depends_on_count, int *out_follow_rolling,
-                                       int *out_has_follow_rolling_jitter,
-                                       int *out_follow_rolling_jitter_seconds, char *err_msg,
-                                       size_t err_msg_size)
+/*
+ * The create, and its checks alone (#775). With check_only set it makes
+ * every refusal it would make up to its first write (ADR-0346's
+ * boundary), and returns 0 there having written nothing: it skips only
+ * what depends on the container not existing yet -- the name collision,
+ * an automatic address, the logged dns_servers default. A deployment
+ * re-apply asks this before storing a definition, so a definition the
+ * create would refuse never stops the running container.
+ */
+static int create_or_check_container(const char *body, size_t body_len,
+                                     struct registry_entry **out_entry,
+                                     char out_restart_policy[16], int *out_restart_delay_seconds,
+                                     char out_depends_on[][REGISTRY_NAME_MAX],
+                                     int *out_depends_on_count, int *out_follow_rolling,
+                                     int *out_has_follow_rolling_jitter,
+                                     int *out_follow_rolling_jitter_seconds, char *err_msg,
+                                     size_t err_msg_size, int check_only)
 {
 	struct json_value *root;
 	const struct json_value *jname, *jimage, *jimage_version, *jservices, *jmem, *jswapmax, *jpids, *jcpu, *jcpuset,
@@ -17666,6 +17675,18 @@ static int create_container_from_body(const char *body, size_t body_len,
 			if (has_ip) {
 				enum network_error ip_err = network_ip_available(n, ip_be);
 
+				/* #775: a check of a running container's new definition
+				 * finds the address held by that container itself,
+				 * which the create that follows its stop will not. The
+				 * same rule device grants follow (devicestate.h). */
+				if (check_only && ip_err == NETWORK_ERR_IP_TAKEN) {
+					char self[REGISTRY_NAME_MAX];
+					int self_tearing = 0;
+
+					if (registry_ip_holder(ip_be, self, sizeof(self), &self_tearing) &&
+					    strcmp(self, name) == 0)
+						ip_err = NETWORK_OK;
+				}
 				if (ip_err != NETWORK_OK) {
 					const char *ip_msg;
 					int ip_status = network_error_to_status(ip_err, &ip_msg);
@@ -18305,7 +18326,7 @@ static int create_container_from_body(const char *body, size_t body_len,
 		}
 	}
 
-	if (registry_find(name) != NULL) {
+	if (!check_only && registry_find(name) != NULL) {
 		/*
 		 * Message BEFORE the free, not after (#421). `name` is
 		 * json_as_string(jname), pointing into root's own string
@@ -18340,7 +18361,9 @@ static int create_container_from_body(const char *body, size_t body_len,
 	for (i = 0; i < (size_t)net_count; i++) {
 		int arc;
 
-		if (net_has_ip[i])
+		/* A check takes no address: the container being checked holds
+		 * its own, and a full pool would refuse it falsely (#775). */
+		if (net_has_ip[i] || check_only)
 			continue;
 		arc = network_alloc_ip(net_attachments[i].name, &net_attachments[i].ip_be);
 		if (arc == -2) {
@@ -18395,7 +18418,7 @@ static int create_container_from_body(const char *body, size_t body_len,
 	 *   accident, via a flag in a deployment recipe this daemon does not
 	 *   control, which is exactly the coupling not to rely on.
 	 */
-	if (jdns_servers == NULL && !files_have_resolv_conf && net_count > 0 &&
+	if (!check_only && jdns_servers == NULL && !files_have_resolv_conf && net_count > 0 &&
 	    !declares_dns_server_role(root) && !dns_server_is_registered(name)) {
 		char skipped[256];
 
@@ -18518,6 +18541,13 @@ static int create_container_from_body(const char *body, size_t body_len,
 			json_free(root);
 			return gone;
 		}
+	}
+
+	/* #775: a check stops here, at the first write, having refused
+	 * everything the create would refuse before it. */
+	if (check_only) {
+		json_free(root);
+		return 0;
 	}
 
 	snprintf(container_base, sizeof(container_base), "%s/%s", container_root, name);
@@ -19963,6 +19993,39 @@ static int create_container_from_body(const char *body, size_t body_len,
 
 	*out_entry = entry;
 	return 0;
+}
+
+static int create_container_from_body(const char *body, size_t body_len,
+                                       struct registry_entry **out_entry,
+                                       char out_restart_policy[16], int *out_restart_delay_seconds,
+                                       char out_depends_on[][REGISTRY_NAME_MAX],
+                                       int *out_depends_on_count, int *out_follow_rolling,
+                                       int *out_has_follow_rolling_jitter,
+                                       int *out_follow_rolling_jitter_seconds, char *err_msg,
+                                       size_t err_msg_size)
+{
+	return create_or_check_container(body, body_len, out_entry, out_restart_policy,
+	                                 out_restart_delay_seconds, out_depends_on, out_depends_on_count,
+	                                 out_follow_rolling, out_has_follow_rolling_jitter,
+	                                 out_follow_rolling_jitter_seconds, err_msg, err_msg_size, 0);
+}
+
+/*
+ * #775: 0 when the create would accept body, else the status it would
+ * answer with its reason in err_msg. Writes nothing.
+ */
+static int container_body_check(const char *body, size_t body_len, char *err_msg,
+                                size_t err_msg_size)
+{
+	struct registry_entry *entry = NULL;
+	char restart_policy[16];
+	int restart_delay_seconds, depends_on_count, follow_rolling, has_jitter, jitter;
+	char depends_on[CONTAINERDEF_MAX_DEPENDS][REGISTRY_NAME_MAX];
+
+	return create_or_check_container(body, body_len, &entry, restart_policy,
+	                                 &restart_delay_seconds, depends_on, &depends_on_count,
+	                                 &follow_rolling, &has_jitter, &jitter, err_msg, err_msg_size,
+	                                 1);
 }
 
 /*
@@ -24209,10 +24272,13 @@ static void arm_rolling_restart_timer(const char *name, int delay_seconds);
  * roll_group, category) is stored with no restart, those fields checked
  * as the create checks them.
  *
- * Not validated beyond parsing: there is no create that does nothing, so
- * a definition the create refuses leaves the container down, retried
- * with its reason in restart_refused (ADR-0346), until a corrected
- * deployment is applied.
+ * A changed definition is first put through the create's own checks
+ * (container_body_check(), #775), so one the create would refuse is
+ * this request's error and nothing is stored or stopped. What the check
+ * cannot see -- a reference that disappears between the apply and the
+ * restart, or a refusal made after the create's first write -- still
+ * leaves the container down, retried with its reason in
+ * restart_refused (ADR-0346).
  */
 static void deployment_replace(int fd, const char *name, struct container_def *def,
                                const char *rendered)
@@ -24307,6 +24373,34 @@ static void deployment_replace(int fd, const char *name, struct container_def *d
 			json_free(oroot);
 			jw_free(&w);
 			respond_error(fd, 409, "Conflict", msg);
+			return;
+		}
+	}
+
+	/*
+	 * #775: the create's own checks, before anything is stored or
+	 * stopped. A definition the create would refuse used to be stored,
+	 * the running container stopped by the rolling restart, and the
+	 * restart then refused and retried (ADR-0346) -- an outage until a
+	 * corrected deployment arrived. Now it is this request's error and
+	 * the container is untouched.
+	 */
+	if (proot != NULL && jsondiff_equal(proot, oroot) != 1) {
+		char why[512], msg[640];
+		int st = container_body_check(w.buf, w.len, why, sizeof(why));
+
+		if (st != 0) {
+			snprintf(msg, sizeof(msg),
+			         "the new definition would be refused by the create: %s -- nothing was "
+			         "changed, and the container keeps running its current definition",
+			         why);
+			json_free(proot);
+			json_free(oroot);
+			jw_free(&w);
+			respond_error(fd, st, st == 409 ? "Conflict"
+			                      : st == 400 ? "Bad Request"
+			                                  : "Internal Server Error",
+			              msg);
 			return;
 		}
 	}

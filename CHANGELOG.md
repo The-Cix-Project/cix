@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A re-apply asks the create's checks before it stops anything (#775, ADR-0403)
+
+- **Before:** re-applying a deployment checked the new definition only for parsing and its name (ADR-0392's stated limit). A definition the create would refuse was stored, the running container stopped by the rolling restart, and the restart then refused and retried. On 2026-11-28 a `ready.timeout_seconds` of 600 kept a VPN exit down for about three minutes.
+- **Now:** a changed definition first runs the create's own checks up to the create's first write: the create function takes a check-only flag, wrapped as `container_body_check()`, so there is no second validator. Skipped there is only what depends on the container not existing yet (the name collision, an automatic address, the logged `dns_servers` default), and an explicit address held by the container itself is not a conflict. A refusal is the request's 400 or 409 with the create's reason, and nothing is stored or stopped. `test_deployment` re-applies a running container with a 600 s ready timeout (400, same pid) and then with 300 s (202 restarting).
+
 ### A ready probe may be required to pass (#774, ADR-0402)
 
 - **Before:** a service's ready probe that had not passed by its timeout was reported and the service treated as ready. So a roll group (ADR-0385), and ADR-0401's canary, counted a member as ready when its probe said it was not doing its job: the VPN exits' tunnel gate opened after the timeout whether or not the tunnel had a handshake. Separately, a `command` probe was never timed out at all: cix-init's supervision turn returned before the deadline check, so a command probe that never passed kept its service not ready for ever, against the contract.

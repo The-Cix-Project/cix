@@ -488,6 +488,81 @@ int main(void)
 		      "ADR-0399: and nothing was stored");
 		cix_response_free(&r);
 
+		/*
+		 * #775: a changed definition the create would refuse -- here a
+		 * ready timeout above the 1-300 range -- is this request's 400,
+		 * and the running container is never stopped. On 2026-11-28 the
+		 * same mistake stopped a VPN exit for three minutes. A valid
+		 * change still restarts it, so the check refuses nothing the
+		 * create accepts for a running container.
+		 */
+		{
+			static const char badready[] =
+			    "{\"name\":\"labeltest\",\"content\":\"{\\\"name\\\":\\\"labeltest\\\","
+			    "\\\"image\\\":\\\"base\\\",\\\"services\\\":[{\\\"name\\\":\\\"main\\\","
+			    "\\\"on_exit\\\":\\\"fail-container\\\",\\\"cmd\\\":[\\\"/bin/true\\\","
+			    "\\\"600\\\",\\\"0\\\"],\\\"ready\\\":{\\\"command\\\":[\\\"/bin/true\\\","
+			    "\\\"0\\\",\\\"0\\\"],\\\"timeout_seconds\\\":600}}],\\\"restart\\\":"
+			    "\\\"on-failure\\\",\\\"category\\\":\\\"net/edge\\\",\\\"roll_group\\\":"
+			    "\\\"pair\\\"}\"}";
+			static const char goodready[] =
+			    "{\"name\":\"labeltest\",\"content\":\"{\\\"name\\\":\\\"labeltest\\\","
+			    "\\\"image\\\":\\\"base\\\",\\\"services\\\":[{\\\"name\\\":\\\"main\\\","
+			    "\\\"on_exit\\\":\\\"fail-container\\\",\\\"cmd\\\":[\\\"/bin/true\\\","
+			    "\\\"600\\\",\\\"0\\\"],\\\"ready\\\":{\\\"command\\\":[\\\"/bin/true\\\","
+			    "\\\"0\\\",\\\"0\\\"],\\\"timeout_seconds\\\":300}}],\\\"restart\\\":"
+			    "\\\"on-failure\\\",\\\"category\\\":\\\"net/edge\\\",\\\"roll_group\\\":"
+			    "\\\"pair\\\"}\"}";
+			long pid_now = -3;
+
+			memset(&r, 0, sizeof(r));
+			CHECK(cix_client_request(&client, "POST", "/v1/deployments", badready, &r) == 0 &&
+			          r.status == 204,
+			      "#775: store a deployment whose ready timeout is 600");
+			cix_response_free(&r);
+			memset(&r, 0, sizeof(r));
+			CHECK(cix_client_request(&client, "POST", "/v1/deployments/labeltest/apply", "{}",
+			                         &r) == 0 &&
+			          r.status == 400 && r.body != NULL &&
+			          strstr(r.body, "timeout_seconds") != NULL,
+			      "#775: re-applying it is 400, naming timeout_seconds");
+			if (r.status != 400)
+				fprintf(stderr, "  re-apply said: status=%d body=%s\n", r.status,
+				        r.body != NULL ? r.body : "(null)");
+			cix_response_free(&r);
+			sleep(2);
+			memset(&r, 0, sizeof(r));
+			CHECK(cix_client_request(&client, "GET", "/v1/containers/labeltest", NULL, &r) == 0 &&
+			          r.json != NULL,
+			      "GET labeltest after the refused re-apply");
+			if (r.json != NULL)
+				pid_now = (long)json_as_number(json_object_get(r.json, "pid"));
+			CHECK(pid_now == pid_before && r.json != NULL &&
+			          json_str_field(r.json, "status") != NULL &&
+			          strcmp(json_str_field(r.json, "status"), "running") == 0,
+			      "#775: and the container was never stopped (same pid, running)");
+			if (pid_now != pid_before)
+				fprintf(stderr, "  pid %ld before, %ld after the refused re-apply\n",
+				        pid_before, pid_now);
+			cix_response_free(&r);
+
+			memset(&r, 0, sizeof(r));
+			CHECK(cix_client_request(&client, "POST", "/v1/deployments", goodready, &r) == 0 &&
+			          r.status == 204,
+			      "#775: store the same deployment with timeout 300");
+			cix_response_free(&r);
+			memset(&r, 0, sizeof(r));
+			CHECK(cix_client_request(&client, "POST", "/v1/deployments/labeltest/apply", "{}",
+			                         &r) == 0 &&
+			          r.status == 202 && r.body != NULL &&
+			          strstr(r.body, "\"restarting\"") != NULL,
+			      "#775: a valid change to the running container still restarts it (202)");
+			if (r.status != 202)
+				fprintf(stderr, "  re-apply said: status=%d body=%s\n", r.status,
+				        r.body != NULL ? r.body : "(null)");
+			cix_response_free(&r);
+		}
+
 		CHECK(cix_client_request(&client, "DELETE", "/v1/containers/labeltest", NULL, &r) == 0,
 		      "rm labeltest");
 		cix_response_free(&r);

@@ -10010,7 +10010,10 @@ paths:
         "400":
           description: >
             Invalid secrets JSON, the rendered body failed real
-            container-create validation, or the image this deployment
+            container-create validation (on a re-apply too: a changed
+            definition the create would refuse is refused here, nothing
+            is stored and the running container is untouched, #775), or
+            the image this deployment
             names cannot be built toward -- it does not exist at all, or
             it is empty with neither a manifest nor an image recipe to
             declare one from (ADR-0270).
@@ -10031,6 +10034,8 @@ paths:
             field only a create reads (restart, restart_delay_seconds,
             depends_on, follow_rolling, follow_rolling_jitter_seconds): remove
             the container and apply again; its secrets are kept (ADR-0392).
+            Also a changed definition whose create would answer 409, such
+            as an address another container holds (#775).
           content:
             application/json:
               schema:
