@@ -90,8 +90,14 @@
  * it to every ready service that does (ADR-0384). EV_UP reports this
  * number, and cixd keeps it: an older cix-init ignores the op, so cixd
  * restarts those services instead.
+ *
+ * 5: a service may declare ready_required: a probe that has not passed by
+ * ready_timeout_seconds keeps the service not ready, and keeps probing,
+ * instead of treating it as ready (ADR-0402). Both sides ship in one
+ * artifact and a container gets the cix-init of the cixd that starts it,
+ * so the bump only makes a mismatch die with a message.
  */
-#define CIXINIT_VERSION 4
+#define CIXINIT_VERSION 5
 /* The first version that understands CIXINIT_OP_RELOAD. */
 #define CIXINIT_VERSION_RELOAD 4
 
@@ -216,7 +222,11 @@ struct cixinit_service {
 	int uid; /* -1: inherit cix-init's own (the container's root) */
 	int gid;
 	int reload_signal; /* 0: none. Sent by CIXINIT_OP_RELOAD (ADR-0384) */
-	int reserved[3];
+	/* 1: a probe that has not passed by ready_timeout_seconds keeps the
+	 * service not ready and keeps probing (ADR-0402); 0: it is treated as
+	 * ready. Meaningless without a probe. */
+	int ready_required;
+	int reserved[2];
 };
 
 /* cixinit_command.op */

@@ -268,6 +268,17 @@ static int parse_one(const struct json_value *item,
 		              err_size) != 0)
 			return -1;
 		s->ready_timeout_seconds = v;
+		/* ADR-0402: a timeout keeps the service not ready. */
+		{
+			const struct json_value *jreq = json_object_get(jready, "required");
+
+			if (jreq != NULL && jreq->type != JSON_BOOL) {
+				snprintf(err, err_size, "service '%s': ready.required must be true or false",
+				         name);
+				return -1;
+			}
+			s->ready_required = jreq != NULL && jreq->u.boolean;
+		}
 	} else {
 		s->ready_timeout_seconds = DEFAULT_READY_TIMEOUT;
 	}

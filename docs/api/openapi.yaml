@@ -19076,7 +19076,10 @@ components:
             whatever the container's addresses were. If the probe has not passed within
             timeout_seconds the failure is reported and the service is
             treated as ready so dependents proceed -- the same
-            behaviour the container-level check had one layer up.
+            behaviour the container-level check had one layer up --
+            unless the probe declares required: true, which keeps it not
+            ready and still probing (ADR-0402). This holds for all three
+            kinds; before ADR-0402 a command probe was never timed out.
         on_exit:
           title: On exit
           type: string
@@ -19162,7 +19165,24 @@ components:
           maximum: 300
           default: 30
           title: Probe timeout (seconds)
-          description: How long the probe may fail before the service is treated as ready anyway.
+          description: >
+            How long the probe may fail before the service is treated as
+            ready anyway -- or, with required, before the timeout is
+            reported while the service stays not ready.
+        required:
+          type: boolean
+          default: false
+          title: Must pass
+          description: >
+            ADR-0402. When true, a probe that has not passed within
+            timeout_seconds keeps the service NOT ready: the timeout is
+            reported once and probing continues, so the service becomes
+            ready the moment the probe passes. Services after it wait,
+            the container is not ready, and so a roll group holds
+            (ADR-0385) and a rolled container that does not pass within
+            its rollback window goes back (ADR-0323). Use it when ready
+            must mean the service does its job, such as a tunnel with a
+            recent handshake.
 
     InterfaceGrantRequest:
       type: object
@@ -19319,7 +19339,7 @@ components:
         ready_probe:
           type: object
           nullable: true
-          description: The declared probe (tcp_port | socket | command, plus timeout_seconds), or null.
+          description: The declared probe (tcp_port | socket | command, plus timeout_seconds and required, ADR-0402), or null.
         on_exit:
           type: string
           enum: [restart, stop, fail-container]

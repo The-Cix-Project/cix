@@ -9656,6 +9656,15 @@ static void container_init_log_report(struct registry_entry *entry, const struct
 		logstore_write_container(entry->name, "info", "service %s stopped by operator", svc);
 		break;
 	case CIXINIT_EV_FAILED:
+		/* ADR-0402: detail 1 is a required probe -- not a failure that
+		 * ends anything: it stays not ready and is still probed. */
+		if (r->a == CIXINIT_FAIL_PROBE && r->b == 1) {
+			logstore_write_container(entry->name, "warn",
+			                         "service %s: ready probe timed out; it is required, so the "
+			                         "service stays not ready and is still probed (ADR-0402)",
+			                         svc);
+			break;
+		}
 		logstore_write_container(entry->name, "error", "service %s failed: %s (%d)", svc,
 		                         r->a == CIXINIT_FAIL_PROBE ? "ready probe timed out"
 		                         : r->a == CIXINIT_FAIL_ONESHOT ? "oneshot exited non-zero"

@@ -568,6 +568,7 @@ struct svc {
 	long pid;             /* the running child, or 0 */
 	int out_fd;           /* its stdout/stderr pipe, from argv */
 	long probe_deadline;  /* monotonic ms: report CIXINIT_FAIL_PROBE after this */
+	int probe_reported;   /* ADR-0402: a required probe's timeout has been reported */
 	long probe_pid;       /* a running CIXINIT_READY_COMMAND child, or 0 */
 	long probe_pid_deadline; /* monotonic ms */
 	int probe_fd;         /* CIXINIT_READY_TCP: the in-flight connect, or -1 (#413) */
@@ -906,6 +907,7 @@ static void start_service(int idx)
 	 * calls on every concluded attempt. */
 	s->probe_addr_idx = 0;
 	probe_fd_release(s);
+	s->probe_reported = 0;
 	s->probe_deadline = now_ms() +
 	                    (s->def.ready_timeout_seconds > 0 ? s->def.ready_timeout_seconds : 30) *
 	                            1000L;
@@ -1125,16 +1127,33 @@ static void probe_service(int idx, long now)
 		memcpy(a.sun_path, s->def.ready_path, len);
 		ready = probe_connect_unix(&a, (long)(2 + len + 1));
 	} else if (s->def.ready_kind == CIXINIT_READY_COMMAND) {
+		/*
+		 * A pass arrives through wait4. The deadline below applies to
+		 * this kind too: before ADR-0402 this branch returned here, so
+		 * a command probe that never passed was never timed out,
+		 * against what the contract says of every probe.
+		 */
 		if (s->probe_pid == 0)
 			probe_command_spawn(s);
 		else if (now >= s->probe_pid_deadline)
 			sc2(SYS_kill, s->probe_pid, SIGKILL);
-		return; /* the answer arrives through wait4 */
 	}
 
 	if (ready) {
 		s->state = ST_READY;
 		report(idx, CIXINIT_EV_READY, 0, 0);
+	} else if (now >= s->probe_deadline && s->def.ready_required) {
+		/*
+		 * ADR-0402: a required probe. Said once, with detail 1, and
+		 * the service stays not ready -- dependents keep waiting,
+		 * and so does a roll group -- while probing goes on, so it
+		 * becomes ready the moment the probe passes.
+		 */
+		if (!s->probe_reported) {
+			s->probe_reported = 1;
+			report(idx, CIXINIT_EV_FAILED, CIXINIT_FAIL_PROBE, 1);
+			say2("ready probe timed out, still not ready (required): ", s->def.name);
+		}
 	} else if (now >= s->probe_deadline) {
 		/*
 		 * Same behaviour as the container-level readiness check one
@@ -1145,6 +1164,12 @@ static void probe_service(int idx, long now)
 		report(idx, CIXINIT_EV_FAILED, CIXINIT_FAIL_PROBE, 0);
 		say2("ready probe timed out, treating as ready: ", s->def.name);
 		probe_fd_release(s); /* a TCP probe's connect may still be in flight */
+		if (s->probe_pid > 0) {
+			/* A command probe still running: its exit is reaped as an
+			 * orphan, and it can no longer change the state. */
+			sc2(SYS_kill, s->probe_pid, SIGKILL);
+			s->probe_pid = 0;
+		}
 		s->state = ST_READY;
 		report(idx, CIXINIT_EV_READY, 1, 0);
 	}

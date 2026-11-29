@@ -82,7 +82,7 @@ static void test_example(void)
 	    "{\"name\":\"hostkeys\",\"type\":\"oneshot\",\"cmd\":[\"/usr/bin/ssh-keygen\",\"-A\"]},"
 	    "{\"name\":\"nslcd\",\"cmd\":[\"/usr/sbin/nslcd\",\"-d\"],\"ready\":{\"socket\":\"/run/nslcd/socket\"},\"reload_signal\":\"SIGHUP\"},"
 	    "{\"name\":\"sshd\",\"cmd\":[\"/usr/sbin/sshd\",\"-D\",\"-e\"],\"after\":[\"hostkeys\",\"nslcd\"],"
-	    " \"ready\":{\"tcp_port\":22,\"timeout_seconds\":45},\"stop_signal\":\"SIGINT\","
+	    " \"ready\":{\"tcp_port\":22,\"timeout_seconds\":45,\"required\":true},\"stop_signal\":\"SIGINT\","
 	    " \"restart_delay_seconds\":5,\"uid\":0}"
 	    "]}";
 
@@ -109,6 +109,8 @@ static void test_example(void)
 	CHECK(t.svc[1].reload_signal == SIGHUP && t.svc[0].reload_signal == 0 &&
 	          t.svc[2].reload_signal == 0,
 	      "reload_signal: declared on nslcd, none by default (ADR-0384)");
+	CHECK(t.svc[2].ready_required == 1 && t.svc[1].ready_required == 0,
+	      "ready.required: declared on sshd, false by default (ADR-0402)");
 	/*
 	 * #477: the addresses a TCP probe tries live on the hello, once
 	 * per container, not on each service. A per-service field is what

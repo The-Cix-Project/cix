@@ -987,6 +987,141 @@ static int test_sigpipe_default(void)
 	return 0;
 }
 
+/*
+ * ADR-0402. 13: a command probe that never passes is timed out and the
+ * service treated as ready (before ADR-0402 a command probe was never
+ * timed out). 14: a REQUIRED probe that has not passed by its timeout is
+ * reported once with detail 1, the service stays not ready and its
+ * dependent does not start, and it becomes ready the moment the probe
+ * passes -- here, when a file the probe tests for appears.
+ */
+static int test_required_probe(void)
+{
+	struct cixinit_service svcs[3];
+	struct init_run r;
+	struct cixinit_report rep;
+	char dir[] = "/tmp/cix_test_reqprobe_XXXXXX";
+	char flag[64];
+	const char *probe_argv[4];
+	int status, fd, early = 0, failed_seen = 0, ready_seen = 0, dep_started = 0;
+	static const char *const sleep_argv[] = { "/bin/sh", "-c", "exec sleep 60", NULL };
+	static const char *const never_argv[] = { "/bin/sh", "-c", "exit 1", NULL };
+
+	printf("13-14. a command probe is timed out; a required probe keeps its service not ready\n");
+	if (mkdtemp(dir) == NULL) {
+		perror("  mkdtemp");
+		return -1;
+	}
+	snprintf(flag, sizeof(flag), "%s/up", dir);
+	probe_argv[0] = "/bin/test";
+	probe_argv[1] = "-e";
+	probe_argv[2] = flag;
+	probe_argv[3] = NULL;
+	if (access("/bin/test", X_OK) != 0)
+		probe_argv[0] = "/usr/bin/test";
+
+	svc_init(&svcs[0], "slow", CIXINIT_TYPE_DAEMON, sleep_argv);
+	svcs[0].ready_kind = CIXINIT_READY_COMMAND;
+	svcs[0].ready_timeout_seconds = 1;
+	argv_pack(svcs[0].ready_path, sizeof(svcs[0].ready_path), never_argv);
+	svc_init(&svcs[1], "tunnel", CIXINIT_TYPE_DAEMON, sleep_argv);
+	svcs[1].ready_kind = CIXINIT_READY_COMMAND;
+	svcs[1].ready_timeout_seconds = 1;
+	svcs[1].ready_required = 1;
+	argv_pack(svcs[1].ready_path, sizeof(svcs[1].ready_path), probe_argv);
+	svc_init(&svcs[2], "uses-tunnel", CIXINIT_TYPE_DAEMON, sleep_argv);
+	svcs[2].after_mask = 1u << 1;
+
+	if (init_spawn(&r, svcs, 3, 0) != 0)
+		return -1;
+	if (wait_for(&r, -1, CIXINIT_EV_UP, &rep) < 0)
+		return -1;
+
+	/*
+	 * One loop over every report for four seconds (both timeouts are
+	 * 1 s), so neither service's events are read past and lost.
+	 * 13: slow is reported with detail 0, then ready with a=1.
+	 * 14: tunnel is reported once with detail 1 and is never ready, and
+	 * its dependent never starts.
+	 */
+	{
+		struct timespec t0, t1;
+		int slow_failed = 0, slow_ready = 0;
+
+		clock_gettime(CLOCK_MONOTONIC, &t0);
+		for (;;) {
+			clock_gettime(CLOCK_MONOTONIC, &t1);
+			if (elapsed_ms(&t0, &t1) > 4000)
+				break;
+			if (read_report(&r, &rep, 200) != 0)
+				continue;
+			printf("    report: service=%d %s a=%d b=%d\n", rep.service, ev_name(rep.event), rep.a,
+			       rep.b);
+			if (rep.service == 0 && rep.event == CIXINIT_EV_FAILED && rep.a == CIXINIT_FAIL_PROBE &&
+			    rep.b == 0)
+				slow_failed = 1;
+			if (rep.service == 0 && rep.event == CIXINIT_EV_READY)
+				slow_ready = slow_failed && rep.a == 1 ? 1 : -1;
+			if (rep.service == 1 && rep.event == CIXINIT_EV_FAILED && rep.a == CIXINIT_FAIL_PROBE &&
+			    rep.b == 1)
+				failed_seen++;
+			if (rep.service == 1 && rep.event == CIXINIT_EV_READY)
+				early = 1;
+			if (rep.service == 2 && rep.event == CIXINIT_EV_STARTING)
+				early = 1;
+		}
+		if (slow_ready != 1) {
+			fprintf(stderr, "  FAIL: a command probe that never passes was not timed out and its "
+			                "service treated as ready (failed=%d ready=%d)\n",
+			        slow_failed, slow_ready);
+			return -1;
+		}
+	}
+	if (failed_seen != 1 || early) {
+		fprintf(stderr, "  FAIL: required probe: %d timeout report(s), want 1; ready or dependent "
+		                "started early: %d\n",
+		        failed_seen, early);
+		return -1;
+	}
+
+	/* The condition arrives: tunnel becomes ready, then its dependent starts. */
+	fd = open(flag, O_WRONLY | O_CREAT, 0644);
+	if (fd < 0) {
+		perror("  open flag");
+		return -1;
+	}
+	close(fd);
+	for (;;) {
+		if (read_report(&r, &rep, REPORT_TIMEOUT_MS) != 0) {
+			fprintf(stderr, "  FAIL: tunnel ready=%d, uses-tunnel started=%d after the flag\n",
+			        ready_seen, dep_started);
+			return -1;
+		}
+		printf("    report: service=%d %s a=%d b=%d\n", rep.service, ev_name(rep.event), rep.a, rep.b);
+		if (rep.service == 1 && rep.event == CIXINIT_EV_READY)
+			ready_seen = rep.a == 0 ? 1 : -1;
+		if (rep.service == 2 && rep.event == CIXINIT_EV_STARTING)
+			dep_started = ready_seen;
+		if (dep_started)
+			break;
+	}
+	if (ready_seen != 1 || dep_started != 1) {
+		fprintf(stderr, "  FAIL: tunnel became ready as a pass (a=0) before its dependent: %d %d\n",
+		        ready_seen, dep_started);
+		return -1;
+	}
+
+	if (send_command(&r, CIXINIT_OP_SHUTDOWN, 0) != 0 || wait_exit(&r, &status) != 0 ||
+	    !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+		fprintf(stderr, "  FAIL: shutdown after the required probe passed\n");
+		return -1;
+	}
+	init_close(&r);
+	unlink(flag);
+	rmdir(dir);
+	return 0;
+}
+
 int main(void)
 {
 	int fails = 0;
@@ -1012,6 +1147,7 @@ int main(void)
 	fails += test_sigpipe_default() != 0;
 	fails += test_sigterm_shutdown() != 0;
 	fails += test_shutdown_before_start() != 0;
+	fails += test_required_probe() != 0;
 
 	printf("CIX-INIT RESULT: %s (%d failure(s))\n", fails == 0 ? "PASS" : "FAIL", fails);
 	return fails == 0 ? 0 : 1;
