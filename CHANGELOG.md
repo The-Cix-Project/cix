@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A container's certificate may carry extra names, and is reissued when its names change (#778)
+
+- **Before:** `pki_issue` issued a certificate for the container's name, its site-qualified name and its addresses, and nothing else, so a friendly alias pointed at the container by a DNS record (`search.<site>` for SearXNG) failed verification. A certificate, once issued, was kept by every later create of that container even when its names were no longer right: an address that moved left a stale IP SAN, a recorded limit.
+- **Now:** `pki_names` (with `pki_issue`, at most 8) adds extra DNS names, each with its site-qualified form. Before staging, the create compares the container's own issued certificate with the names it wants now and reissues it when they differ, so a re-apply that changes `pki_names` (or a moved address) gets a certificate covering exactly what the definition says. A certificate the container did not issue is never replaced. The SAN limit is 24 (was 8), for `POST /v1/pki/certs` too. `test_pki` checks the names are on the certificate, that `pki_names` without `pki_issue` is a 400, and that a restart with unchanged names keeps the same serial.
+
 ### A re-apply asks the create's checks before it stops anything (#775, ADR-0403)
 
 - **Before:** re-applying a deployment checked the new definition only for parsing and its name (ADR-0392's stated limit). A definition the create would refuse was stored, the running container stopped by the rolling restart, and the restart then refused and retried. On 2026-11-28 a `ready.timeout_seconds` of 600 kept a VPN exit down for about three minutes.

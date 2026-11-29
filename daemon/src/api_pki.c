@@ -294,7 +294,7 @@ void handle_pki_cert_create(int fd, const char *body, size_t body_len)
 		if (jsans->type != JSON_ARRAY || jsans->u.array.count == 0 ||
 		    jsans->u.array.count > PKI_MAX_SANS) {
 			json_free(root);
-			respond_error(fd, 400, "Bad Request", "sans must be a non-empty array of at most 8 entries");
+			respond_error(fd, 400, "Bad Request", "sans must be a non-empty array of at most 24 entries");
 			return;
 		}
 		/* The certificate's own name is always a SAN (#734): a client
@@ -320,8 +320,8 @@ void handle_pki_cert_create(int fd, const char *body, size_t body_len)
 			if (san_count == PKI_MAX_SANS) {
 				json_free(root);
 				respond_error(fd, 400, "Bad Request",
-				              "sans plus the certificate's own name come to more than 8 entries -- "
-				              "the name is always a SAN, so list at most 7 others");
+				              "sans plus the certificate's own name come to more than 24 entries -- "
+				              "the name is always a SAN, so list at most 23 others");
 				return;
 			}
 			sans_buf[san_count++] = s;

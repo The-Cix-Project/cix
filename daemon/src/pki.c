@@ -760,6 +760,30 @@ int pki_cert_owned_by(const char *name, const char *owner)
 	return rec != NULL && strcmp(rec->owner_container, owner) == 0;
 }
 
+/*
+ * #778: 1 when the cert named `name` carries exactly the SANs `sans`
+ * (in any order, each once), 0 when it carries a different set or there
+ * is no such cert. The create asks it before staging a container's own
+ * issued cert, and reissues one whose wanted names changed.
+ */
+int pki_cert_sans_equal(const char *name, const char *const *sans, int san_count)
+{
+	struct pki_cert_record *rec = cert_find(name);
+	int i, j;
+
+	if (rec == NULL || rec->san_count != san_count)
+		return 0;
+	for (i = 0; i < san_count; i++) {
+		int found = 0;
+
+		for (j = 0; j < rec->san_count && !found; j++)
+			found = strcmp(rec->sans[j], sans[i]) == 0;
+		if (!found)
+			return 0;
+	}
+	return 1;
+}
+
 int pki_cert_exists(const char *name)
 {
 	return cert_find(name) != NULL;

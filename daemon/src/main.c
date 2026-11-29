@@ -15461,6 +15461,8 @@ static const char *container_body_unknown_key(const struct json_value *root)
 		"sysctls", "env", "dns_servers", "dns_register", "pki_issue", "pki_cert_dir",
 		/* ADR-0280/#397: deliver a pre-existing, unowned cert by name. */
 		"pki_cert",
+		/* #778: extra names for the issued certificate. */
+		"pki_names",
 		"pki_days", "disk", "ldap_provision", "ldap_user", "ldap_group", "ldap_uid",
 		"ldap_secret_dir", "restart", "restart_delay_seconds", "follow_rolling",
 		"follow_rolling_jitter_seconds", "depends_on", "memory_max", "memory_swap_max",
@@ -17330,6 +17332,8 @@ static int create_or_check_container(const char *body, size_t body_len,
 	int pki_issue = 0;
 	char pki_cert_dir_buf[PATH_MAX];
 	char pki_cert_buf[DNS_NAME_MAX];
+	char pki_names_buf[PKI_NAMES_MAX][DNS_NAME_MAX]; /* #778 */
+	int pki_names_count = 0;
 	int pki_days = 365;
 	const struct json_value *jldap_provision, *jldap_user, *jldap_group, *jldap_uid,
 	    *jldap_secret_dir;
@@ -17457,6 +17461,44 @@ static int create_or_check_container(const char *body, size_t body_len,
 		siteconfig_qualify(json_as_string(jpki_cert), pki_cert_buf, sizeof(pki_cert_buf));
 	else
 		pki_cert_buf[0] = '\0';
+
+	/*
+	 * #778: extra names for the issued certificate -- friendly aliases a
+	 * DNS record points at this container. Copied, since root is not
+	 * held for the issue further down; each is qualified there the way
+	 * the container's own name is.
+	 */
+	{
+		const struct json_value *jnames = json_object_get(root, "pki_names");
+
+		if (jnames != NULL) {
+			if (!pki_issue) {
+				json_free(root);
+				snprintf(err_msg, err_msg_size, "pki_names needs pki_issue: true (#778)");
+				return 400;
+			}
+			if (jnames->type != JSON_ARRAY || jnames->u.array.count > PKI_NAMES_MAX) {
+				json_free(root);
+				snprintf(err_msg, err_msg_size,
+				         "pki_names must be an array of at most %d DNS names (#778)",
+				         PKI_NAMES_MAX);
+				return 400;
+			}
+			for (i = 0; i < jnames->u.array.count; i++) {
+				const char *pn = json_as_string(jnames->u.array.items[i]);
+
+				if (pn == NULL || !dns_name_is_valid(pn) ||
+				    strlen(pn) >= sizeof(pki_names_buf[0])) {
+					json_free(root);
+					snprintf(err_msg, err_msg_size,
+					         "pki_names[%zu] is not a valid DNS name (#778)", i);
+					return 400;
+				}
+				snprintf(pki_names_buf[pki_names_count++], sizeof(pki_names_buf[0]), "%s",
+				         pn);
+			}
+		}
+	}
 
 	/* Task #727: auto-provisioning hook. ldap_user_buf left empty
 	 * (rather than defaulted here) when omitted -- the firing block
@@ -19241,10 +19283,9 @@ static int create_or_check_container(const char *body, size_t body_len,
 			 * address is declared once, and a second hand-written copy
 			 * is what drifts the first time a container moves.
 			 *
-			 * Known limit, recorded rather than solved: a container
-			 * whose address later changes hits PKI_ERR_DUPLICATE and
-			 * keeps the cert it has, stale IP SAN included. Deleting
-			 * the cert (or the container) reissues it.
+			 * An address that later changes no longer leaves a stale IP
+			 * SAN behind: a name set that differs from the issued cert's
+			 * reissues it, below (#778).
 			 */
 			pki_sans[pki_san_count++] = name;
 			/*
@@ -19268,6 +19309,56 @@ static int create_or_check_container(const char *body, size_t body_len,
 					continue;
 				pki_sans[pki_san_count] = pki_san_ips[pki_san_count];
 				pki_san_count++;
+			}
+			/*
+			 * #778: the extra names a definition asks for (aliases a
+			 * DNS record points here), each with its qualified form,
+			 * none repeated.
+			 */
+			{
+				static char pki_name_fqdn[PKI_NAMES_MAX][3 * SITECONFIG_NAME_MAX];
+				int k, m;
+
+				for (k = 0; k < pki_names_count; k++) {
+					const char *cand[2];
+
+					siteconfig_qualify(pki_names_buf[k], pki_name_fqdn[k],
+					                   sizeof(pki_name_fqdn[k]));
+					cand[0] = pki_names_buf[k];
+					cand[1] = pki_name_fqdn[k];
+					for (m = 0; m < 2 && pki_san_count < PKI_MAX_SANS; m++) {
+						int dup = 0, q;
+
+						if (cand[m][0] == '\0')
+							continue;
+						for (q = 0; q < pki_san_count && !dup; q++)
+							dup = strcmp(pki_sans[q], cand[m]) == 0;
+						if (!dup)
+							pki_sans[pki_san_count++] = cand[m];
+					}
+				}
+			}
+			/*
+			 * #778: a certificate this container was issued earlier
+			 * whose names are not the ones wanted now -- pki_names
+			 * changed, or an address moved (the limit this comment
+			 * used to record) -- is reissued, so the staged cert
+			 * always covers what the definition says. Only the
+			 * container's own issued cert: one it did not issue is
+			 * never replaced here.
+			 */
+			if (pki_cert_owned_by(name, name) &&
+			    !pki_cert_sans_equal(name, pki_sans, pki_san_count)) {
+				if (pki_cert_delete(name) == PKI_OK)
+					logstore_write("pki", "info",
+					               "%s: its certificate's names changed, so it is reissued "
+					               "(#778)",
+					               name);
+				else
+					logstore_write("pki", "err",
+					               "%s: its certificate's names changed, but the old one could "
+					               "not be removed, so it is kept (#778)",
+					               name);
 			}
 			jw_init(&scratch);
 			perr = pki_cert_create(name, pki_sans, pki_san_count, pki_days, name, &scratch);

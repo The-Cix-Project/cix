@@ -675,6 +675,101 @@ int main(void)
 		}
 
 		/*
+		 * #778: pki_names adds extra names to the issued certificate,
+		 * needs pki_issue, and a plain restart with the same names
+		 * does NOT reissue (the serial stays) -- only a changed name
+		 * set does.
+		 */
+		{
+			char serial_before[128] = "", serial_after[128] = "";
+			int has_search = 0, has_fqdn = 0;
+
+			memset(&r, 0, sizeof(r));
+			if (cix_client_request(&client, "POST", "/v1/containers",
+			                       "{\"name\":\"nonames\",\"image\":\"pkitest\","
+			                       "\"services\":[{\"name\":\"main\",\"cmd\":[\"/bin/daemon_child\","
+			                       "\"20\"]}],\"pki_names\":[\"search\"]}",
+			                       &r) != 0 ||
+			    r.status != 400 || r.body == NULL || strstr(r.body, "pki_issue") == NULL) {
+				fprintf(stderr, "FAIL: #778 pki_names without pki_issue: status=%d %s\n",
+				        r.status, err_of(&r));
+				ok = 0;
+			}
+			cix_response_free(&r);
+
+			memset(&r, 0, sizeof(r));
+			if (cix_client_request(&client, "POST", "/v1/containers",
+			                       "{\"name\":\"aliastls\",\"image\":\"pkitest\","
+			                       "\"services\":[{\"name\":\"main\",\"on_exit\":\"fail-container\","
+			                       "\"cmd\":[\"/bin/daemon_child\",\"60\"]}],\"restart\":\"always\","
+			                       "\"pki_issue\":true,"
+			                       "\"pki_names\":[\"search\",\"search.example.test\"]}",
+			                       &r) != 0 ||
+			    r.status != 201) {
+				fprintf(stderr, "FAIL: #778 POST aliastls, status=%d: %s\n", r.status,
+				        err_of(&r));
+				ok = 0;
+			}
+			cix_response_free(&r);
+
+			memset(&r, 0, sizeof(r));
+			if (cix_client_request(&client, "GET", "/v1/pki/certs/aliastls", NULL, &r) == 0 &&
+			    r.status == 200 && r.json != NULL) {
+				const struct json_value *jsans = json_object_get(r.json, "sans");
+				size_t k;
+
+				for (k = 0; jsans != NULL && jsans->type == JSON_ARRAY &&
+				            k < jsans->u.array.count;
+				     k++) {
+					const char *s = json_as_string(jsans->u.array.items[k]);
+
+					has_search = has_search || str_eq(s, "search");
+					has_fqdn = has_fqdn || str_eq(s, "search.example.test");
+				}
+				if (json_str_field(r.json, "serial") != NULL)
+					snprintf(serial_before, sizeof(serial_before), "%s",
+					         json_str_field(r.json, "serial"));
+			}
+			if (!has_search || !has_fqdn || serial_before[0] == '\0') {
+				fprintf(stderr, "FAIL: #778 aliastls cert lacks its pki_names (search=%d "
+				                "fqdn=%d serial=%s): %s\n",
+				        has_search, has_fqdn, serial_before, r.body != NULL ? r.body : "");
+				ok = 0;
+			}
+			cix_response_free(&r);
+
+			memset(&r, 0, sizeof(r));
+			cix_client_request(&client, "POST", "/v1/containers/aliastls/stop", NULL, &r);
+			cix_response_free(&r);
+			sleep(2);
+			memset(&r, 0, sizeof(r));
+			if (cix_client_request(&client, "POST", "/v1/containers/aliastls/start", NULL, &r) !=
+			        0 ||
+			    (r.status != 200 && r.status != 201)) {
+				fprintf(stderr, "FAIL: #778 restart aliastls, status=%d: %s\n", r.status,
+				        err_of(&r));
+				ok = 0;
+			}
+			cix_response_free(&r);
+			memset(&r, 0, sizeof(r));
+			if (cix_client_request(&client, "GET", "/v1/pki/certs/aliastls", NULL, &r) == 0 &&
+			    r.json != NULL && json_str_field(r.json, "serial") != NULL)
+				snprintf(serial_after, sizeof(serial_after), "%s",
+				         json_str_field(r.json, "serial"));
+			cix_response_free(&r);
+			if (serial_after[0] == '\0' || strcmp(serial_before, serial_after) != 0) {
+				fprintf(stderr, "FAIL: #778 a restart with the same names reissued the cert "
+				                "(serial %s -> %s)\n",
+				        serial_before, serial_after);
+				ok = 0;
+			}
+
+			memset(&r, 0, sizeof(r));
+			cix_client_request(&client, "DELETE", "/v1/containers/aliastls", NULL, &r);
+			cix_response_free(&r);
+		}
+
+		/*
 		 * Ownership-scoped cleanup: a manually-created cert sharing a
 		 * container's exact name must survive that container's
 		 * deletion -- proves pki_cert_forget_owner() checks

@@ -24,7 +24,14 @@
  */
 
 #define PKI_MAX_CERTS 256
-#define PKI_MAX_SANS 8
+/*
+ * 24: a container's own name and its qualified form, its addresses, and
+ * up to PKI_NAMES_MAX extra names each with its qualified form (#778).
+ * It was 8, which pki_names could not fit.
+ */
+#define PKI_MAX_SANS 24
+/* #778: extra names one container definition may ask its certificate for. */
+#define PKI_NAMES_MAX 8
 #define PKI_SERIAL_MAX 64
 #define PKI_DATE_MAX 32
 #define PKI_SUBJECT_MAX 128 /* CA common_name only -- a free-form display label, not a hostname */
@@ -140,6 +147,10 @@ enum pki_error pki_cert_delete(const char *name);
  * redeliver into a specific live container without needing the full
  * JSON-serialized metadata shape. */
 int pki_cert_owned_by(const char *name, const char *owner);
+
+/* #778: 1 when cert `name` carries exactly these SANs (any order), 0 when
+ * it carries another set or does not exist. */
+int pki_cert_sans_equal(const char *name, const char *const *sans, int san_count);
 
 /* 1 if a cert named `name` is in the index, 0 otherwise. Says nothing
  * about ownership -- deliberately, since a cert's identity (its name

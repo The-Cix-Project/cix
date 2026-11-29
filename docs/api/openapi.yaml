@@ -18399,7 +18399,9 @@ components:
             a stale one from a same-named container created before a
             daemon restart), issuance is silently skipped and the
             container is still created successfully -- it never overwrites
-            a colliding cert. The cert's owner field is set to this
+            a colliding cert it did not issue; one it issued itself whose
+            names no longer match what it wants (pki_names, its addresses)
+            is reissued (#778). The cert's owner field is set to this
             container's name, and it is automatically removed when the
             container is deleted. The cert is issued for the container's
             name, its site-qualified name when a site is set (the name
@@ -18416,6 +18418,24 @@ components:
             which raced that process; a container that asks for a TLS
             identity and cannot be given one now fails to create (500)
             rather than starting without it.
+        pki_names:
+          title: Extra certificate names
+          type: array
+          maxItems: 8
+          items:
+            type: string
+            format: hostname
+          x-cix-ui: lines
+          description: >
+            #778. Extra DNS names for the certificate pki_issue issues --
+            friendly aliases a DNS record points at this container, such as
+            `search` beside a container named `searxng`. Each is added with
+            its site-qualified form, as the container's own name is.
+            Requires pki_issue (400 otherwise). A certificate this
+            container was issued earlier whose names differ from the ones
+            wanted now -- this list changed, or an address moved -- is
+            reissued when the container is next created, so a re-apply that
+            changes this list reissues it.
         pki_cert:
           title: Certificate name
           type: string
@@ -24693,11 +24713,11 @@ components:
           items:
             type: string
           minItems: 1
-          maxItems: 8
+          maxItems: 24
           description: >
             Subject Alternative Names (each a hostname or address). The
             certificate's own qualified name is always the first SAN, whether
-            or not it is listed here (#734), so at most 7 others fit; an entry
+            or not it is listed here (#734), so at most 23 others fit; an entry
             equal to the name is not repeated. Omit for [name] alone.
         days:
           type: integer
