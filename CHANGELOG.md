@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### The kernel builds KVM and vhost
+
+- **Before:** the kernel config set no KVM, TUN or vhost symbol, and allnoconfig turned off the high-resolution timers KVM depends on, so a host had no `/dev/kvm` and no `/dev/net/tun`.
+- **Now:** `image/kernel/qemu-part1.config` sets `HIGH_RES_TIMERS`, `EVENTFD` and `VIRTUALIZATION`, and builds `KVM`, `KVM_INTEL`, `KVM_AMD`, `TUN` and `VHOST_NET` as modules. A VM runs as QEMU in an ordinary container granted those devices; nothing else in cix changes (the owner, 2026-11-30).
+
 ### A package build has no address-space limit beneath its cgroup (cbs#324)
 
 - **Before:** CBS gave every recipe command an 8 GiB `RLIMIT_AS`. Grafana's front end died with V8's `Committing semi space failed` at VmSize 8.0 GiB while using 0.9 GiB of memory, because V8 reserves about 10 GiB of address space for each WebAssembly memory, and yarn runs libzip as WebAssembly.
