@@ -9,7 +9,7 @@ All notable changes to this project are recorded here, **newest first**. Format 
 ### The kernel builds KVM and vhost
 
 - **Before:** the kernel config set no KVM, TUN or vhost symbol, and allnoconfig turned off the high-resolution timers KVM depends on, so a host had no `/dev/kvm` and no `/dev/net/tun`.
-- **Now:** `image/kernel/qemu-part1.config` sets `HIGH_RES_TIMERS`, `EVENTFD` and `VIRTUALIZATION`, and builds `KVM`, `KVM_INTEL`, `KVM_AMD`, `TUN` and `VHOST_NET` as modules. A VM runs as QEMU in an ordinary container granted those devices; nothing else in cix changes (the owner, 2026-11-30).
+- **Now:** `image/kernel/qemu-part1.config` sets `HIGH_RES_TIMERS`, `EVENTFD`, `VIRTUALIZATION` and `VHOST_MENU` (vhost-net sits inside that menu, which allnoconfig turns off), and builds `KVM`, `KVM_INTEL`, `KVM_AMD`, `TUN` and `VHOST_NET` as modules. A VM runs as QEMU in an ordinary container granted those devices; nothing else in cix changes (the owner, 2026-11-30).
 
 ### A package build has no address-space limit beneath its cgroup (cbs#324)
 
