@@ -20,6 +20,7 @@
 #include "test_drift.h"
 
 #include <sys/stat.h>
+#include <sys/vfs.h>
 #include <limits.h>
 #include <signal.h>
 #include <stdio.h>
@@ -209,6 +210,54 @@ int main(void)
 	check(cix_client_request(&client, "POST", "/v1/volumes", "{\"name\":\"../escape\"}", &r) == 0 &&
 	          r.status == 400,
 	      "a path-escaping volume name is refused (400)");
+	cix_response_free(&r);
+
+	/* 2a. ADR-0405: no copy-on-write. With adopt it is a 400: an
+	 * adopted volume is existing data Cix never changes. */
+	memset(&r, 0, sizeof(r));
+	check(cix_client_request(&client, "POST", "/v1/volumes",
+	                         "{\"name\":\"ncadopt\",\"disk\":\"sdx\",\"adopt\":true,"
+	                         "\"nocow\":true}",
+	                         &r) == 0 &&
+	          r.status == 400,
+	      "nocow with adopt is refused (400)");
+	cix_response_free(&r);
+
+	/* 2b. The answer follows the filesystem the volume would sit on,
+	 * which here is the test's data directory: on btrfs the flag is set
+	 * and the volume reads nocow true; anywhere else (a build
+	 * container's /tmp is tmpfs) it is a 409 and nothing is left. */
+	{
+		struct statfs sfs;
+		int btrfs = statfs(g_data_dir, &sfs) == 0 &&
+		            (unsigned long)sfs.f_type == 0x9123683EUL; /* BTRFS_SUPER_MAGIC */
+
+		memset(&r, 0, sizeof(r));
+		check(cix_client_request(&client, "POST", "/v1/volumes",
+		                         "{\"name\":\"ncvol\",\"nocow\":true}", &r) == 0 &&
+		          (btrfs ? (r.status == 201 && r.body != NULL &&
+		                    strstr(r.body, "\"nocow\":true") != NULL)
+		                 : r.status == 409),
+		      btrfs ? "nocow on btrfs creates a volume that reads nocow true"
+		            : "nocow on a filesystem without the flag is refused (409)");
+		cix_response_free(&r);
+		memset(&r, 0, sizeof(r));
+		check(cix_client_request(&client, "GET", "/v1/volumes/ncvol", NULL, &r) == 0 &&
+		          r.status == (btrfs ? 200 : 404),
+		      btrfs ? "the nocow volume is there" : "a refused nocow volume left no record");
+		cix_response_free(&r);
+		if (btrfs) {
+			memset(&r, 0, sizeof(r));
+			cix_client_request(&client, "DELETE", "/v1/volumes/ncvol", NULL, &r);
+			cix_response_free(&r);
+		}
+	}
+
+	/* 2c. An ordinary volume says nocow false. */
+	memset(&r, 0, sizeof(r));
+	check(cix_client_request(&client, "GET", "/v1/volumes/vol1", NULL, &r) == 0 &&
+	          r.status == 200 && r.body != NULL && strstr(r.body, "\"nocow\":false") != NULL,
+	      "an ordinary volume reads nocow false");
 	cix_response_free(&r);
 
 	/* 3. a container naming an UNKNOWN volume is refused rather than

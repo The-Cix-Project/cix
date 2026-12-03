@@ -1,6 +1,8 @@
 #include "volume.h"
 #include "btrfs.h"
 #include "disk.h"
+#include "fsflags.h"
+#include "logstore.h"
 #include "diskrole.h"
 #include "persist.h"
 #include "treecopy.h"
@@ -12,6 +14,8 @@
 #include <string.h>
 #include <strings.h>
 #include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -113,7 +117,12 @@ int volume_init(const char *state_path)
 			const struct json_value *ad = json_object_get(item, "adopted");
 			const char *du = json_as_string(json_object_get(item, "disk_uuid"));
 
+			/* ADR-0405. Absent means copy-on-write, which every record
+			 * written before the option existed is. */
+			const struct json_value *nc = json_object_get(item, "nocow");
+
 			g_volumes[count].adopted = (ad != NULL && ad->type == JSON_BOOL && ad->u.boolean);
+			g_volumes[count].nocow = (nc != NULL && nc->type == JSON_BOOL && nc->u.boolean);
 			if (du != NULL)
 				snprintf(g_volumes[count].disk_uuid, sizeof(g_volumes[count].disk_uuid), "%s",
 				         du);
@@ -249,7 +258,38 @@ static enum volume_error volume_check_disk(const char *disk_name)
 	return VOLUME_ERR_TARGET_NOT_FOUND;
 }
 
-enum volume_error volume_create(const char *name, const char *disk, struct volume **out)
+/*
+ * ADR-0405: gives a freshly made, empty volume root btrfs's
+ * no-copy-on-write flag, so every file written into it inherits it.
+ * VOLUME_OK only when the flag was read back on the directory.
+ */
+static enum volume_error volume_root_set_nocow(const char *path)
+{
+	enum fsflags_nocow r;
+	int fd, saved;
+
+	fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (fd < 0)
+		return VOLUME_ERR_IO;
+	r = fsflags_set_nocow(fd);
+	saved = errno;
+	close(fd);
+	switch (r) {
+	case FSFLAGS_NOCOW_SET:
+		return VOLUME_OK;
+	case FSFLAGS_NOCOW_UNSUPPORTED:
+		return VOLUME_ERR_NOCOW_UNSUPPORTED;
+	case FSFLAGS_NOCOW_COMPRESSION:
+	case FSFLAGS_NOCOW_FAILED:
+		break;
+	}
+	logstore_write("cixd", "error", "volume: could not make %s no-copy-on-write: %s", path,
+	               saved != 0 ? strerror(saved) : "the flag did not take on the empty root");
+	return VOLUME_ERR_IO;
+}
+
+enum volume_error volume_create(const char *name, const char *disk, int nocow,
+                                struct volume **out)
 {
 	struct volume *v;
 	char path[PATH_MAX];
@@ -324,6 +364,22 @@ enum volume_error volume_create(const char *name, const char *disk, struct volum
 	if (cix_btrfs_subvol_create_or_dir(path) != 0) {
 		memset(v, 0, sizeof(*v));
 		return VOLUME_ERR_IO;
+	}
+	/*
+	 * ADR-0405: the root has just been made and nothing has written
+	 * into it, the one moment the flag can be set on it. A volume that
+	 * cannot have it is not created as something it is not: the empty
+	 * root goes again and the record is never saved.
+	 */
+	if (nocow) {
+		enum volume_error nerr = volume_root_set_nocow(path);
+
+		if (nerr != VOLUME_OK) {
+			cix_btrfs_subvol_delete_or_rmtree(path);
+			memset(v, 0, sizeof(*v));
+			return nerr;
+		}
+		v->nocow = 1;
 	}
 	if (save_state() != 0) {
 		memset(v, 0, sizeof(*v));
@@ -456,6 +512,9 @@ void volume_write_json_one(const struct volume *v, struct json_writer *w)
 		jw_str(w, v->disk_uuid);
 	else
 		jw_null(w);
+	/* ADR-0405: created with btrfs's no-copy-on-write flag on its root. */
+	jw_key(w, "nocow");
+	jw_bool(w, v->nocow);
 	/* Issue #96: the volume's own backup policy. Persisted through the
 	 * same writer the state file uses, so the API response and the
 	 * on-disk record can never describe different policies. */

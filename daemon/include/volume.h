@@ -66,7 +66,10 @@ enum volume_error {
 	VOLUME_ERR_ADOPTED,
 	/* ADR-0390: the disk to adopt has no known filesystem UUID, or
 	 * already carries a volume adopted from it. */
-	VOLUME_ERR_NO_UUID
+	VOLUME_ERR_NO_UUID,
+	/* ADR-0405: "nocow" was asked for on a filesystem that has no
+	 * copy-on-write to turn off (ext4, tmpfs). */
+	VOLUME_ERR_NOCOW_UNSUPPORTED
 };
 
 /*
@@ -172,6 +175,14 @@ struct volume {
 	 */
 	int adopted;
 	char disk_uuid[64];
+	/*
+	 * ADR-0405: the volume's root was given btrfs's no-copy-on-write
+	 * flag at creation, while it was certainly empty, and the flag was
+	 * read back before this was recorded. Everything written into the
+	 * volume inherits it. Set only by volume_create(); there is no
+	 * later switch, since it can only hold for files written after it.
+	 */
+	int nocow;
 	int in_use;
 };
 
@@ -195,9 +206,13 @@ int volume_name_is_valid(const char *name);
 
 /*
  * Creates the volume's own real directory as well as its record.
- * VOLUME_ERR_DUPLICATE if one already exists by that name.
+ * VOLUME_ERR_DUPLICATE if one already exists by that name. With `nocow`
+ * the new, empty root is given btrfs's no-copy-on-write flag first
+ * (ADR-0405); VOLUME_ERR_NOCOW_UNSUPPORTED, with nothing left behind,
+ * where the filesystem has no such flag.
  */
-enum volume_error volume_create(const char *name, const char *disk, struct volume **out);
+enum volume_error volume_create(const char *name, const char *disk, int nocow,
+                                struct volume **out);
 
 /*
  * ADR-0390, #725: records the existing filesystem on `disk` (a disk with

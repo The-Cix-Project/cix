@@ -102,6 +102,12 @@ static void respond_volume_error(int fd, enum volume_error e)
 		              "that disk's filesystem UUID is not known (it may still be being read -- "
 		              "retry), or a volume already adopts that filesystem");
 		return;
+	case VOLUME_ERR_NOCOW_UNSUPPORTED:
+		respond_error(fd, 409, "Conflict",
+		              "this volume's filesystem has no copy-on-write to turn off (nocow is a "
+		              "btrfs inode flag; ext4 and tmpfs have none), so the volume was not "
+		              "created (ADR-0405)");
+		return;
 	default:
 		respond_error(fd, 500, "Internal Server Error", "could not persist the volume");
 		return;
@@ -190,7 +196,18 @@ void handle_volume_create(int fd, const char *body, size_t body_len)
 		{
 			const struct json_value *ja = json_object_get(root, "adopt");
 			int adopt = (ja != NULL && ja->type == JSON_BOOL && ja->u.boolean);
+			/* ADR-0405: set on the new root while it is empty. */
+			const struct json_value *jn = json_object_get(root, "nocow");
+			int nocow = (jn != NULL && jn->type == JSON_BOOL && jn->u.boolean);
 
+			if (adopt && nocow) {
+				json_free(root);
+				respond_error(fd, 400, "Bad Request",
+				              "an adopted volume is an existing filesystem with data on it, "
+				              "which Cix never changes -- nocow can only be set on a volume "
+				              "Cix creates empty (ADR-0390, ADR-0405)");
+				return;
+			}
 			if (adopt && ju != NULL) {
 				json_free(root);
 				respond_error(fd, 400, "Bad Request",
@@ -205,7 +222,7 @@ void handle_volume_create(int fd, const char *body, size_t body_len)
 				              "the volume");
 				return;
 			}
-			verr = adopt ? volume_adopt(name, disk, &v) : volume_create(name, disk, &v);
+			verr = adopt ? volume_adopt(name, disk, &v) : volume_create(name, disk, nocow, &v);
 		}
 		if (verr != VOLUME_OK) {
 			json_free(root);

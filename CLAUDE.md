@@ -581,6 +581,15 @@ Stated by the owner on 2026-09-26, in these words: *"we should never ever have a
 - **A service that checks logins against the directory never holds the platform's shared LDAP client credential** (`{{LDAP:BIND_DN}}`/`{{LDAP:BIND_PASSWORD}}`, every container's nslcd account). It binds as the user logging in where it can (the forge does), and otherwise with its own provisioned account (`nas`). Never a shared search account.
 - **Never write a container's identity after it starts.** Certificates (#414) and LDAP accounts are staged with the files; a create that cannot be given one is refused.
 
+## A database volume is created without copy-on-write
+
+**`nocow: true` on `POST /v1/volumes` sets btrfs's no-copy-on-write flag on the new, empty root, reads it back, and records it** -- [ADR-0405](docs/adr/0405-a-volume-can-be-created-without-copy-on-write.md), the owner's yes of 2026-11-30, for the site's PostgreSQL pair.
+
+- **Only at creation.** The flag only takes on an empty inode, so there is never a later switch that would report files as no-copy-on-write when they are not.
+- **Refused where it cannot hold:** 409 with nothing created on a filesystem without the flag, 400 with `adopt`.
+- **One helper, `fsflags_set_nocow()`.** Swap and volumes both call it; never set `FS_NOCOW_FL` anywhere else.
+- **It turns off btrfs data checksums too**, so a database on such a volume keeps its own (`initdb --data-checksums`).
+
 ## A disk with an operator's data is adopted, never formatted
 
 **An operator's existing filesystem becomes a volume by `adopt`, and Cix never changes its data** -- [ADR-0390](docs/adr/0390-a-volume-can-adopt-an-existing-filesystem.md), the owner's decision of 2026-11-22 (#725): their 5 TB disk is `share` on `nas`, read-write.

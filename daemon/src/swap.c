@@ -1,4 +1,5 @@
 #include "swap.h"
+#include "fsflags.h"
 #include "linux_compat.h"
 #include "logstore.h"
 #include "persist.h"
@@ -161,61 +162,38 @@ int swap_is_enabled(void)
  * every byte of a multi-gigabyte file synchronously inside a
  * single-threaded event loop, for nothing.
  *
- * Two properties of the ioctl decide the shape of this function, both
- * from `btrfs_ioctl_setflags()` (fs/btrfs/ioctl.c):
+ * btrfs's rules for the flag are fsflags_set_nocow()'s (ADR-0405): the
+ * file must be EMPTY, which is why this sits between open(O_TRUNC) and
+ * the allocation below. FS_NOCOW_FL sets NODATACOW *and* NODATASUM,
+ * the exact pair swapon needs.
  *
- *   The file must be EMPTY. FS_NOCOW_FL sets NODATACOW *and*
- *   NODATASUM -- the exact pair swapon needs -- but only when
- *   `i_size == 0`; on a file with extents it is silently ignored.
- *   Hence this sits between open(O_TRUNC) and the allocation below.
- *
- *   A compression flag blocks it. Setting NOCOW is refused with EINVAL
- *   when the file already carries FS_COMPR_FL or FS_NOCOMP_FL (which
- *   an inode can inherit from its directory), and clearing them in the
- *   same call does not help -- the check is against the OLD flags. So
- *   they are cleared first, in their own call.
- *
- * Best-effort against a filesystem with no such flags at all: ext4,
- * where host swap has always worked, has no NOCOW to set and answers
- * the GETFLAGS with a flags word this simply leaves alone. What is NOT
+ * Best-effort against a filesystem with no such flag at all: ext4,
+ * where host swap has always worked, has no NOCOW to set. What is NOT
  * best-effort is silence -- if the flag was settable and did not
  * take, that is said here, because the alternative is a swapon failure
  * whose only explanation is in the kernel log (#472 again).
  */
 static void set_nocow(int fd)
 {
-	long flags = 0;
-
-	if (ioctl(fd, CIX_FS_IOC_GETFLAGS, &flags) != 0)
-		return; /* no inode flags on this filesystem */
-	if ((flags & CIX_FS_NOCOW_FL) != 0)
+	switch (fsflags_set_nocow(fd)) {
+	case FSFLAGS_NOCOW_SET:
+	case FSFLAGS_NOCOW_UNSUPPORTED:
 		return;
-	if ((flags & (CIX_FS_COMPR_FL | CIX_FS_NOCOMP_FL)) != 0) {
-		long cleared = flags & ~(CIX_FS_COMPR_FL | CIX_FS_NOCOMP_FL);
-
-		if (ioctl(fd, CIX_FS_IOC_SETFLAGS, &cleared) != 0) {
-			logstore_write("cixd", "warn",
-			               "swap: %s inherits a compression flag that could not be "
-			               "cleared, so it cannot be made no-COW: %s",
-			               g_file_path, strerror(errno));
-			return;
-		}
-		flags = cleared;
-	}
-	flags |= CIX_FS_NOCOW_FL;
-	if (ioctl(fd, CIX_FS_IOC_SETFLAGS, &flags) != 0) {
+	case FSFLAGS_NOCOW_COMPRESSION:
+		logstore_write("cixd", "warn",
+		               "swap: %s inherits a compression flag that could not be "
+		               "cleared, so it cannot be made no-COW: %s",
+		               g_file_path, strerror(errno));
+		return;
+	case FSFLAGS_NOCOW_FAILED:
 		logstore_write("cixd", "warn",
 		               "swap: could not make %s no-COW: %s -- a btrfs swap file will be "
 		               "refused by the kernel without it",
-		               g_file_path, strerror(errno));
+		               g_file_path,
+		               errno != 0 ? strerror(errno) : "the flag did not take, though the file "
+		                                               "was expected to be empty");
 		return;
 	}
-	flags = 0;
-	if (ioctl(fd, CIX_FS_IOC_GETFLAGS, &flags) == 0 && (flags & CIX_FS_NOCOW_FL) == 0)
-		logstore_write("cixd", "warn",
-		               "swap: the no-COW flag did not take on %s -- the file was expected "
-		               "to be empty at this point",
-		               g_file_path);
 }
 
 enum swap_error swap_enable(int64_t size_mb)

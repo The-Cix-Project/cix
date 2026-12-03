@@ -19641,6 +19641,13 @@ components:
             The adopted filesystem's UUID, which the volume follows
             whatever the kernel names its disk. Null for an ordinary
             volume.
+        nocow:
+          type: boolean
+          description: >
+            ADR-0405. The volume was created with btrfs's
+            no-copy-on-write flag on its root, read back before it was
+            recorded, so its files are written in place and carry no
+            btrfs data checksum.
         host_path:
           type: string
           description: The resolved host directory backing this volume, for operator visibility.
@@ -19701,6 +19708,18 @@ components:
             owner_gid are refused (the files keep their owners); 409
             when the filesystem's UUID is not known yet or another
             volume already adopts it.
+        nocow:
+          type: boolean
+          title: No copy-on-write
+          default: false
+          description: >
+            ADR-0405. Give the new volume's root btrfs's
+            no-copy-on-write flag while it is empty, so every file
+            written into it inherits it -- for a database's data
+            directory. It also turns off btrfs data checksums for those
+            files, so a database should keep its own. Set at creation
+            only. 409 when the volume's filesystem has no such flag
+            (ext4), with nothing created; 400 with adopt.
 
     NetworkAttachmentRequest:
       type: object

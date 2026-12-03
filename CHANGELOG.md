@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A volume can be created without copy-on-write
+
+- **Before:** every volume on btrfs storage was copy-on-write, so a database rewriting its pages in place fragmented its files and paid btrfs's data checksums on top of its own. Tuwunel warns about it at start. Only the host swap file could be given the no-copy-on-write flag.
+- **Now:** `POST /v1/volumes` takes `nocow: true` (`cixctl volume create --nocow`). The daemon sets btrfs's `FS_NOCOW_FL` on the new, empty root and reads it back, so every file written into the volume inherits it, and every volume read shows `nocow` ([ADR-0405](docs/adr/0405-a-volume-can-be-created-without-copy-on-write.md)). It is set at creation only. A filesystem with no such flag is a 409 with nothing created, and `nocow` with `adopt` is a 400. The flag is set by one helper, `fsflags_set_nocow()`, which the swap file now uses too. `test_volume` checks the 400, and on its data directory's filesystem either the 201 or the 409.
+
 ### The kernel builds KVM and vhost
 
 - **Before:** the kernel config set no KVM, TUN or vhost symbol, and allnoconfig turned off the high-resolution timers KVM depends on, so a host had no `/dev/kvm` and no `/dev/net/tun`.

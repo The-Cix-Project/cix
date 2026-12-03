@@ -168,6 +168,8 @@ static const char USAGE_TEXT[] =
 	        "  volume create --name=NAME [--disk=DISK] [--adopt]  -- --adopt takes the disk's\n"
 	        "               existing filesystem, unchanged, as the volume (ADR-0390): never\n"
 	        "               formatted, moved, re-owned or snapshotted; rm only forgets it\n"
+	        "  volume create --name=NAME [--disk=DISK] --nocow  -- no copy-on-write on the\n"
+	        "               new volume, for a database (ADR-0405); btrfs only\n"
 	        "  volume migrate NAME [--disk=DISK]  -- move it to another disk\n"
 	        "  volume quota NAME BYTES  -- a kernel-enforced size limit; 0 removes it\n"
 	        "  volume usage NAME  -- bytes used, measured now rather than stored\n"
@@ -6744,6 +6746,14 @@ static void fmt_volume_one(const struct json_value *v)
 			return;
 		}
 	}
+	/* ADR-0405: shown only when set; copy-on-write is every other
+	 * volume's ordinary state. */
+	{
+		const struct json_value *nc = json_object_get(v, "nocow");
+
+		if (nc != NULL && nc->type == JSON_BOOL && nc->u.boolean)
+			printf("%-20s nocow: written in place, no btrfs data checksums\n", "");
+	}
 	/* Said explicitly rather than omitted when absent: "no limit" is a
 	 * real state worth seeing on a volume, not a blank. */
 	if (quota > 0)
@@ -7096,6 +7106,8 @@ static int cmd_volume(const struct cix_client *c, int json_mode, int argc, char 
 		const char *owner_uid = NULL, *owner_gid = NULL;
 		/* ADR-0390: take the disk's existing filesystem as the volume. */
 		int adopt = 0;
+		/* ADR-0405: no copy-on-write on the new, empty root. */
+		int nocow = 0;
 		int i, rc;
 
 		for (i = 1; i < argc; i++) {
@@ -7107,12 +7119,14 @@ static int cmd_volume(const struct cix_client *c, int json_mode, int argc, char 
 				owner_uid = argv[i] + 12;
 			else if (strncmp(argv[i], "--owner-gid=", 12) == 0)
 				owner_gid = argv[i] + 12;
+			else if (strcmp(argv[i], "--nocow") == 0)
+				nocow = 1;
 			else if (strcmp(argv[i], "--adopt") == 0)
 				adopt = 1;
 		}
 		if (name == NULL || (owner_uid != NULL) != (owner_gid != NULL)) {
 			fprintf(stderr, "usage: cixctl volume create --name=NAME [--disk=DISK] "
-			                "[--owner-uid=N --owner-gid=N] [--adopt]\n");
+			                "[--owner-uid=N --owner-gid=N] [--adopt] [--nocow]\n");
 			return 2;
 		}
 		jw_init(&w);
@@ -7125,6 +7139,10 @@ static int cmd_volume(const struct cix_client *c, int json_mode, int argc, char 
 		}
 		if (adopt) {
 			jw_key(&w, "adopt");
+			jw_bool(&w, 1);
+		}
+		if (nocow) {
+			jw_key(&w, "nocow");
 			jw_bool(&w, 1);
 		}
 		if (owner_uid != NULL) {
