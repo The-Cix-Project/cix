@@ -600,6 +600,7 @@ static const char *const n_volume_flags[] = {
 	"--disk=",
 	"--gid=",
 	"--name=",
+	"--nocow",
 	"--owner-gid=",
 	"--owner-uid=",
 	"--recursive",
