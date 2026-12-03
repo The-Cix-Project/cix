@@ -697,6 +697,33 @@ int main(void)
 			}
 			cix_response_free(&r);
 
+			/* ADR-0406: pki_key_gid needs a certificate to stage, and a
+			 * group id in range. */
+			memset(&r, 0, sizeof(r));
+			if (cix_client_request(&client, "POST", "/v1/containers",
+			                       "{\"name\":\"nokeygid\",\"image\":\"pkitest\","
+			                       "\"services\":[{\"name\":\"main\",\"cmd\":[\"/bin/daemon_child\","
+			                       "\"20\"]}],\"pki_key_gid\":70}",
+			                       &r) != 0 ||
+			    r.status != 400 || r.body == NULL || strstr(r.body, "pki_key_gid") == NULL) {
+				fprintf(stderr, "FAIL: ADR-0406 pki_key_gid without a cert: status=%d %s\n",
+				        r.status, err_of(&r));
+				ok = 0;
+			}
+			cix_response_free(&r);
+			memset(&r, 0, sizeof(r));
+			if (cix_client_request(&client, "POST", "/v1/containers",
+			                       "{\"name\":\"badkeygid\",\"image\":\"pkitest\","
+			                       "\"services\":[{\"name\":\"main\",\"cmd\":[\"/bin/daemon_child\","
+			                       "\"20\"]}],\"pki_issue\":true,\"pki_key_gid\":70000}",
+			                       &r) != 0 ||
+			    r.status != 400 || r.body == NULL || strstr(r.body, "pki_key_gid") == NULL) {
+				fprintf(stderr, "FAIL: ADR-0406 pki_key_gid out of range: status=%d %s\n",
+				        r.status, err_of(&r));
+				ok = 0;
+			}
+			cix_response_free(&r);
+
 			memset(&r, 0, sizeof(r));
 			if (cix_client_request(&client, "POST", "/v1/containers",
 			                       "{\"name\":\"aliastls\",\"image\":\"pkitest\","

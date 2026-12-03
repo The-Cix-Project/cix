@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A staged TLS key may be readable by a group
+
+- **Before:** a container's staged `tls.key` was always root-only 0600, so a TLS server running as its own user could not read it. PostgreSQL runs as uid 70 and refuses root, and its image has no `chown`.
+- **Now:** a container definition may carry `pki_key_gid`, and the key is staged root:<gid>, mode 0640, which is the form PostgreSQL accepts for `ssl_key_file` ([ADR-0406](docs/adr/0406-a-staged-tls-key-may-be-readable-by-a-group.md)). It needs `pki_issue` or `pki_cert` (400 otherwise), and the certificate is unchanged. Staging now sets each file's declared mode with `fchmod()` every time, since `open()` applied it only to a new file and through the umask.
+
 ### A volume can be created without copy-on-write
 
 - **Before:** every volume on btrfs storage was copy-on-write, so a database rewriting its pages in place fragmented its files and paid btrfs's data checksums on top of its own. Tuwunel warns about it at start. Only the host swap file could be given the no-copy-on-write flag.

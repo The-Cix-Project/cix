@@ -581,6 +581,13 @@ Stated by the owner on 2026-09-26, in these words: *"we should never ever have a
 - **A service that checks logins against the directory never holds the platform's shared LDAP client credential** (`{{LDAP:BIND_DN}}`/`{{LDAP:BIND_PASSWORD}}`, every container's nslcd account). It binds as the user logging in where it can (the forge does), and otherwise with its own provisioned account (`nas`). Never a shared search account.
 - **Never write a container's identity after it starts.** Certificates (#414) and LDAP accounts are staged with the files; a create that cannot be given one is refused.
 
+## A staged TLS key may be readable by a group
+
+**`pki_key_gid` stages a container's `tls.key` root:<gid>, mode 0640; without it the key is root-only 0600** -- [ADR-0406](docs/adr/0406-a-staged-tls-key-may-be-readable-by-a-group.md), the owner's go of 2026-12-03, for PostgreSQL (uid 70) and any TLS server that does not run as root.
+
+- **Never chown a staged key from inside a container.** The daemon stages a container's identity before it starts (ADR-0389); a group read is the whole grant.
+- **`stage_container_file()` sets the declared mode every time** (`fchmod()` after the chown). Never rely on `open()`'s mode, which applies only to a new file and through the umask.
+
 ## A database volume is created without copy-on-write
 
 **`nocow: true` on `POST /v1/volumes` sets btrfs's no-copy-on-write flag on the new, empty root, reads it back, and records it** -- [ADR-0405](docs/adr/0405-a-volume-can-be-created-without-copy-on-write.md), the owner's yes of 2026-11-30, for the site's PostgreSQL pair.

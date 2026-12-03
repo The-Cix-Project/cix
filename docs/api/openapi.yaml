@@ -18436,6 +18436,18 @@ components:
             wanted now -- this list changed, or an address moved -- is
             reissued when the container is next created, so a re-apply that
             changes this list reissues it.
+        pki_key_gid:
+          title: Key readable by group
+          type: integer
+          minimum: 0
+          maximum: 65535
+          description: >
+            ADR-0406. A group, as the container sees it, that may read the
+            staged tls.key: it is staged root:<gid> with mode 0640 instead
+            of root-only 0600, for a server that does not run as root
+            (PostgreSQL as uid 70 accepts exactly that for ssl_key_file).
+            The certificate stays 0644. Requires pki_issue or pki_cert
+            (400 otherwise).
         pki_cert:
           title: Certificate name
           type: string

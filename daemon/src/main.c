@@ -15463,6 +15463,8 @@ static const char *container_body_unknown_key(const struct json_value *root)
 		"pki_cert",
 		/* #778: extra names for the issued certificate. */
 		"pki_names",
+		/* The group the staged tls.key is readable by (root:<gid> 0640). */
+		"pki_key_gid",
 		"pki_days", "disk", "ldap_provision", "ldap_user", "ldap_group", "ldap_uid",
 		"ldap_secret_dir", "restart", "restart_delay_seconds", "follow_rolling",
 		"follow_rolling_jitter_seconds", "depends_on", "memory_max", "memory_swap_max",
@@ -15631,6 +15633,17 @@ static int stage_container_bytes(const char *tree, const char *path, const void 
 	 */
 	if ((id_offset != 0 || owner != (uid_t)-1 || group != (gid_t)-1) &&
 	    fchown(fd, eff_owner, eff_group) != 0) {
+		close(fd);
+		return -1;
+	}
+	/*
+	 * ADR-0406: open() applies `mode` only when it creates the file,
+	 * and through the daemon's umask. A file staged again over an
+	 * earlier copy (a restart, a re-apply that adds pki_key_gid) kept
+	 * the old mode, so the declared one is set here every time. After
+	 * the chown, which may clear set-id bits.
+	 */
+	if (fchmod(fd, mode) != 0) {
 		close(fd);
 		return -1;
 	}
@@ -17334,6 +17347,9 @@ static int create_or_check_container(const char *body, size_t body_len,
 	char pki_cert_buf[DNS_NAME_MAX];
 	char pki_names_buf[PKI_NAMES_MAX][DNS_NAME_MAX]; /* #778 */
 	int pki_names_count = 0;
+	/* ADR-0406: the group tls.key is staged readable by, or -1. */
+	long pki_key_gid = -1;
+	const struct json_value *jpki_key_gid;
 	int pki_days = 365;
 	const struct json_value *jldap_provision, *jldap_user, *jldap_group, *jldap_uid,
 	    *jldap_secret_dir;
@@ -17441,6 +17457,26 @@ static int create_or_check_container(const char *body, size_t body_len,
 	                                                  PKI_CONTAINER_CERT_DIR);
 	if (jpki_days != NULL)
 		pki_days = (int)json_as_number(jpki_days);
+	/*
+	 * ADR-0406: a server that does not run as root (PostgreSQL as uid
+	 * 70) cannot read a root-only key. With pki_key_gid the key is
+	 * staged root:<gid>, mode 0640 -- the form PostgreSQL accepts for
+	 * ssl_key_file -- and the certificate stays 0644. A whole number in
+	 * a container's own id range, and only with a certificate to stage.
+	 */
+	jpki_key_gid = json_object_get(root, "pki_key_gid");
+	if (jpki_key_gid != NULL) {
+		double g = jpki_key_gid->type == JSON_NUMBER ? json_as_number(jpki_key_gid) : -1;
+
+		if (g < 0 || g > 65535 || g != (double)(long)g) {
+			json_free(root);
+			snprintf(err_msg, err_msg_size,
+			         "pki_key_gid must be a whole number from 0 to 65535 (a group id as "
+			         "the container sees it)");
+			return 400;
+		}
+		pki_key_gid = (long)g;
+	}
 	/*
 	 * Qualified here, once, so the existence check below and the delivery
 	 * further down cannot disagree about which cert was meant.
@@ -17814,6 +17850,13 @@ static int create_or_check_container(const char *body, size_t body_len,
 	 * get one does not start at all -- but only this one can say what is
 	 * actually wrong.
 	 */
+	if (pki_key_gid >= 0 && !pki_issue && pki_cert_buf[0] == '\0') {
+		json_free(root);
+		snprintf(err_msg, err_msg_size,
+		         "pki_key_gid says who may read the staged tls.key, so it needs pki_issue "
+		         "or pki_cert (ADR-0406)");
+		return 400;
+	}
 	if (pki_cert_buf[0] != '\0') {
 		if (pki_issue) {
 			json_free(root);
@@ -19446,10 +19489,15 @@ static int create_or_check_container(const char *body, size_t body_len,
 
 				snprintf(crt_path, sizeof(crt_path), "%s/tls.crt", pki_cert_dir_buf);
 				snprintf(key_path, sizeof(key_path), "%s/tls.key", pki_cert_dir_buf);
+				/* ADR-0406: root-owned either way; with pki_key_gid
+				 * the key is readable by that group, 0640. */
 				staged = stage_container_file(stage_dir, crt_path, chain_pem, 0644,
 				                               (uid_t)-1, (gid_t)-1, stage_id_offset) == 0 &&
-				          stage_container_file(stage_dir, key_path, key_pem, 0600,
-				                               (uid_t)-1, (gid_t)-1, stage_id_offset) == 0;
+				          stage_container_file(stage_dir, key_path, key_pem,
+				                               pki_key_gid >= 0 ? 0640 : 0600, (uid_t)-1,
+				                               pki_key_gid >= 0 ? (gid_t)pki_key_gid
+				                                                : (gid_t)-1,
+				                               stage_id_offset) == 0;
 				free(key_pem);
 				free(chain_pem);
 				if (!staged) {
