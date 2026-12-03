@@ -302,6 +302,29 @@ int main(void)
 	}
 	cix_response_free(&r);
 
+	/* ADR-0407: a container has its own IPC namespace, so its System V
+	 * segments, semaphores and queues are never another's. The daemon
+	 * under test shares this process's IPC namespace, so the container's
+	 * link must name a different one. */
+	{
+		long cpid = fetch_pid(&client, "lc1");
+		char cpath[64], clink[64] = "", slink[64] = "";
+		ssize_t n;
+
+		snprintf(cpath, sizeof(cpath), "/proc/%ld/ns/ipc", cpid);
+		n = cpid > 0 ? readlink(cpath, clink, sizeof(clink) - 1) : -1;
+		if (n > 0)
+			clink[n] = '\0';
+		n = readlink("/proc/self/ns/ipc", slink, sizeof(slink) - 1);
+		if (n > 0)
+			slink[n] = '\0';
+		if (clink[0] == '\0' || slink[0] == '\0' || strcmp(clink, slink) == 0) {
+			fprintf(stderr, "FAIL: ADR-0407 lc1 (pid %ld) ipc namespace \"%s\", ours \"%s\"\n",
+			        cpid, clink, slink);
+			ok = 0;
+		}
+	}
+
 	/* 2. stop -- must still be visible via GET (not 404), status
 	 * "stopped", not just "gone." This is the actual bug reported. */
 	{

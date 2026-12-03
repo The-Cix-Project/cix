@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A container has its own IPC namespace
+
+- **Before:** the kernel had no System V IPC, so PostgreSQL could not create the segment that guards its data directory (`shmget`: Function not implemented, measured on the box). And cixd created no IPC namespace, so with the kernel option alone every container would have shared the host's System V IPC.
+- **Now:** the kernel config enables `SYSVIPC`, `POSIX_MQUEUE` and `IPC_NS` (kernel@7.3.5-10), and every container cixd creates, build containers included, gets its own IPC namespace; a console joins it ([ADR-0407](docs/adr/0407-a-container-has-its-own-ipc-namespace.md)). `test_container_lifecycle` checks that a container's IPC namespace is not the daemon's.
+
 ### A staged TLS key may be readable by a group
 
 - **Before:** a container's staged `tls.key` was always root-only 0600, so a TLS server running as its own user could not read it. PostgreSQL runs as uid 70 and refuses root, and its image has no `chown`.

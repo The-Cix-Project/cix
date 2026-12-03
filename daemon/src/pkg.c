@@ -13277,7 +13277,8 @@ static int start_build_container_spec(int chain_idx, struct pkg_entry *e,
 {
 	memset(spec_out, 0, sizeof(*spec_out));
 	spec_out->ns.clone_flags =
-	    CLONE_NEWPID | CLONE_NEWNS | CLONE_NEWUTS | CLONE_NEWNET | CLONE_NEWCGROUP | CLONE_INTO_CGROUP;
+	    CLONE_NEWPID | CLONE_NEWNS | CLONE_NEWUTS | CLONE_NEWIPC | CLONE_NEWNET | CLONE_NEWCGROUP |
+	    CLONE_INTO_CGROUP;
 	spec_out->ns.hostname = e->build_container_name;
 	/*
 	 * Issue #85: every build container lives under ONE parent cgroup that

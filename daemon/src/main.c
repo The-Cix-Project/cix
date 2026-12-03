@@ -19619,7 +19619,7 @@ static int create_or_check_container(const char *body, size_t body_len,
 		for (vfi = 0; vfi < CONTAINER_MAX_VOLUMES; vfi++)
 			spec.volume_idmap_fds[vfi] = -1;
 	}
-	spec.ns.clone_flags = CLONE_NEWPID | CLONE_NEWNS | CLONE_NEWUTS | CLONE_NEWNET |
+	spec.ns.clone_flags = CLONE_NEWPID | CLONE_NEWNS | CLONE_NEWUTS | CLONE_NEWIPC | CLONE_NEWNET |
 	                       CLONE_NEWCGROUP | CLONE_INTO_CGROUP;
 	/*
 	 * Issue #88: persistent volumes. Resolved here, at create time, from

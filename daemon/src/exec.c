@@ -161,16 +161,17 @@ static int become_container_root(void)
 	return 0;
 }
 
-static int join_namespaces(int user_fd, int mnt_fd, int uts_fd, int net_fd, int pid_fd)
+static int join_namespaces(int user_fd, int mnt_fd, int uts_fd, int ipc_fd, int net_fd, int pid_fd)
 {
 	static const struct { int flag; const char *name; } order[] = {
 		{ CLONE_NEWUSER, "user" },
 		{ CLONE_NEWNS, "mnt" },
 		{ CLONE_NEWUTS, "uts" },
+		{ CLONE_NEWIPC, "ipc" },
 		{ CLONE_NEWNET, "net" },
 		{ CLONE_NEWPID, "pid" },
 	};
-	int fds[5];
+	int fds[6];
 	size_t i;
 
 	/* user FIRST (#293): the capabilities this process gains in the
@@ -182,10 +183,11 @@ static int join_namespaces(int user_fd, int mnt_fd, int uts_fd, int net_fd, int 
 	fds[0] = user_fd;
 	fds[1] = mnt_fd;
 	fds[2] = uts_fd;
-	fds[3] = net_fd;
-	fds[4] = pid_fd;
+	fds[3] = ipc_fd;
+	fds[4] = net_fd;
+	fds[5] = pid_fd;
 
-	for (i = 0; i < 5; i++) {
+	for (i = 0; i < 6; i++) {
 		/* Only user_fd is ever absent, and only for a container that
 		 * shares this process's own user namespace -- there is nothing
 		 * to join there and setns() would refuse it EINVAL. */
@@ -279,8 +281,8 @@ int exec_into_container(pid_t target_pid, int cgroup_procs_fd, char *const cmd_a
 	int master_fd, slave_fd;
 	char slave_path[64];
 	int pipefd[2];
-	int mnt_fd, uts_fd, net_fd, pid_fd;
-	int mnt_errno, uts_errno, net_errno, pid_errno;
+	int mnt_fd, uts_fd, ipc_fd, net_fd, pid_fd;
+	int mnt_errno, uts_errno, ipc_errno, net_errno, pid_errno;
 	int user_fd = -1;
 	int user_errno = 0;
 	pid_t intermediate;
@@ -315,6 +317,9 @@ int exec_into_container(pid_t target_pid, int cgroup_procs_fd, char *const cmd_a
 	mnt_errno = errno;
 	uts_fd = open_ns_fd(target_pid, "uts");
 	uts_errno = errno;
+	/* ADR-0407: a console sees the container's own System V IPC. */
+	ipc_fd = open_ns_fd(target_pid, "ipc");
+	ipc_errno = errno;
 	net_fd = open_ns_fd(target_pid, "net");
 	net_errno = errno;
 	pid_fd = open_ns_fd(target_pid, "pid");
@@ -324,15 +329,18 @@ int exec_into_container(pid_t target_pid, int cgroup_procs_fd, char *const cmd_a
 	 * host's procfs and this path cannot be opened at all. */
 	if (open_userns_fd(target_pid, &user_fd) < 0)
 		user_errno = errno;
-	if (mnt_fd < 0 || uts_fd < 0 || net_fd < 0 || pid_fd < 0 || user_errno != 0) {
+	if (mnt_fd < 0 || uts_fd < 0 || ipc_fd < 0 || net_fd < 0 || pid_fd < 0 ||
+	    user_errno != 0) {
 		int saved_errno = mnt_fd < 0   ? mnt_errno
 		                   : uts_fd < 0 ? uts_errno
+		                   : ipc_fd < 0 ? ipc_errno
 		                   : net_fd < 0 ? net_errno
 		                   : pid_fd < 0 ? pid_errno
 		                                : user_errno;
 
 		if (mnt_fd >= 0) close(mnt_fd);
 		if (uts_fd >= 0) close(uts_fd);
+		if (ipc_fd >= 0) close(ipc_fd);
 		if (net_fd >= 0) close(net_fd);
 		if (pid_fd >= 0) close(pid_fd);
 		if (user_fd >= 0) close(user_fd);
@@ -404,13 +412,13 @@ int exec_into_container(pid_t target_pid, int cgroup_procs_fd, char *const cmd_a
 		master_fd = open(ptmx_path, O_RDWR | O_NOCTTY | O_CLOEXEC | O_NONBLOCK);
 		if (master_fd < 0) {
 			fprintf(stderr, "exec_into_container: open %s: %s\n", ptmx_path, strerror(errno));
-			close(mnt_fd); close(uts_fd); close(net_fd); close(pid_fd); if (user_fd >= 0) close(user_fd);
+			close(mnt_fd); close(uts_fd); close(ipc_fd); close(net_fd); close(pid_fd); if (user_fd >= 0) close(user_fd);
 			return -1;
 		}
 		if (unlockpt(master_fd) != 0 || ioctl(master_fd, TIOCGPTN, &ptn) != 0 || ptn < 0) {
 			fprintf(stderr, "exec_into_container: unlockpt/TIOCGPTN: %s\n", strerror(errno));
 			close(master_fd);
-			close(mnt_fd); close(uts_fd); close(net_fd); close(pid_fd); if (user_fd >= 0) close(user_fd);
+			close(mnt_fd); close(uts_fd); close(ipc_fd); close(net_fd); close(pid_fd); if (user_fd >= 0) close(user_fd);
 			return -1;
 		}
 		/* A path in the CONTAINER's mount namespace, which is the only
@@ -447,7 +455,7 @@ int exec_into_container(pid_t target_pid, int cgroup_procs_fd, char *const cmd_a
 				fprintf(stderr, "exec_into_container: chown %s to %lld: %s\n", slave_host_path,
 				        base, strerror(errno));
 				close(master_fd);
-				close(mnt_fd); close(uts_fd); close(net_fd); close(pid_fd); if (user_fd >= 0) close(user_fd);
+				close(mnt_fd); close(uts_fd); close(ipc_fd); close(net_fd); close(pid_fd); if (user_fd >= 0) close(user_fd);
 				return -1;
 			}
 		}
@@ -473,7 +481,7 @@ int exec_into_container(pid_t target_pid, int cgroup_procs_fd, char *const cmd_a
 
 	if (pipe2(pipefd, O_CLOEXEC) != 0) {
 		close(master_fd);
-		close(mnt_fd); close(uts_fd); close(net_fd); close(pid_fd); if (user_fd >= 0) close(user_fd);
+		close(mnt_fd); close(uts_fd); close(ipc_fd); close(net_fd); close(pid_fd); if (user_fd >= 0) close(user_fd);
 		return -1;
 	}
 
@@ -482,7 +490,7 @@ int exec_into_container(pid_t target_pid, int cgroup_procs_fd, char *const cmd_a
 		close(master_fd);
 		close(pipefd[0]);
 		close(pipefd[1]);
-		close(mnt_fd); close(uts_fd); close(net_fd); close(pid_fd); if (user_fd >= 0) close(user_fd);
+		close(mnt_fd); close(uts_fd); close(ipc_fd); close(net_fd); close(pid_fd); if (user_fd >= 0) close(user_fd);
 		return -1;
 	}
 
@@ -492,11 +500,11 @@ int exec_into_container(pid_t target_pid, int cgroup_procs_fd, char *const cmd_a
 		close(pipefd[0]);
 		close(master_fd); /* only the daemon-side relay ever touches the master */
 
-		if (join_namespaces(user_fd, mnt_fd, uts_fd, net_fd, pid_fd) != 0)
+		if (join_namespaces(user_fd, mnt_fd, uts_fd, ipc_fd, net_fd, pid_fd) != 0)
 			exec_step_fail(pipefd[1], EXEC_STEP_JOIN_NS, errno);
 		if (user_fd >= 0 && become_container_root() != 0)
 			exec_step_fail(pipefd[1], EXEC_STEP_BECOME_ROOT, errno);
-		close(mnt_fd); close(uts_fd); close(net_fd); close(pid_fd); if (user_fd >= 0) close(user_fd);
+		close(mnt_fd); close(uts_fd); close(ipc_fd); close(net_fd); close(pid_fd); if (user_fd >= 0) close(user_fd);
 
 		/*
 		 * The slave is opened HERE, after the mount namespace has been
@@ -639,6 +647,7 @@ int exec_into_container(pid_t target_pid, int cgroup_procs_fd, char *const cmd_a
 	close(pipefd[1]);
 	close(mnt_fd);
 	close(uts_fd);
+	close(ipc_fd);
 	close(net_fd);
 	close(pid_fd);
 	if (user_fd >= 0) close(user_fd);
