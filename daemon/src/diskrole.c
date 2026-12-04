@@ -27,10 +27,35 @@ struct diskrole_entry {
 	enum diskrole_kind role;
 	char fs_type[16];
 	int in_use;
+	/* #745: whether the disk was present at the last look, in memory
+	 * only. Set at load, so a disk present at start never counts as
+	 * appearing; diskrole_follow() updates it after each snapshot. */
+	int present;
 };
 
 static char g_state_path[512];
 static struct diskrole_entry g_roles[DISKROLE_MAX];
+
+/*
+ * #745: the names role records moved away from since this daemon
+ * started, with their filesystem UUIDs. A setting saved before it kept a
+ * UUID (the backup targets) still names the old disk, and finds its UUID
+ * here once the role itself has moved on. Oldest overwritten first.
+ */
+static struct {
+	char from[DISKROLE_DISK_NAME_MAX];
+	char uuid[DISK_FS_UUID_MAX];
+} g_moved[DISKROLE_MAX];
+static int g_moved_next;
+
+static void note_moved(const char *from, const char *uuid)
+{
+	if (from == NULL || uuid == NULL || uuid[0] == '\0')
+		return;
+	snprintf(g_moved[g_moved_next].from, sizeof(g_moved[0].from), "%s", from);
+	snprintf(g_moved[g_moved_next].uuid, sizeof(g_moved[0].uuid), "%s", uuid);
+	g_moved_next = (g_moved_next + 1) % DISKROLE_MAX;
+}
 
 /*
  * Where a recorded disk actually is now (#255).
@@ -355,6 +380,7 @@ static int load_state(void)
 			fprintf(stderr,
 			        "%s: %s now appears as %s (same filesystem %s) -- following it (#255)\n",
 			        g_state_path, disk_name, resolved, fs_uuid);
+			note_moved(disk_name, fs_uuid);
 			disk_name = resolved;
 		}
 
@@ -394,7 +420,111 @@ static int load_state(void)
 			fprintf(stderr, "%s: could not persist adopted UUIDs or renamed roles -- they "
 			                "will be read again next boot\n", g_state_path);
 	}
+	{
+		int i;
+
+		for (i = 0; i < DISKROLE_MAX; i++)
+			if (g_roles[i].in_use)
+				g_roles[i].present = disk_currently_present(g_roles[i].disk_name);
+	}
 	return 0;
+}
+
+/*
+ * #745: a role disk that leaves and comes back while the daemon runs.
+ *
+ * Measured on the box, 2026-12-04: the backup disk, unplugged and
+ * plugged back in, returned as sdc with the same filesystem while its
+ * role still named sdb, so nothing mounted it and every backup had
+ * nowhere to go until a reboot. Start already follows a filesystem to
+ * its new name (#255); this is the same rule, run after each disk
+ * snapshot install.
+ *
+ * A record whose filesystem UUID now appears under another name moves
+ * to that name, and is saved. Every record whose disk is present now
+ * and was not at the last look is reported as appeared, for the caller
+ * to mount: a disk is mounted when it APPEARS, never because it is
+ * unmounted, so an operator's deliberate unmount (before unplugging it)
+ * is left alone. Logs nothing (test binaries link this file without
+ * the log store); the caller says what happened.
+ */
+void diskrole_follow(struct diskrole_follow_result *out)
+{
+	int i;
+
+	memset(out, 0, sizeof(*out));
+	for (i = 0; i < DISKROLE_MAX; i++) {
+		struct diskrole_entry *r = &g_roles[i];
+		char resolved[DISKROLE_DISK_NAME_MAX];
+		int present;
+
+		if (!r->in_use)
+			continue;
+		/* The UUID decides only a rename. A disk whose identity is
+		 * unknown for a moment (a touch, ADR-0377) matches nothing and
+		 * stays where it is. */
+		if (r->fs_uuid[0] != '\0' &&
+		    diskrole_resolve_recorded(r->disk_name, r->fs_uuid, resolved, sizeof(resolved)) == 1 &&
+		    role_find(resolved) == NULL && out->renamed_n < DISKROLE_MAX) {
+			snprintf(out->renamed_from[out->renamed_n], DISKROLE_DISK_NAME_MAX, "%s",
+			         r->disk_name);
+			snprintf(out->renamed_to[out->renamed_n], DISKROLE_DISK_NAME_MAX, "%s", resolved);
+			out->renamed_n++;
+			note_moved(r->disk_name, r->fs_uuid);
+			snprintf(r->disk_name, sizeof(r->disk_name), "%s", resolved);
+		}
+		/* Presence is the device's existence, one stat, so an unmount
+		 * (which touches the disk) never reads as leaving and coming
+		 * back. */
+		present = disk_currently_present(r->disk_name);
+		if (present && !r->present)
+			snprintf(out->appeared[out->appeared_n++], DISKROLE_DISK_NAME_MAX, "%s",
+			         r->disk_name);
+		r->present = present;
+	}
+	if (out->renamed_n > 0 && save_state() != 0)
+		out->save_failed = 1;
+}
+
+int diskrole_follow_reference(char *name, size_t name_size, char *uuid, size_t uuid_size)
+{
+	char now[DISKROLE_DISK_NAME_MAX];
+
+	if (name == NULL || name[0] == '\0')
+		return 0;
+	if (uuid[0] == '\0') {
+		const char *u = diskrole_lookup_uuid(name);
+
+		if (u == NULL)
+			return 0;
+		snprintf(uuid, uuid_size, "%s", u);
+	}
+	if (diskrole_resolve_recorded(name, uuid, now, sizeof(now)) != 1)
+		return 0;
+	snprintf(name, name_size, "%s", now);
+	return 1;
+}
+
+void diskrole_forget_present(const char *disk_name)
+{
+	struct diskrole_entry *r = disk_name != NULL ? role_find(disk_name) : NULL;
+
+	if (r != NULL)
+		r->present = 0;
+}
+
+const char *diskrole_lookup_uuid(const char *disk_name)
+{
+	struct diskrole_entry *r = disk_name != NULL ? role_find(disk_name) : NULL;
+	int i;
+
+	if (r != NULL)
+		return r->fs_uuid[0] != '\0' ? r->fs_uuid : NULL;
+	/* #745: a name a role moved away from since start. */
+	for (i = 0; disk_name != NULL && i < DISKROLE_MAX; i++)
+		if (g_moved[i].from[0] != '\0' && strcmp(g_moved[i].from, disk_name) == 0)
+			return g_moved[i].uuid;
+	return NULL;
 }
 
 int diskrole_init(const char *state_path)

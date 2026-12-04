@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A storage role disk that comes back under another name is followed and mounted
+
+- **Before:** a role disk unplugged and plugged back in while the daemon ran stayed unmounted, and if the kernel gave it another name its role kept the old one. Measured on the box, 2026-12-04: the backup disk came back as `sdc` with its role on `sdb` (absent), so volume backups and configuration snapshots had nowhere to write until a reboot (#745). The two backup targets kept only a disk name, so even a reboot, which follows a role to its new name (#255), left them on the old one.
+- **Now:** after each disk snapshot, `diskrole_follow()` moves a role whose filesystem UUID appears under another name, and a role disk that appears (absent at the last look, present now) is mounted in a helper child. Presence is the device's existence, so an operator's unmount before unplugging is never undone. The volume-backup and configuration-backup targets keep the disk's UUID beside its name in their state files and follow it through `diskrole_follow_reference()`, the same resolver roles, placements and volumes use.
+
 ### A container has its own IPC namespace
 
 - **Before:** the kernel had no System V IPC, so PostgreSQL could not create the segment that guards its data directory (`shmget`: Function not implemented, measured on the box). And cixd created no IPC namespace, so with the kernel option alone every container would have shared the host's System V IPC.

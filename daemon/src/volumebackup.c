@@ -1,6 +1,7 @@
 #include "volumebackup.h"
 
 #include "disk.h"
+#include "diskrole.h"
 #include "persist.h"
 #include "treecopy.h"
 #include "volume.h"
@@ -27,6 +28,10 @@
 
 static char g_state_path[PATH_MAX];
 static char g_disk[64];
+/* #745: the filesystem UUID of g_disk, so a disk that comes back under
+ * another kernel name is followed, as its role is. In the state file
+ * only; the API reports the name. */
+static char g_disk_uuid[DISK_FS_UUID_MAX];
 static int g_enabled;
 static int g_legacy_interval_hours; /* ADR-0257 migration only */
 
@@ -71,13 +76,33 @@ static void record_attempt(const char *volume, int success, const char *error)
 	snprintf(a->error, sizeof(a->error), "%s", error != NULL ? error : "");
 }
 
+/* #745: the configured disk follows its filesystem (diskrole_follow_
+ * reference()). */
+static void follow_disk(void)
+{
+	(void)diskrole_follow_reference(g_disk, sizeof(g_disk), g_disk_uuid, sizeof(g_disk_uuid));
+}
+
 static int save_state(void)
 {
 	struct json_writer w;
 	int rc;
 
 	jw_init(&w);
-	volumebackup_write_config_json(&w);
+	jw_obj_open(&w);
+	jw_key(&w, "disk");
+	if (g_disk[0] != '\0')
+		jw_str(&w, g_disk);
+	else
+		jw_null(&w);
+	jw_key(&w, "disk_uuid");
+	if (g_disk_uuid[0] != '\0')
+		jw_str(&w, g_disk_uuid);
+	else
+		jw_null(&w);
+	jw_key(&w, "enabled");
+	jw_bool(&w, g_enabled);
+	jw_obj_close(&w);
 	rc = persist_atomic_write(g_state_path, w.buf, w.len);
 	jw_free(&w);
 	return rc;
@@ -101,11 +126,14 @@ int volumebackup_init(const char *state_path)
 	}
 	{
 		const char *disk = json_as_string(json_object_get(root, "disk"));
+		const char *disk_uuid = json_as_string(json_object_get(root, "disk_uuid"));
 		const struct json_value *en = json_object_get(root, "enabled");
 		const struct json_value *iv = json_object_get(root, "interval_hours");
 
 		if (disk != NULL)
 			snprintf(g_disk, sizeof(g_disk), "%s", disk);
+		if (disk_uuid != NULL)
+			snprintf(g_disk_uuid, sizeof(g_disk_uuid), "%s", disk_uuid);
 		g_enabled = (en != NULL && en->type == JSON_BOOL && en->u.boolean);
 		if (iv != NULL && iv->type == JSON_NUMBER && json_as_number(iv) > 0)
 			g_legacy_interval_hours = (int)json_as_number(iv);
@@ -136,14 +164,19 @@ void volumebackup_clear_legacy_interval(void)
 
 const char *volumebackup_disk(void)
 {
+	follow_disk();
 	return g_disk;
 }
 
 enum volumebackup_error volumebackup_set(const char *disk_name, int enabled)
 {
+	const char *u;
+
 	if (0)
 		return VOLUMEBACKUP_ERR_INVALID;
 	snprintf(g_disk, sizeof(g_disk), "%s", disk_name != NULL ? disk_name : "");
+	u = g_disk[0] != '\0' ? diskrole_lookup_uuid(g_disk) : NULL;
+	snprintf(g_disk_uuid, sizeof(g_disk_uuid), "%s", u != NULL ? u : "");
 	g_enabled = enabled ? 1 : 0;
 	if (save_state() != 0)
 		return VOLUMEBACKUP_ERR_PERSIST_FAILED;
@@ -152,6 +185,7 @@ enum volumebackup_error volumebackup_set(const char *disk_name, int enabled)
 
 void volumebackup_write_config_json(struct json_writer *w)
 {
+	follow_disk();
 	jw_obj_open(w);
 	jw_key(w, "disk");
 	if (g_disk[0] != '\0')
@@ -175,6 +209,7 @@ static int store_root(char *out, size_t out_size)
 	struct discovered_disk disks[DISK_ENUM_MAX];
 	int count, i;
 
+	follow_disk();
 	if (g_disk[0] == '\0')
 		return -1;
 	count = disk_enumerate(disks, DISK_ENUM_MAX, "");

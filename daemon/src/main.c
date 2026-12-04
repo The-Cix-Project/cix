@@ -39100,6 +39100,141 @@ static void disksnap_announce(void)
 
 static void disksnap_start(void);
 
+/*
+ * #745: a role disk that appears while the daemon runs is mounted here,
+ * as start mounts every role disk present (diskformat_remount_present_
+ * role_disks()). The mount reads the device, so it runs in a helper
+ * child (ADR-0377), one disk at a time from a queue; a plain fork shares
+ * the daemon's mount namespace, as the format job's mount does.
+ */
+static char g_rolemount_queue[DISKROLE_MAX][DISKROLE_DISK_NAME_MAX];
+static int g_rolemount_n;
+static int g_rolemount_running;
+static char g_rolemount_current[DISKROLE_DISK_NAME_MAX];
+
+enum {
+	ROLEMOUNT_MOUNTED = 0,  /* mounted now, or already mounted */
+	ROLEMOUNT_NOT_SEEN = 1, /* the snapshot does not show it yet */
+	ROLEMOUNT_FAILED = 2,   /* mount(2) failed */
+	ROLEMOUNT_NO_FSTYPE = 3 /* no recorded filesystem to mount it as */
+};
+
+static int rolemount_work(void *arg)
+{
+	struct discovered_disk disks[DISK_ENUM_MAX];
+	const char *name = arg;
+	int n = disk_enumerate(disks, DISK_ENUM_MAX, CONTAINERS_DIR);
+	int i;
+
+	for (i = 0; i < n; i++) {
+		char msg[PATH_MAX + 256];
+
+		if (strcmp(disks[i].name, name) != 0)
+			continue;
+		if (disks[i].mounted)
+			return ROLEMOUNT_MOUNTED;
+		/* A role recorded without a filesystem is mounted by start's
+		 * probe, which records what it found; a child cannot save that,
+		 * so it is left to start. */
+		if (diskrole_lookup_fs_type(name) == NULL)
+			return ROLEMOUNT_NO_FSTYPE;
+		return diskformat_mount_role_disk(&disks[i], DISKS_MOUNT_DIR, msg, sizeof(msg)) >= 0
+		           ? ROLEMOUNT_MOUNTED
+		           : ROLEMOUNT_FAILED;
+	}
+	return ROLEMOUNT_NOT_SEEN;
+}
+
+static void rolemount_next(void);
+
+static void rolemount_done(int exit_status, void *ctx)
+{
+	(void)ctx;
+	g_rolemount_running = 0;
+	switch (exit_status) {
+	case ROLEMOUNT_MOUNTED:
+		logstore_write("cixd", "info",
+		               "storage role disk %s appeared and is mounted at %s/%s (#745)",
+		               g_rolemount_current, DISKS_MOUNT_DIR, g_rolemount_current);
+		break;
+	case ROLEMOUNT_NOT_SEEN:
+		/* Tried again when the next snapshot shows it. */
+		diskrole_forget_present(g_rolemount_current);
+		break;
+	case ROLEMOUNT_NO_FSTYPE:
+		logstore_write("cixd", "warn",
+		               "storage role disk %s appeared but its role records no filesystem; it "
+		               "is mounted at the next start (#745)",
+		               g_rolemount_current);
+		break;
+	default:
+		logstore_write("cixd", "error",
+		               "storage role disk %s appeared but could not be mounted (helper exit "
+		               "%d); it is tried again when it next appears, or at the next start "
+		               "(#745)",
+		               g_rolemount_current, exit_status);
+		break;
+	}
+	disksnap_touch(g_rolemount_current);
+	rolemount_next();
+}
+
+static void rolemount_next(void)
+{
+	if (g_rolemount_running || g_rolemount_n == 0)
+		return;
+	snprintf(g_rolemount_current, sizeof(g_rolemount_current), "%s", g_rolemount_queue[0]);
+	g_rolemount_n--;
+	memmove(g_rolemount_queue[0], g_rolemount_queue[1],
+	        (size_t)g_rolemount_n * sizeof(g_rolemount_queue[0]));
+	if (helper_run_result(rolemount_work, g_rolemount_current, rolemount_done, NULL,
+	                      "a storage role disk's mount") == 0) {
+		g_rolemount_running = 1;
+		return;
+	}
+	logstore_write("cixd", "error",
+	               "storage role disk %s appeared but its mount could not start (%s); it is "
+	               "mounted at the next start (#745)",
+	               g_rolemount_current, strerror(errno));
+}
+
+/* After a snapshot install: follow renamed role disks and mount the ones
+ * that appeared. */
+static void rolemount_follow(void)
+{
+	static struct diskrole_follow_result fr;
+	int i, j;
+
+	diskrole_follow(&fr);
+	for (i = 0; i < fr.renamed_n; i++)
+		logstore_write("cixd", "info",
+		               "storage role disk %s now appears as %s (same filesystem) -- following "
+		               "it (#745)",
+		               fr.renamed_from[i], fr.renamed_to[i]);
+	if (fr.save_failed)
+		logstore_write("cixd", "error",
+		               "a followed storage role could not be saved -- the next start follows "
+		               "it again (#745)");
+	for (i = 0; i < fr.appeared_n; i++) {
+		int queued = strcmp(g_rolemount_current, fr.appeared[i]) == 0 && g_rolemount_running;
+
+		for (j = 0; j < g_rolemount_n && !queued; j++)
+			queued = strcmp(g_rolemount_queue[j], fr.appeared[i]) == 0;
+		if (!queued && g_rolemount_n < DISKROLE_MAX)
+			snprintf(g_rolemount_queue[g_rolemount_n++], DISKROLE_DISK_NAME_MAX, "%s",
+			         fr.appeared[i]);
+	}
+	/* A followed role changes what the role list says: announced here,
+	 * since no request made the change (ADR-0339). Presence alone is
+	 * already in the snapshot's own announcement. */
+	if (fr.renamed_n > 0) {
+		events_announce(EV_listStorageRoles);
+		events_announce(EV_getVolumeBackupConfig);
+		events_announce(EV_getBackupConfig);
+	}
+	rolemount_next();
+}
+
 static void disksnap_done(int exit_status, void *ctx)
 {
 	static struct disksnap_result r;
@@ -39117,6 +39252,8 @@ static void disksnap_done(int exit_status, void *ctx)
 			 * it from what was just installed. */
 			diskrole_adopt_uuids();
 			storageplacement_adopt_uuids();
+			/* #745: a role disk that came back follows, and is mounted. */
+			rolemount_follow();
 		}
 		pkg_cache_walk_install(&r.cache); /* announces its own reads */
 	} else {

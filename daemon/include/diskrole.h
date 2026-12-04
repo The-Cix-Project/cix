@@ -151,6 +151,45 @@ enum diskrole_error diskrole_set_fs_type(const char *disk_name, const char *fs_t
  * probe, never by reading the device on the loop. */
 void diskrole_adopt_uuids(void);
 
+/* #745: what diskrole_follow() did, for the caller to log and act on. */
+struct diskrole_follow_result {
+	int renamed_n;
+	char renamed_from[DISKROLE_MAX][DISKROLE_DISK_NAME_MAX];
+	char renamed_to[DISKROLE_MAX][DISKROLE_DISK_NAME_MAX];
+	int appeared_n;
+	char appeared[DISKROLE_MAX][DISKROLE_DISK_NAME_MAX];
+	int save_failed;
+};
+
+/*
+ * #745: run after each disk snapshot install. A role whose filesystem
+ * UUID now appears under another kernel name follows it (saved, as
+ * start already does by #255); every role disk present now and absent
+ * at the last look is reported in `appeared`, for the daemon to mount.
+ * Presence is the device's existence, so an unmount is never read as
+ * the disk leaving and coming back.
+ */
+void diskrole_follow(struct diskrole_follow_result *out);
+
+/*
+ * #745: a setting that names a role disk (the volume-backup and
+ * configuration-backup targets) keeps the name and the filesystem UUID
+ * together and asks this before using them. A UUID not yet recorded is
+ * adopted from the disk's role; a UUID now under another kernel name
+ * moves the name there. Returns 1 when the name moved. In memory only:
+ * the caller's state file keeps both, and the next start resolves the
+ * same way.
+ */
+int diskrole_follow_reference(char *name, size_t name_size, char *uuid, size_t uuid_size);
+
+/* #745: disk_name's role disk counts as absent again, so the next
+ * diskrole_follow() reports it as appeared (a mount that could not find
+ * it in the snapshot yet is tried again). */
+void diskrole_forget_present(const char *disk_name);
+
+/* The filesystem UUID recorded for disk_name's role, or NULL. */
+const char *diskrole_lookup_uuid(const char *disk_name);
+
 /* NULL if disk_name has no role, or has a role but was never
  * successfully formatted (diskrole_set_fs_type() never called for it). */
 const char *diskrole_lookup_fs_type(const char *disk_name);
