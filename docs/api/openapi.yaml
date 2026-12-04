@@ -7100,7 +7100,7 @@ paths:
         network round trip inside the control plane.
 
       operationId: postSystemIso
-      x-cix-invalidates: [getSystemIso, getSystemIsoPublished]
+      x-cix-invalidates: [getSystemIso, getSystemIsoPublished, listImages, getImage, getImageVersionManifest, listImageRecipes, getImageRecipe, getImagePolicy, listPkg, getPipeline]
       x-cix-permission: system:write
       x-cix-mcp: tool
       x-cix-expose: [cli, web]
@@ -24202,11 +24202,16 @@ components:
       properties:
         state:
           type: string
-          enum: [none, building, ready, failed]
+          enum: [none, preparing, building, ready, failed]
           description: >
             "none" until the first POST /system/iso this daemon has
             ever handled. Only one build is ever in flight -- a POST
-            while state is "building" gets 409, not a second job.
+            while state is "preparing" or "building" gets 409, not a
+            second job. "preparing" (#780): the iso-builder image, which
+            holds the ISO toolchain, is being created from its recipe or
+            is still converging; the build starts by itself, with the
+            request as posted, once the image has settled, or the state
+            becomes "failed" saying why.
         iso_path:
           type: string
           nullable: true

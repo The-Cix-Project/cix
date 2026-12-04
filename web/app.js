@@ -9769,7 +9769,11 @@ async function refreshIso() {
 		if (!dataChanged("iso", s))
 			return;
 		box.textContent = "";
-		box.appendChild(fieldBlock("State", s.state));
+		/* #780: "preparing" is the iso-builder image being made from its
+		 * recipe; the build then starts by itself. */
+		box.appendChild(fieldBlock("State", s.state === "preparing"
+		    ? "preparing — installing the ISO toolchain (the iso-builder image); the build starts by itself"
+		    : s.state));
 		if (s.built_version)
 			box.appendChild(fieldBlock("Built from", s.built_version));
 		if (s.iso_path)
@@ -9795,7 +9799,8 @@ async function refreshIso() {
 		 * not override in the other direction. */
 		isoBuildButton = document.querySelector("#iso-form button[type=submit]");
 		if (isoBuildButton !== null)
-			isoBuildButton.disabled = s.state === "building" || !sessionMay("postSystemIso");
+			isoBuildButton.disabled = s.state === "building" || s.state === "preparing" ||
+			    !sessionMay("postSystemIso");
 		document.getElementById("iso-publish").disabled = s.state !== "ready";
 		/*
 		 * #428: what this host has PUBLISHED, read from its own

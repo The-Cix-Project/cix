@@ -12386,9 +12386,23 @@ static void roll_owed_tick(void)
  * persisted (an in-progress build that the daemon restarts through is
  * simply lost, exactly like an in-progress pkg install already is).
  */
-enum iso_build_state { ISO_BUILD_NONE, ISO_BUILD_BUILDING, ISO_BUILD_READY, ISO_BUILD_FAILED };
+enum iso_build_state {
+	ISO_BUILD_NONE,
+	ISO_BUILD_BUILDING,
+	ISO_BUILD_READY,
+	ISO_BUILD_FAILED,
+	/* #780: the iso-builder image is being created and converged; the
+	 * build starts by itself when it has settled. */
+	ISO_BUILD_PREPARING
+};
 static enum iso_build_state g_iso_build_state = ISO_BUILD_NONE;
 static char g_iso_build_error[256];
+
+/* #780: the request a PREPARING build will start with, as it was posted. */
+static struct {
+	char disk[64], ip[64], prefix[8], gateway[64], interface[32];
+	int has_disk, has_ip, has_prefix, has_gateway, has_interface;
+} g_iso_pending;
 
 /*
  * The one place the build state changes, and it announces the read that
@@ -14965,6 +14979,8 @@ static const char *iso_build_state_str(enum iso_build_state s)
 		return "ready";
 	case ISO_BUILD_FAILED:
 		return "failed";
+	case ISO_BUILD_PREPARING:
+		return "preparing";
 	case ISO_BUILD_NONE:
 	default:
 		return "none";
@@ -15097,6 +15113,116 @@ static void handle_system_iso_published_get(int fd)
  * the-GRUB-menu ISO, kernel_args left as the "CHANGEME" placeholder
  * image/src/mkinstalleriso.c's own usage text has always documented).
  */
+/*
+ * #780: an image the platform itself needs (iso-builder today) is made
+ * when it is missing, rather than refused. Measured on the box,
+ * 2026-11-30: Build ISO failed with "no iso-builder image", though the
+ * catalogue's iso-builder recipe was synced, and the operator had to
+ * create the image, set its policy and apply its recipe by hand. The
+ * owner: "Shouldn't it be able to build it, so that if it does not have
+ * it, it downloads the recipe, and continues?"
+ *
+ * One rule for every such image: an image that does not exist is
+ * created following its recipe (recipe: follow, apply: converge), and
+ * an image with no current version has its recipe applied and is queued
+ * to converge. Returns 0 when the image has a current version and has
+ * settled (ADR-0374), 1 while it is being prepared, and -1 with msg when
+ * it cannot be: no recipe source offers its recipe, or a step failed.
+ * An image an operator made is never given a new policy.
+ */
+static int platform_image_ensure(const char *image, char *msg, size_t msg_size)
+{
+	char ver[IMAGE_VERSION_MAX];
+	enum pkg_error perr;
+	int created = 0;
+
+	if (image_current_version(image, ver, sizeof(ver)) == IMAGE_OK)
+		return pkg_image_settled(image) ? 0 : 1;
+	if (!pkg_image_settled(image))
+		return 1; /* already converging toward its first version */
+	if (!image_exists(image)) {
+		struct image_policy p;
+		enum image_error ierr = image_create(image);
+
+		if (ierr != IMAGE_OK) {
+			snprintf(msg, msg_size, "could not create the %s image (image error %d)", image,
+			         (int)ierr);
+			return -1;
+		}
+		created = 1;
+		imagepolicy_get(image, &p);
+		p.recipe = IMAGE_POLICY_RECIPE_FOLLOW;
+		p.apply = IMAGE_POLICY_APPLY_CONVERGE;
+		if (imagepolicy_set(image, &p) != 0)
+			logstore_write("cixd", "warn",
+			               "%s: created, but its policy (follow, converge) could not be saved "
+			               "(#780)",
+			               image);
+	}
+	perr = pkg_image_recipe_apply(image, 0, NULL);
+	events_announce(EV_listImages);
+	events_announce(EV_getImage);
+	events_announce(EV_getImageVersionManifest);
+	events_announce(EV_listImageRecipes);
+	events_announce(EV_getImageRecipe);
+	events_announce(EV_getImagePolicy);
+	events_announce(EV_listPkg);
+	events_announce(EV_getPipeline);
+	if (perr == PKG_ERR_NOT_FOUND) {
+		snprintf(msg, msg_size,
+		         "no %s image, and no recipe source offers its recipe -- add a source that "
+		         "does (POST /v1/pkg/sources) and sync",
+		         image);
+		return -1;
+	}
+	if (perr != PKG_OK) {
+		const char *phrase;
+		char why[200];
+
+		pkg_error_describe(perr, &phrase, why, sizeof(why));
+		snprintf(msg, msg_size, "could not apply the %s image's recipe: %s", image, why);
+		return -1;
+	}
+	/* An image whose policy declares only is queued here, so it
+	 * converges once, as a followed one would. */
+	pkg_rebuild_queue_add(image);
+	logstore_write("cixd", "info", "%s: %s from its recipe so it can be used (#780)", image,
+	               created ? "created and being installed" : "being installed");
+	return 1;
+}
+
+/*
+ * #780: a build waiting for the iso-builder image starts by itself once
+ * the image has settled, with the request as it was posted; or fails,
+ * saying why, when the image cannot be made. Every loop pass while
+ * PREPARING: two in-memory reads.
+ */
+static void iso_prepare_tick(void)
+{
+	char msg[256];
+	int rc;
+
+	if (g_iso_build_state != ISO_BUILD_PREPARING)
+		return;
+	rc = platform_image_ensure(ISO_BUILDER_IMAGE, msg, sizeof(msg));
+	if (rc == 1)
+		return;
+	if (rc == 0) {
+		rc = iso_build_start(g_iso_pending.has_disk ? g_iso_pending.disk : NULL,
+		                     g_iso_pending.has_ip ? g_iso_pending.ip : NULL,
+		                     g_iso_pending.has_prefix ? g_iso_pending.prefix : NULL,
+		                     g_iso_pending.has_gateway ? g_iso_pending.gateway : NULL,
+		                     g_iso_pending.has_interface ? g_iso_pending.interface : NULL, msg,
+		                     sizeof(msg));
+		if (rc == 0)
+			return; /* BUILDING now, set by iso_build_start() */
+	}
+	snprintf(g_iso_build_error, sizeof(g_iso_build_error), "%s", msg);
+	iso_build_set(ISO_BUILD_FAILED);
+	logstore_write("cixd", "error", "the ISO build could not start after preparing %s: %s (#780)",
+	               ISO_BUILDER_IMAGE, msg);
+}
+
 static void handle_system_iso_post(int fd, const char *body, size_t body_len)
 {
 	struct json_value *root = NULL;
@@ -15122,10 +15248,53 @@ static void handle_system_iso_post(int fd, const char *body, size_t body_len)
 		interface = json_as_string(json_object_get(root, "interface"));
 	}
 
-	if (g_iso_build_state == ISO_BUILD_BUILDING) {
+	if (g_iso_build_state == ISO_BUILD_BUILDING || g_iso_build_state == ISO_BUILD_PREPARING) {
 		if (root != NULL)
 			json_free(root);
 		respond_error(fd, 409, "Conflict", "an ISO build is already in progress");
+		return;
+	}
+	/* #780: the image holding the ISO toolchain is made, or finished,
+	 * first; the build then starts by itself (iso_prepare_tick()). */
+	rc = platform_image_ensure(ISO_BUILDER_IMAGE, err_msg, sizeof(err_msg));
+	if (rc < 0) {
+		if (root != NULL)
+			json_free(root);
+		respond_error(fd, 400, "Bad Request", err_msg);
+		return;
+	}
+	if (rc == 1) {
+		const char *given[5] = { disk, ip, prefix, gateway, interface };
+		char *slot[5] = { g_iso_pending.disk, g_iso_pending.ip, g_iso_pending.prefix,
+		                  g_iso_pending.gateway, g_iso_pending.interface };
+		size_t cap[5] = { sizeof(g_iso_pending.disk), sizeof(g_iso_pending.ip),
+		                  sizeof(g_iso_pending.prefix), sizeof(g_iso_pending.gateway),
+		                  sizeof(g_iso_pending.interface) };
+		int *has[5] = { &g_iso_pending.has_disk, &g_iso_pending.has_ip,
+		                &g_iso_pending.has_prefix, &g_iso_pending.has_gateway,
+		                &g_iso_pending.has_interface };
+		int k;
+
+		for (k = 0; k < 5; k++) {
+			if (given[k] != NULL && strlen(given[k]) >= cap[k]) {
+				if (root != NULL)
+					json_free(root);
+				respond_error(fd, 400, "Bad Request", "a field of the request is too long");
+				return;
+			}
+		}
+		for (k = 0; k < 5; k++) {
+			*has[k] = given[k] != NULL;
+			snprintf(slot[k], cap[k], "%s", given[k] != NULL ? given[k] : "");
+		}
+		if (root != NULL)
+			json_free(root);
+		g_iso_build_error[0] = '\0';
+		iso_build_set(ISO_BUILD_PREPARING);
+		jw_init(&w);
+		write_iso_status(&w);
+		respond_json(fd, 202, "Accepted", &w);
+		jw_free(&w);
 		return;
 	}
 	rc = iso_build_start(disk, ip, prefix, gateway, interface, err_msg, sizeof(err_msg));
@@ -30747,7 +30916,7 @@ static void handle_system_iso_publish(int fd)
 {
 	struct json_writer w;
 
-	if (g_iso_build_state == ISO_BUILD_BUILDING) {
+	if (g_iso_build_state == ISO_BUILD_BUILDING || g_iso_build_state == ISO_BUILD_PREPARING) {
 		respond_error(fd, 409, "Conflict", "an ISO build is in progress");
 		return;
 	}
@@ -42782,7 +42951,8 @@ static int handover_quiescent_why(char *why, size_t why_size)
 	    g_bootroot_assembly_running || g_bootroot_wanted ||
 	    (g_hostroll.step != HOSTROLL_IDLE && g_hostroll.step != HOSTROLL_SWITCH) ||
 	    pkg_push_in_flight() || pkg_sync_in_progress() ||
-	    g_iso_build_state == ISO_BUILD_BUILDING || g_iso_publish_state == ISO_PUB_RUNNING ||
+	    g_iso_build_state == ISO_BUILD_BUILDING || g_iso_build_state == ISO_BUILD_PREPARING ||
+	    g_iso_publish_state == ISO_PUB_RUNNING ||
 	    g_artifact_export_state == ARTIFACT_EXPORT_BUILDING || g_kernel_releases_fetching)
 		return 0;
 	n = registry_list_names(names, REGISTRY_MAX_CONTAINERS);
@@ -45021,6 +45191,8 @@ static int cixd_main(int argc, char **argv)
 			g_installq_kick = 0;
 			start_queued_installs();
 		}
+		/* #780: a build waiting for its image starts once it settles. */
+		iso_prepare_tick();
 
 		if (n < 0) {
 			if (errno == EINTR)

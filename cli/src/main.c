@@ -19469,8 +19469,9 @@ static void fmt_iso_status(const struct json_value *v)
 	}
 }
 
-/* Polls GET /v1/system/iso until state leaves "building" -- --wait's own
- * loop, the same shape poll_hostbuild() already established. */
+/* Polls GET /v1/system/iso until state leaves "preparing" (#780, the
+ * iso-builder image being made) and "building" -- --wait's own loop, the
+ * same shape poll_hostbuild() already established. */
 static int poll_iso(const struct cix_client *c, struct cix_response *out)
 {
 	for (;;) {
@@ -19481,7 +19482,8 @@ static int poll_iso(const struct cix_client *c, struct cix_response *out)
 			return -1;
 		}
 		state = json_str_field(out->json, "state");
-		if (state == NULL || strcmp(state, "building") != 0)
+		if (state == NULL ||
+		    (strcmp(state, "building") != 0 && strcmp(state, "preparing") != 0))
 			return 0;
 		cix_response_free(out);
 		usleep(500000);

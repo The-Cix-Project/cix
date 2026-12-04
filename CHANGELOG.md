@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### Build ISO makes its iso-builder image itself, then builds
+
+- **Before:** Build ISO on a host with no `iso-builder` image was refused (`no iso-builder image with a current version`), and the operator had to create the image, set its policy and apply its recipe by hand (2026-11-30, #780).
+- **Now:** the request makes the image from its recipe (follow, converge) and answers 202 with `state: "preparing"`; the build starts by itself, with the request as posted, once the image has settled, or fails naming what is missing ([ADR-0408](docs/adr/0408-an-image-the-platform-needs-is-made-from-its-recipe.md)). One rule, `platform_image_ensure()`, for any image the platform itself needs. A `preparing` build holds an in-place switch, and the dashboard and `cixctl system iso --wait` wait through it.
+
 ### A container read never returns a value rendered from a deployment secret
 
 - **Before:** a container's stored definition holds what `deployment apply` rendered, so `GET /v1/containers/{name}`, the list, the apply's own response and the configuration export returned `{{SECRET:...}}` values in plain text to anyone with `containers:read`, every agent included. Measured on the box, 2026-11-26: vpn-1's switchboard key and the collector's app password (#748).
