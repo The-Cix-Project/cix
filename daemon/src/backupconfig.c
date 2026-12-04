@@ -114,6 +114,13 @@ void backupconfig_repoint(const char *new_state_path)
 	snprintf(g_state_path, sizeof(g_state_path), "%s", new_state_path);
 }
 
+void backupconfig_follow_and_save(void)
+{
+	if (diskrole_follow_reference(g_disk, sizeof(g_disk), g_disk_uuid, sizeof(g_disk_uuid)) &&
+	    save_state() != BACKUPCONFIG_OK)
+		fprintf(stderr, "%s: could not save the followed backup disk (#745)\n", g_state_path);
+}
+
 const char *backupconfig_disk(void)
 {
 	follow_disk();

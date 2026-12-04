@@ -176,9 +176,8 @@ void diskrole_follow(struct diskrole_follow_result *out);
  * configuration-backup targets) keeps the name and the filesystem UUID
  * together and asks this before using them. A UUID not yet recorded is
  * adopted from the disk's role; a UUID now under another kernel name
- * moves the name there. Returns 1 when the name moved. In memory only:
- * the caller's state file keeps both, and the next start resolves the
- * same way.
+ * moves the name there. Returns 1 when either changed, for the caller to
+ * save: the moved-from list it may adopt from lives in memory only.
  */
 int diskrole_follow_reference(char *name, size_t name_size, char *uuid, size_t uuid_size);
 

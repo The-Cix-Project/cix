@@ -162,6 +162,13 @@ void volumebackup_clear_legacy_interval(void)
 	g_legacy_interval_hours = 0;
 }
 
+void volumebackup_follow_and_save(void)
+{
+	if (diskrole_follow_reference(g_disk, sizeof(g_disk), g_disk_uuid, sizeof(g_disk_uuid)) &&
+	    save_state() != 0)
+		fprintf(stderr, "%s: could not save the followed backup disk (#745)\n", g_state_path);
+}
+
 const char *volumebackup_disk(void)
 {
 	follow_disk();

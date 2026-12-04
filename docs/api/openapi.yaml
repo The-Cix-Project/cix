@@ -23171,6 +23171,13 @@ components:
             filesystem to mount with, since POST /disks/{name}/format's
             own job state is purely in-memory and forgotten across a
             restart. Absent if this disk has never been formatted.
+        fs_uuid:
+          type: string
+          description: >
+            The filesystem UUID this role follows (#255, #745): when the
+            disk comes back under another kernel name, at start or while
+            the daemon runs, disk_name moves to it and the disk is
+            mounted. Absent until the disk's filesystem has a known UUID.
         present:
           type: boolean
           description: Whether disk_name currently resolves to a real disk (GET /disks) -- re-derived fresh on every call, never cached.

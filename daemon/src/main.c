@@ -39113,16 +39113,19 @@ static int g_rolemount_running;
 static char g_rolemount_current[DISKROLE_DISK_NAME_MAX];
 
 enum {
-	ROLEMOUNT_MOUNTED = 0,  /* mounted now, or already mounted */
-	ROLEMOUNT_NOT_SEEN = 1, /* the snapshot does not show it yet */
-	ROLEMOUNT_FAILED = 2,   /* mount(2) failed */
-	ROLEMOUNT_NO_FSTYPE = 3 /* no recorded filesystem to mount it as */
+	ROLEMOUNT_MOUNTED = 0,    /* mounted now */
+	ROLEMOUNT_NOT_SEEN = 1,   /* the snapshot does not show it, or its identity, yet */
+	ROLEMOUNT_FAILED = 2,     /* mount(2) failed */
+	ROLEMOUNT_NO_FSTYPE = 3,  /* no recorded filesystem to mount it as */
+	ROLEMOUNT_WRONG_DISK = 4, /* another filesystem now carries the role's name */
+	ROLEMOUNT_ALREADY = 5     /* already mounted */
 };
 
 static int rolemount_work(void *arg)
 {
 	struct discovered_disk disks[DISK_ENUM_MAX];
 	const char *name = arg;
+	const char *want_uuid = diskrole_lookup_uuid(name);
 	int n = disk_enumerate(disks, DISK_ENUM_MAX, CONTAINERS_DIR);
 	int i;
 
@@ -39132,7 +39135,16 @@ static int rolemount_work(void *arg)
 		if (strcmp(disks[i].name, name) != 0)
 			continue;
 		if (disks[i].mounted)
-			return ROLEMOUNT_MOUNTED;
+			return ROLEMOUNT_ALREADY;
+		/* A name is only where the kernel put a disk: an unmounted and
+		 * unplugged role disk frees it for the next one plugged in.
+		 * Mount only the role's own filesystem. */
+		if (want_uuid != NULL) {
+			if (!disks[i].identity_known)
+				return ROLEMOUNT_NOT_SEEN;
+			if (strcasecmp(disks[i].fs_uuid, want_uuid) != 0)
+				return ROLEMOUNT_WRONG_DISK;
+		}
 		/* A role recorded without a filesystem is mounted by start's
 		 * probe, which records what it found; a child cannot save that,
 		 * so it is left to start. */
@@ -39157,6 +39169,14 @@ static void rolemount_done(int exit_status, void *ctx)
 		               "storage role disk %s appeared and is mounted at %s/%s (#745)",
 		               g_rolemount_current, DISKS_MOUNT_DIR, g_rolemount_current);
 		break;
+	case ROLEMOUNT_ALREADY:
+		break;
+	case ROLEMOUNT_WRONG_DISK:
+		logstore_write("cixd", "warn",
+		               "a disk appeared as %s, the name a storage role records, but it carries "
+		               "another filesystem -- not mounted (#745)",
+		               g_rolemount_current);
+		break;
 	case ROLEMOUNT_NOT_SEEN:
 		/* Tried again when the next snapshot shows it. */
 		diskrole_forget_present(g_rolemount_current);
@@ -39175,7 +39195,12 @@ static void rolemount_done(int exit_status, void *ctx)
 		               g_rolemount_current, exit_status);
 		break;
 	}
-	disksnap_touch(g_rolemount_current);
+	/* Only a mount changes what the snapshot should say. A touch makes
+	 * the device's identity unknown until the next probe, so touching
+	 * after "not seen" would only produce another "not seen"; that case
+	 * waits for the next refresh instead. */
+	if (exit_status == ROLEMOUNT_MOUNTED)
+		disksnap_touch(g_rolemount_current);
 	rolemount_next();
 }
 
@@ -39206,6 +39231,10 @@ static void rolemount_follow(void)
 	int i, j;
 
 	diskrole_follow(&fr);
+	/* The backup targets follow too, and are saved here on the loop, so
+	 * the next start reads the disk's current name and UUID. */
+	volumebackup_follow_and_save();
+	backupconfig_follow_and_save();
 	for (i = 0; i < fr.renamed_n; i++)
 		logstore_write("cixd", "info",
 		               "storage role disk %s now appears as %s (same filesystem) -- following "

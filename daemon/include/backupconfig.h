@@ -61,6 +61,9 @@ int backupconfig_init(const char *state_path);
  * own doc comment (daemon/src/network.c) for the shared reasoning. */
 void backupconfig_repoint(const char *new_state_path);
 
+/* #745: follow the configured disk to its filesystem's current name, and save
+ * if that or its UUID changed. Called from the loop after each disk snapshot. */
+void backupconfig_follow_and_save(void);
 /* NULL if no disk configured (the default -- no automatic snapshots
  * possible until one is set, regardless of `enabled`). */
 const char *backupconfig_disk(void);

@@ -489,6 +489,7 @@ void diskrole_follow(struct diskrole_follow_result *out)
 int diskrole_follow_reference(char *name, size_t name_size, char *uuid, size_t uuid_size)
 {
 	char now[DISKROLE_DISK_NAME_MAX];
+	int changed = 0;
 
 	if (name == NULL || name[0] == '\0')
 		return 0;
@@ -498,11 +499,13 @@ int diskrole_follow_reference(char *name, size_t name_size, char *uuid, size_t u
 		if (u == NULL)
 			return 0;
 		snprintf(uuid, uuid_size, "%s", u);
+		changed = 1;
 	}
-	if (diskrole_resolve_recorded(name, uuid, now, sizeof(now)) != 1)
-		return 0;
-	snprintf(name, name_size, "%s", now);
-	return 1;
+	if (diskrole_resolve_recorded(name, uuid, now, sizeof(now)) == 1) {
+		snprintf(name, name_size, "%s", now);
+		changed = 1;
+	}
+	return changed;
 }
 
 void diskrole_forget_present(const char *disk_name)
@@ -638,6 +641,10 @@ static void write_role_json_one(const struct diskrole_entry *r, struct json_writ
 	if (r->fs_type[0] != '\0') {
 		jw_key(w, "fs_type");
 		jw_str(w, r->fs_type);
+	}
+	if (r->fs_uuid[0] != '\0') {
+		jw_key(w, "fs_uuid");
+		jw_str(w, r->fs_uuid);
 	}
 	jw_obj_close(w);
 }

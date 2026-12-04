@@ -86,6 +86,9 @@ int volumebackup_enabled(void);
  */
 int volumebackup_legacy_interval_hours(void);
 void volumebackup_clear_legacy_interval(void);
+/* #745: follow the configured disk to its filesystem's current name, and save
+ * if that or its UUID changed. Called from the loop after each disk snapshot. */
+void volumebackup_follow_and_save(void);
 const char *volumebackup_disk(void);
 enum volumebackup_error volumebackup_set(const char *disk_name, int enabled);
 void volumebackup_write_config_json(struct json_writer *w);

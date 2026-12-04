@@ -3004,6 +3004,8 @@ Real and creatable even for a `disk_name` that isn't currently present (`present
 
 A disk that already carries an ext4 or btrfs filesystem is **mounted when it is given its role**, by the same per-disk step the startup remount runs (#660). Before, the mount waited for the next boot, so a role re-added to a formatted disk left it unmounted and every volume placed on it landed on the OS disk instead (#661). A disk with no filesystem is left unmounted, never formatted -- that stays the separate, explicit action below -- and the log store says which happened.
 
+`fs_uuid` is the filesystem a role follows (#255, #745). A role disk that comes back under another kernel name, at start or while the daemon runs (unplugged and plugged back in), keeps its role: `disk_name` moves to the new name and the disk is mounted when it appears. Only that filesystem is mounted, so another disk that takes the old name is left alone, and a disk that was unmounted on purpose and is still plugged in stays unmounted. The volume-backup and configuration-backup targets follow the same filesystem.
+
 ### Format + mount
 
 ```
