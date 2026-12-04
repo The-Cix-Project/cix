@@ -34,6 +34,9 @@ struct hostauth_config {
 	int ldap_enabled;
 	char ldap_servers[HOSTAUTH_LDAP_MAX_SERVERS][HOSTAUTH_LDAP_HOST_MAX];
 	int ldap_server_count;
+	/* ADR-0410: the users whose app passwords may write identities. */
+	char app_pw_identity_writers[HOSTAUTH_APP_PW_IDENTITY_WRITERS_MAX][HOSTAUTH_USERNAME_MAX];
+	int app_pw_identity_writer_count;
 	int ldap_port;
 	/* #416: the daemon's OWN bind runs over TLS. Separate from
 	 * ldap.c's client_tls, which configures the LDAP clients inside
@@ -541,6 +544,21 @@ static int load_config(void)
 			}
 		}
 	}
+	{
+		const struct json_value *jw = json_object_get(root, "app_password_identity_writers");
+		size_t i;
+
+		g_config.app_pw_identity_writer_count = 0;
+		for (i = 0; jw != NULL && jw->type == JSON_ARRAY && i < jw->u.array.count &&
+		            g_config.app_pw_identity_writer_count < HOSTAUTH_APP_PW_IDENTITY_WRITERS_MAX;
+		     i++) {
+			const char *u = json_as_string(jw->u.array.items[i]);
+
+			if (u != NULL && u[0] != '\0')
+				snprintf(g_config.app_pw_identity_writers[g_config.app_pw_identity_writer_count++],
+				         sizeof(g_config.app_pw_identity_writers[0]), "%s", u);
+		}
+	}
 	jldapport = json_object_get(root, "ldap_port");
 	if (jldapport != NULL)
 		g_config.ldap_port = (int)json_as_number(jldapport);
@@ -867,6 +885,35 @@ int hostauth_rename_admin_group(const char *old_name, const char *new_name)
 	return 1;
 }
 
+enum hostauth_config_error hostauth_set_app_password_identity_writers(const char *const *names,
+                                                                      int count)
+{
+	char prev[HOSTAUTH_APP_PW_IDENTITY_WRITERS_MAX][HOSTAUTH_USERNAME_MAX];
+	int prev_count = g_config.app_pw_identity_writer_count;
+	int i;
+
+	if (count < 0 || count > HOSTAUTH_APP_PW_IDENTITY_WRITERS_MAX)
+		return HOSTAUTH_CONFIG_ERR_INVALID_FIELD;
+	for (i = 0; i < count; i++)
+		if (names[i] == NULL || !simple_name_is_valid(names[i], HOSTAUTH_USERNAME_MAX))
+			return HOSTAUTH_CONFIG_ERR_INVALID_FIELD;
+	memcpy(prev, g_config.app_pw_identity_writers, sizeof(prev));
+	memset(g_config.app_pw_identity_writers, 0, sizeof(g_config.app_pw_identity_writers));
+	for (i = 0; i < count; i++)
+		snprintf(g_config.app_pw_identity_writers[i], sizeof(g_config.app_pw_identity_writers[0]),
+		         "%s", names[i]);
+	g_config.app_pw_identity_writer_count = count;
+	if (save_config() != 0) {
+		memcpy(g_config.app_pw_identity_writers, prev, sizeof(prev));
+		g_config.app_pw_identity_writer_count = prev_count;
+		return HOSTAUTH_CONFIG_ERR_PERSIST_FAILED;
+	}
+	logstore_write("audit", "info",
+	               "host-auth: app passwords of %d user(s) may now write identities (ADR-0410)",
+	               count);
+	return HOSTAUTH_CONFIG_OK;
+}
+
 void hostauth_write_config_json(struct json_writer *w)
 {
 	jw_obj_open(w);
@@ -891,6 +938,11 @@ static void write_config_fields(struct json_writer *w)
 	jw_arr_open(w);
 	for (i = 0; i < g_config.ldap_server_count; i++)
 		jw_str(w, g_config.ldap_servers[i]);
+	jw_arr_close(w);
+	jw_key(w, "app_password_identity_writers");
+	jw_arr_open(w);
+	for (i = 0; i < g_config.app_pw_identity_writer_count; i++)
+		jw_str(w, g_config.app_pw_identity_writers[i]);
 	jw_arr_close(w);
 	jw_key(w, "ldap_port");
 	jw_int(w, g_config.ldap_port);
@@ -1757,10 +1809,20 @@ enum hostauth_authz hostauth_authorize_app_password(const char *username, const 
 	if (username == NULL || username[0] == '\0')
 		return HOSTAUTH_AUTHZ_NO_SESSION;
 	/* `authenticated` is "any valid session", and an app password is
-	 * not one; and `identity:write`, which makes users and credentials,
-	 * is never an app password's (ADR-0370): see the header. */
-	if (strcmp(permission, "authenticated") == 0 || strcmp(permission, "identity:write") == 0)
+	 * not one. `identity:write`, which makes users and credentials, is
+	 * never an app password's (ADR-0370) unless its user is one the
+	 * owner named (ADR-0410), and even then only when the user's groups
+	 * grant it. See the header. */
+	if (strcmp(permission, "authenticated") == 0)
 		return HOSTAUTH_AUTHZ_FORBIDDEN;
+	if (strcmp(permission, "identity:write") == 0) {
+		int i, named = 0;
+
+		for (i = 0; i < g_config.app_pw_identity_writer_count && !named; i++)
+			named = strcmp(g_config.app_pw_identity_writers[i], username) == 0;
+		if (!named)
+			return HOSTAUTH_AUTHZ_FORBIDDEN;
+	}
 	return hostauth_user_has_permission(username, permission) ? HOSTAUTH_AUTHZ_OK
 	                                                          : HOSTAUTH_AUTHZ_FORBIDDEN;
 }

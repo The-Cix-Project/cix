@@ -128,6 +128,19 @@ enum hostauth_config_error hostauth_set_config(const char *const *admin_groups, 
                                                 int ldap_port, int ldap_tls, const char *ldap_base_dn);
 void hostauth_write_config_json(struct json_writer *w);
 
+/*
+ * ADR-0410: the users whose app passwords may write identities (users,
+ * groups, permissions, app passwords). ADR-0370 refuses identity:write
+ * to every app password; a user named here is the owner's exception,
+ * and the permission still has to come from the user's groups. Set only
+ * through PUT /v1/system/hostauth-config, which itself needs
+ * identity:write, so an app password can never name its own user here.
+ * HOSTAUTH_CONFIG_ERR_INVALID_FIELD for too many names or an invalid one.
+ */
+#define HOSTAUTH_APP_PW_IDENTITY_WRITERS_MAX 8
+enum hostauth_config_error hostauth_set_app_password_identity_writers(const char *const *names,
+                                                                      int count);
+
 /* Called by ldap_group_rename() (ADR-0147) before it commits an LDAP
  * group rename. ADR-0317 (#540): the permission mapping is keyed by
  * group name, so if old_name has an entry -- any grant at all, not only

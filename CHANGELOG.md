@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A named user's app passwords may write identities (the lab agent)
+
+- **Before:** no app password could satisfy `identity:write` (ADR-0370), so the lab agent, which works through the MCP gateway with an app password, could not create site accounts, change their groups, manage their app passwords or offboard them.
+- **Now:** `app_password_identity_writers` in `PUT /v1/system/hostauth-config` names users whose app passwords may write identities; for them `identity:write` is decided by their groups like any permission ([ADR-0410](docs/adr/0410-a-named-users-app-passwords-may-write-identities.md), the owner's choice of 2026-12-04). Optional and unchanged when absent; empty by default, which is ADR-0370 unchanged; every change is audited.
+
 ### A role disk that comes back under another disk's old name is mounted
 
 - **Before:** with both role disks replugged at once (measured on the box, 2026-12-04), the backup disk came back under the 5 TB disk's old name. The 5 TB disk's role saw that disk, refused it as another filesystem, and counted itself present; when it then followed its own disk to sdb it never counted as appeared, so nothing mounted it and `nas` waited (#745).

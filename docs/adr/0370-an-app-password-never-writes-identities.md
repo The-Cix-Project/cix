@@ -4,6 +4,8 @@
 
 Accepted by the owner on 2026-11-02, for #391: an agent should never be able to add users (*"this is not ok, and comporomises many ideas"*), enforced as *"App passwords never"*, chosen over a rule keyed on membership of `cix-agents` and over configuration alone. It amends [ADR-0317](0317-permissions-are-declared-by-the-api-contract.md)'s section 8 and reverses nothing in it.
 
+Amended on 2026-12-04 by [ADR-0410](0410-a-named-users-app-passwords-may-write-identities.md), the owner's choice: users the owner names in `app_password_identity_writers` are exempt; the rule stands for everyone else.
+
 ## Context
 
 ADR-0317 section 8 made app passwords machine credentials that carry exactly their user's permissions, with one exception: `authenticated`, which means a login session, so that a leaked app password cannot mint successors that outlive its own revocation.

@@ -2293,6 +2293,88 @@ int main(void)
 							        st);
 							ok = 0;
 						}
+						/*
+						 * ADR-0410: a user named in
+						 * app_password_identity_writers has identity:write
+						 * decided by its groups, app passwords included;
+						 * emptying the list restores ADR-0370.
+						 */
+						{
+							char put_named[1024], put_empty[1024];
+							int idle = -1;
+							struct json_writer gw;
+							const struct json_value *ag = NULL;
+							size_t k;
+
+							memset(&r, 0, sizeof(r));
+							if (request_with_token(&client, "GET",
+							                       "/v1/system/hostauth-config", token, NULL,
+							                       &r) == 0 &&
+							    r.status == 200 && r.json != NULL) {
+								ag = json_object_get(r.json, "admin_groups");
+								idle = (int)json_as_number(
+								    json_object_get(r.json, "idle_timeout_seconds"));
+							}
+							jw_init(&gw);
+							jw_arr_open(&gw);
+							for (k = 0; ag != NULL && ag->type == JSON_ARRAY &&
+							            k < ag->u.array.count;
+							     k++)
+								jw_str(&gw, json_as_string(ag->u.array.items[k]));
+							jw_arr_close(&gw);
+							snprintf(put_named, sizeof(put_named),
+							         "{\"admin_groups\":%.*s,\"idle_timeout_seconds\":%d,"
+							         "\"app_password_identity_writers\":[\"root_admin\"]}",
+							         (int)gw.len, gw.buf, idle);
+							snprintf(put_empty, sizeof(put_empty),
+							         "{\"admin_groups\":%.*s,\"idle_timeout_seconds\":%d,"
+							         "\"app_password_identity_writers\":[]}",
+							         (int)gw.len, gw.buf, idle);
+							jw_free(&gw);
+							cix_response_free(&r);
+
+							memset(&r, 0, sizeof(r));
+							if (idle < 0 ||
+							    request_with_token(&client, "PUT", "/v1/system/hostauth-config",
+							                       token, put_named, &r) != 0 ||
+							    r.status != 200 || r.body == NULL ||
+							    strstr(r.body, "\"app_password_identity_writers\":[\"root_admin\"]") ==
+							        NULL) {
+								fprintf(stderr, "FAIL: ADR-0410 naming root_admin: %d %.200s\n",
+								        r.status, r.body != NULL ? r.body : "");
+								ok = 0;
+							}
+							cix_response_free(&r);
+							st = basic_request("POST", "/v1/ldap/groups", "root_admin",
+							                   admin_secret,
+							                   "{\"name\":\"apppwgroup\",\"gidnumber\":7801}",
+							                   body, sizeof(body));
+							if (st != 201) {
+								fprintf(stderr, "FAIL: ADR-0410 a named user's app password "
+								                "creates a group, expected 201, got %d\n",
+								        st);
+								ok = 0;
+							}
+							memset(&r, 0, sizeof(r));
+							if (request_with_token(&client, "PUT", "/v1/system/hostauth-config",
+							                       token, put_empty, &r) != 0 ||
+							    r.status != 200) {
+								fprintf(stderr, "FAIL: ADR-0410 emptying the list: %d\n",
+								        r.status);
+								ok = 0;
+							}
+							cix_response_free(&r);
+							st = basic_request("POST", "/v1/ldap/groups", "root_admin",
+							                   admin_secret,
+							                   "{\"name\":\"apppwgroup2\",\"gidnumber\":7802}",
+							                   body, sizeof(body));
+							if (st != 403) {
+								fprintf(stderr, "FAIL: ADR-0410 an emptied list refuses again, "
+								                "expected 403, got %d\n",
+								        st);
+								ok = 0;
+							}
+						}
 					}
 				}
 

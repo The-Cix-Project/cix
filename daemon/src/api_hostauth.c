@@ -9,6 +9,7 @@
 #include "json.h"
 #include "hostauth.h"
 #include "ldap.h"
+#include "namecheck.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -237,6 +238,8 @@ void handle_hostauth_config_put(int fd, const char *body, size_t body_len)
 	    *jldapbasedn;
 	const char *admin_groups[HOSTAUTH_ADMIN_GROUPS_MAX];
 	const char *ldap_servers[HOSTAUTH_LDAP_MAX_SERVERS];
+	const char *writers[HOSTAUTH_APP_PW_IDENTITY_WRITERS_MAX];
+	int writer_count = 0, writers_given = 0;
 	int admin_group_count = 0;
 	int idle_timeout_seconds;
 	int ldap_enabled = 0;
@@ -334,8 +337,38 @@ void handle_hostauth_config_put(int fd, const char *body, size_t body_len)
 		}
 	}
 
+	/* ADR-0410: optional, and unchanged when absent, so a client that
+	 * predates it never clears it. Checked whole before anything is
+	 * saved, so a bad value changes nothing. */
+	{
+		const struct json_value *jw = json_object_get(root, "app_password_identity_writers");
+
+		writers_given = jw != NULL;
+		if (writers_given) {
+			if (jw->type != JSON_ARRAY || jw->u.array.count > HOSTAUTH_APP_PW_IDENTITY_WRITERS_MAX) {
+				json_free(root);
+				respond_error(fd, 400, "Bad Request",
+				              "app_password_identity_writers must be an array of at most 8 user "
+				              "names");
+				return;
+			}
+			for (i = 0; i < jw->u.array.count; i++) {
+				writers[writer_count] = json_as_string(jw->u.array.items[i]);
+				if (writers[writer_count] == NULL ||
+				    !simple_name_is_valid(writers[writer_count], HOSTAUTH_USERNAME_MAX)) {
+					json_free(root);
+					respond_error(fd, 400, "Bad Request",
+					              "app_password_identity_writers entries must be user names");
+					return;
+				}
+				writer_count++;
+			}
+		}
+	}
 	err = hostauth_set_config(admin_groups, admin_group_count, idle_timeout_seconds, ldap_enabled,
 	                           ldap_servers, ldap_server_count, ldap_port, ldap_tls, ldap_base_dn);
+	if (err == HOSTAUTH_CONFIG_OK && writers_given)
+		err = hostauth_set_app_password_identity_writers(writers, writer_count);
 	json_free(root);
 	if (err != HOSTAUTH_CONFIG_OK) {
 		if (err == HOSTAUTH_CONFIG_ERR_INVALID_FIELD)
@@ -343,7 +376,8 @@ void handle_hostauth_config_put(int fd, const char *body, size_t body_len)
 			              "idle_timeout_seconds must be >= 0, admin_groups at most 8 entries, "
 			              "ldap_servers at most 3 entries, ldap_port in 1..65535, and "
 			              "ldap_enabled requires at least one ldap_servers entry plus a "
-			              "non-empty ldap_base_dn");
+			              "non-empty ldap_base_dn; app_password_identity_writers is at most 8 "
+			              "user names");
 		else if (err == HOSTAUTH_CONFIG_ERR_LOCKOUT)
 			respond_error(fd, 409, "Conflict",
 			              "this would leave no enabled user holding identity:write, which turns "
