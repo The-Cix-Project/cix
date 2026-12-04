@@ -385,6 +385,53 @@ int main(void)
 	CHECK(wait_container_gone(&client, "crtest") == 0,
 	      "the deleted crtest finishes tearing down, freeing its name");
 
+	/* --- scenario 5b2 (#748): a value rendered from a secret into env is
+	 * never returned by a container read; the token is, in its place,
+	 * in the create's own response, GET and the list. --- */
+	{
+		static const char dep[] =
+		    "{\"name\":\"sectest\",\"content\":\"{\\\"name\\\":\\\"sectest\\\",\\\"image\\\":"
+		    "\\\"base\\\",\\\"services\\\":[{\\\"name\\\":\\\"main\\\",\\\"on_exit\\\":"
+		    "\\\"fail-container\\\",\\\"cmd\\\":[\\\"/bin/true\\\",\\\"600\\\",\\\"0\\\"]}],"
+		    "\\\"restart\\\":\\\"on-failure\\\",\\\"env\\\":{\\\"PASS\\\":"
+		    "\\\"key={{SECRET:SP}}\\\"}}\"}";
+
+		memset(&r, 0, sizeof(r));
+		CHECK(cix_client_request(&client, "POST", "/v1/deployments", dep, &r) == 0 &&
+		          r.status == 204,
+		      "#748: a deployment rendering a secret into env is stored");
+		cix_response_free(&r);
+		memset(&r, 0, sizeof(r));
+		CHECK(cix_client_request(&client, "POST", "/v1/deployments/sectest/apply",
+		                         "{\"secrets\":{\"SP\":\"zebra-7731-quartz\"}}", &r) == 0 &&
+		          r.status == 201 && r.body != NULL &&
+		          strstr(r.body, "zebra-7731-quartz") == NULL &&
+		          strstr(r.body, "key={{SECRET:SP}}") != NULL,
+		      "#748: the apply's response carries the token, not the secret");
+		cix_response_free(&r);
+		memset(&r, 0, sizeof(r));
+		CHECK(cix_client_request(&client, "GET", "/v1/containers/sectest", NULL, &r) == 0 &&
+		          r.status == 200 && r.body != NULL &&
+		          strstr(r.body, "zebra-7731-quartz") == NULL &&
+		          strstr(r.body, "key={{SECRET:SP}}") != NULL,
+		      "#748: GET /v1/containers/sectest carries the token, not the secret");
+		cix_response_free(&r);
+		memset(&r, 0, sizeof(r));
+		CHECK(cix_client_request(&client, "GET", "/v1/containers", NULL, &r) == 0 &&
+		          r.status == 200 && r.body != NULL &&
+		          strstr(r.body, "zebra-7731-quartz") == NULL,
+		      "#748: the container list never carries the secret");
+		cix_response_free(&r);
+		CHECK(cix_client_request(&client, "DELETE", "/v1/containers/sectest", NULL, &r) == 0,
+		      "rm sectest");
+		cix_response_free(&r);
+		CHECK(wait_container_gone(&client, "sectest") == 0, "sectest finishes tearing down");
+		memset(&r, 0, sizeof(r));
+		CHECK(cix_client_request(&client, "DELETE", "/v1/deployments/sectest", NULL, &r) == 0,
+		      "forget sectest's deployment and its kept secret");
+		cix_response_free(&r);
+	}
+
 	/* --- scenario 5c (ADR-0399): a container read carries its category
 	 * and roll group from the stored definition; a re-apply changing
 	 * only those stores them with no restart (the pid stays); and a

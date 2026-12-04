@@ -560,6 +560,7 @@ Stated by the owner on 2026-09-26, in these words: *"we should never ever have a
 
 - **Never remove a container to change its deployment.** Re-apply it: 200 unchanged, 202 restarting (through the rolling restart, roll groups held apart), or 200 updated when stopped. Only a change to `restart`, `restart_delay_seconds`, `depends_on`, `follow_rolling` or `follow_rolling_jitter_seconds` needs remove and apply, and that is a 409 saying so.
 - **Kept secrets** live in `STATE_DIR/deployment-secrets.json`, written only through `persist_atomic_write_private()` (0600 from creation), and never returned by any read. They go with the deployment (`DELETE /v1/deployments/NAME`), never with the container.
+- **A container read never returns a value rendered from a secret** (#748): `registry_write_json_one()` and the list pass their JSON through `depsecret_redact()`, which writes each kept value back as its token. Every container read goes through those two; never write a container's definition into a response any other way.
 - **vpn-1/vpn-2:** a re-apply that changes their definition restarts them, so it is still asked of the owner first.
 - **A changed definition passes the create's own checks first** ([ADR-0403](docs/adr/0403-a-re-apply-asks-the-creates-checks-before-it-stops-anything.md), #775): `container_body_check()` is the create with a check-only flag, stopping at its first write. Never add a second validator for re-apply, and never move a body check below the create's first write, or a re-apply stops the container before refusing it.
 

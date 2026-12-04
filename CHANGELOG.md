@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A container read never returns a value rendered from a deployment secret
+
+- **Before:** a container's stored definition holds what `deployment apply` rendered, so `GET /v1/containers/{name}`, the list, the apply's own response and the configuration export returned `{{SECRET:...}}` values in plain text to anyone with `containers:read`, every agent included. Measured on the box, 2026-11-26: vpn-1's switchboard key and the collector's app password (#748).
+- **Now:** every container read passes through one redactor (`depsecret_redact()`, set as the registry's): each kept secret value of 6 bytes or more is written back as its `{{SECRET:KEY}}` token, matched in JSON-escaped form, longest first. The stored definition is unchanged, so starts and re-applies use the real values. `test_deployment` checks the apply response, GET and the list. Secrets already exposed should be rotated.
+
 ### Every container resolves localhost without a DNS server
 
 - **Before:** a container whose image ships no `/etc/hosts` resolved `localhost` through the site's DNS. Measured on the box, 2026-11-28: the forge's push hook (`https://localhost`) failed whenever that DNS's upstream answered NXDOMAIN for localhost (#772). 0.2.57-733 made a registered DNS server answer localhost itself, which covered only containers using it.

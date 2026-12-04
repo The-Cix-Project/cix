@@ -924,6 +924,11 @@ int registry_device_live_detach(struct registry_entry *e, const char *id,
 void registry_clear_pending_device(struct registry_entry *e, const char *ref);
 
 void registry_write_json_one(const struct registry_entry *entry, struct json_writer *w);
+
+/* #748: the function every container read passes its JSON through, so a
+ * value a deployment rendered from a secret is written back as its
+ * token. The daemon sets depsecret_redact(); unset, nothing changes. */
+void registry_set_redactor(void (*fn)(struct json_writer *w, size_t from));
 /*
  * True for a container this platform owns rather than the operator
  * (#426): the "__" prefix, which today means exactly the build

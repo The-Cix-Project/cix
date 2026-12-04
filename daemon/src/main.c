@@ -44535,6 +44535,8 @@ static int cixd_main(int argc, char **argv)
 	protect_control_plane();
 
 	registry_init();
+	/* #748: no container read returns a value rendered from a secret. */
+	registry_set_redactor(depsecret_redact);
 	/*
 	 * ADR-0375 E2: on a handover, every container the record names is
 	 * entered now -- before anything reads the registry, since the

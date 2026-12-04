@@ -1021,7 +1021,33 @@ int registry_device_live_detach(struct registry_entry *e, const char *id,
 static void registry_write_json_service(const struct registry_entry *entry, int idx,
                                         struct json_writer *w);
 
+/* #748: set by the daemon (depsecret_redact()); NULL in a test binary. */
+static void (*g_redactor)(struct json_writer *w, size_t from);
+
+void registry_set_redactor(void (*fn)(struct json_writer *w, size_t from))
+{
+	g_redactor = fn;
+}
+
+static void registry_write_json_one_unredacted(const struct registry_entry *entry,
+                                               struct json_writer *w);
+
+/*
+ * #748: every container read is written here or by the list below, and
+ * neither returns a value a deployment rendered from a secret: the
+ * redactor writes each back as its {{SECRET:KEY}} token.
+ */
 void registry_write_json_one(const struct registry_entry *entry, struct json_writer *w)
+{
+	size_t from = w->len;
+
+	registry_write_json_one_unredacted(entry, w);
+	if (g_redactor != NULL)
+		g_redactor(w, from);
+}
+
+static void registry_write_json_one_unredacted(const struct registry_entry *entry,
+                                               struct json_writer *w)
 {
 	int i;
 
@@ -1426,7 +1452,13 @@ void registry_write_json_list(struct json_writer *w, int include_internal, int *
 	 * def-less internal container", main.c's own stop handler), so
 	 * nothing here needs the filter above.
 	 */
-	containerdef_write_json_inactive_list(w, registry_name_is_live);
+	{
+		size_t from = w->len;
+
+		containerdef_write_json_inactive_list(w, registry_name_is_live);
+		if (g_redactor != NULL)
+			g_redactor(w, from); /* #748: stopped definitions too */
+	}
 	jw_arr_close(w);
 	if (out_hidden != NULL)
 		*out_hidden = hidden;

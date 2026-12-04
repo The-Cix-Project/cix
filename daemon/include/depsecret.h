@@ -37,4 +37,13 @@ int depsecret_keep(const char *deployment, const struct json_value *given);
  * is removed. 0 when there was nothing to forget. */
 int depsecret_forget(const char *deployment);
 
+/*
+ * #748: writes back, in w's text from `from` on, every kept secret value
+ * (6 bytes or longer) as its {{SECRET:KEY}} token, so a container read
+ * never returns a secret its deployment rendered into it. Matched in
+ * JSON-escaped form, longest value first. The daemon hands this to the
+ * container writers as their redactor (registry_set_redactor()).
+ */
+void depsecret_redact(struct json_writer *w, size_t from);
+
 #endif
