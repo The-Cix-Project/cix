@@ -46,8 +46,12 @@ struct hostauth_config {
 	char ldap_base_dn[HOSTAUTH_LDAP_BASE_DN_MAX];
 };
 
-static struct hostauth_config g_config = { { { 0 } },      0, 900, 0, { { 0 } }, 0,
-                                            HOSTAUTH_LDAP_DEFAULT_PORT, 0, { 0 } };
+/* Named fields: a positional initializer shifted every value after a
+ * field added mid-struct (ADR-0410's, caught by test_lint). */
+static struct hostauth_config g_config = {
+	.idle_timeout_seconds = 900,
+	.ldap_port = HOSTAUTH_LDAP_DEFAULT_PORT,
+};
 static char g_config_path[PATH_MAX];
 
 /*
