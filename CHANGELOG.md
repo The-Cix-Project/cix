@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### Every container resolves localhost without a DNS server
+
+- **Before:** a container whose image ships no `/etc/hosts` resolved `localhost` through the site's DNS. Measured on the box, 2026-11-28: the forge's push hook (`https://localhost`) failed whenever that DNS's upstream answered NXDOMAIN for localhost (#772). 0.2.57-733 made a registered DNS server answer localhost itself, which covered only containers using it.
+- **Now:** a container gets a minimal `/etc/hosts` at create (`127.0.0.1 localhost`, `::1 localhost`, `127.0.1.1 <its name>`), unless its deployment's `files[]` or its image already provides one.
+
 ### The dashboard no longer offers to change an adopted volume's owner
 
 - **Before:** an adopted volume's page offered the owner form, and the daemon refused it with a 409 (ADR-0390: Cix never changes an adopted volume's data) (#746).

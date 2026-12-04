@@ -19300,6 +19300,40 @@ static int create_or_check_container(const char *body, size_t body_len,
 		}
 	}
 
+	/*
+	 * #772: every container resolves localhost, and its own name, with
+	 * no DNS server at all, as every Linux system does through its
+	 * /etc/hosts. Measured on the box, 2026-11-28: the forge's container
+	 * had none, and its push hook's https://localhost failed whenever
+	 * the site DNS's upstream answered NXDOMAIN for localhost. A
+	 * deployment's own files[] /etc/hosts wins, then one the image
+	 * ships; this is staged only when neither exists.
+	 */
+	{
+		char hosts_path[PATH_MAX];
+		int declared = 0;
+		size_t k;
+
+		for (k = 0; k < (size_t)file_count; k++)
+			if (strcmp(file_paths[k], "/etc/hosts") == 0)
+				declared = 1;
+		snprintf(hosts_path, sizeof(hosts_path), "%s/etc/hosts", stage_dir);
+		if (!declared && access(hosts_path, F_OK) != 0 && errno == ENOENT) {
+			char hosts[512];
+
+			snprintf(hosts, sizeof(hosts),
+			         "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\n"
+			         "127.0.1.1\t%s\n",
+			         name);
+			if (stage_container_file(stage_dir, "/etc/hosts", hosts, 0644, (uid_t)-1, (gid_t)-1,
+			                         stage_id_offset) != 0) {
+				json_free(root);
+				snprintf(err_msg, err_msg_size, "failed to stage /etc/hosts");
+				return 500;
+			}
+		}
+	}
+
 	stallwatch_step("container create: PKI certificate");
 	/*
 	 * The container's TLS identity, staged before clone3() rather than
