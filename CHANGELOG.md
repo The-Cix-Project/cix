@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### The dashboard no longer offers to change an adopted volume's owner
+
+- **Before:** an adopted volume's page offered the owner form, and the daemon refused it with a 409 (ADR-0390: Cix never changes an adopted volume's data) (#746).
+- **Now:** an adopted volume shows no owner form, only a note that its files keep their owners.
+
 ### A converge says an entry it cannot start once, not once per pass
 
 - **Before:** an image whose converge refused one entry while another waited on a build elsewhere stayed queued and was passed over again every loop turn, logging the same refusal each time. Measured on the box, 2026-11-27: a pin no recipe resolved logged `converge could not start hibr` about 13 times a second (#767).

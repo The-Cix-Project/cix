@@ -13506,19 +13506,29 @@ async function renderVolumeDetail(name) {
 		               : "root (0:0)")
 	);
 
-	/* Issue #102's rule -- typing here is never overwritten by the poll
-	 * -- is syncForm()'s now (#592). Both ids empty send null, which is
-	 * root: the "Hand back to root" button was a second way to send the
-	 * same request. */
-	syncForm(document.getElementById("vd-owner-form"), "setVolumeOwner", {
-		args: [name], values: { uid: v.owner_uid, gid: v.owner_gid },
-		submit: "Set owner", saved: "Owner changed", failed: "Could not change the owner",
-		after: () => renderVolumeDetail(name),
-	});
-	document.getElementById("vd-owner-note").textContent =
-		v.owner_uid !== null && v.owner_uid !== undefined
-			? "Owned by " + v.owner_uid + ":" + v.owner_gid + "."
-			: "Owned by root — a workload running as anyone else cannot write to it.";
+	/* #746: an adopted volume is the operator's existing data, and Cix
+	 * never changes its ownership (ADR-0390): the daemon refuses with a
+	 * 409, so the form is not offered at all. */
+	const ownerForm = document.getElementById("vd-owner-form");
+	ownerForm.hidden = v.adopted === true;
+	if (v.adopted === true) {
+		document.getElementById("vd-owner-note").textContent =
+			"Adopted from an existing filesystem: its files keep the owners they have, and Cix never changes them (ADR-0390).";
+	} else {
+		/* Issue #102's rule -- typing here is never overwritten by the
+		 * poll -- is syncForm()'s now (#592). Both ids empty send null,
+		 * which is root: the "Hand back to root" button was a second
+		 * way to send the same request. */
+		syncForm(ownerForm, "setVolumeOwner", {
+			args: [name], values: { uid: v.owner_uid, gid: v.owner_gid },
+			submit: "Set owner", saved: "Owner changed", failed: "Could not change the owner",
+			after: () => renderVolumeDetail(name),
+		});
+		document.getElementById("vd-owner-note").textContent =
+			v.owner_uid !== null && v.owner_uid !== undefined
+				? "Owned by " + v.owner_uid + ":" + v.owner_gid + "."
+				: "Owned by root — a workload running as anyone else cannot write to it.";
+	}
 
 	/* Only devices that could actually hold it: mounted, and not
 	 * protected. Offering anything else would be offering a choice the
