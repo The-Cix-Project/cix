@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A second recipe sync is refused until the first one's merge ends
+
+- **Before:** a sync counted as running only while its fetch child lived. A second `POST /v1/pkg/sync` during the first one's extraction and merge started, refetched over the archives being extracted, and both ended with nothing added (measured on the box, 2026-11-26, #741).
+- **Now:** a sync is running from its fetch until its merge completes, and a second one meanwhile is a 409 (`a sync is already in progress`), as a second one during the fetch already was.
+
 ### A storage role disk that comes back under another name is followed and mounted
 
 - **Before:** a role disk unplugged and plugged back in while the daemon ran stayed unmounted, and if the kernel gave it another name its role kept the old one. Measured on the box, 2026-12-04: the backup disk came back as `sdc` with its role on `sdb` (absent), so volume backups and configuration snapshots had nowhere to write until a reboot (#745). The two backup targets kept only a disk name, so even a reboot, which follows a role to its new name (#255), left them on the old one.

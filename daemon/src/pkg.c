@@ -21065,7 +21065,15 @@ enum pkg_error pkg_sync_start(pid_t *out_pid, int *out_pidfd)
 	int pidfd;
 	int i;
 
-	if (g_sync_pid > 0)
+	/*
+	 * #741: a sync is running from its fetch until pkg_sync_completed()
+	 * ends the merge, not only while the fetch child lives. The pid
+	 * alone let a second sync start during the merge, refetch over the
+	 * archives the first one's helper was extracting, and leave both
+	 * with nothing (measured on the box, 2026-11-26). Every path out of
+	 * SYNC_RUNNING sets SUCCESS or FAILED.
+	 */
+	if (g_sync_pid > 0 || g_sync_last_state == SYNC_RUNNING)
 		return PKG_ERR_BUSY;
 	if (count == 0)
 		return PKG_ERR_NOT_FOUND;
