@@ -10199,6 +10199,61 @@ static void converge_strays_forget_refusals(const char *image)
 }
 
 /*
+ * #767: a manifest entry a converge could not start is said once per
+ * reason, not once per pass. An image that also waits on another build
+ * stays queued and is passed over again every loop turn: measured on the
+ * box, 2026-11-27, a pin no recipe resolved logged the same line ~13
+ * times a second while cixctl built elsewhere. The ADR-0346 rule for a
+ * refused restart: say it when the sentence changes.
+ */
+#define CONVERGE_REFUSALS_MAX 64
+static struct {
+	char image[PKG_IMAGE_NAME_MAX];
+	char package[PKG_NAME_MAX];
+	char msg[256];
+} g_converge_refusals[CONVERGE_REFUSALS_MAX];
+
+/* 1 when this image's entry was already refused with this reason. */
+static int converge_refusal_said(const char *image, const char *package, const char *msg)
+{
+	int i, free_slot = -1;
+
+	for (i = 0; i < CONVERGE_REFUSALS_MAX; i++) {
+		if (g_converge_refusals[i].image[0] == '\0') {
+			if (free_slot < 0)
+				free_slot = i;
+			continue;
+		}
+		if (strcmp(g_converge_refusals[i].image, image) != 0 ||
+		    strcmp(g_converge_refusals[i].package, package) != 0)
+			continue;
+		if (strncmp(g_converge_refusals[i].msg, msg, sizeof(g_converge_refusals[i].msg) - 1) == 0)
+			return 1;
+		snprintf(g_converge_refusals[i].msg, sizeof(g_converge_refusals[i].msg), "%s", msg);
+		return 0;
+	}
+	if (free_slot >= 0) {
+		snprintf(g_converge_refusals[free_slot].image, sizeof(g_converge_refusals[0].image), "%s",
+		         image);
+		snprintf(g_converge_refusals[free_slot].package, sizeof(g_converge_refusals[0].package),
+		         "%s", package);
+		snprintf(g_converge_refusals[free_slot].msg, sizeof(g_converge_refusals[0].msg), "%s",
+		         msg);
+	}
+	return 0;
+}
+
+/* The image left the queue: its next convergence says each refusal again. */
+static void converge_refusals_forget(const char *image)
+{
+	int i;
+
+	for (i = 0; i < CONVERGE_REFUSALS_MAX; i++)
+		if (strcmp(g_converge_refusals[i].image, image) == 0)
+			g_converge_refusals[i].image[0] = '\0';
+}
+
+/*
  * ADR-0270: put an image on the same queue a rolling recipe publish
  * uses, from outside pkg.c.
  *
@@ -10397,9 +10452,10 @@ int pkg_try_start_queued_rebuild(pid_t *out_pid, int *out_pidfd, int *out_chain_
 					char msg[1100]; /* the ABI hold's sentence, whole (ADR-0373) */
 
 					pkg_error_describe(perr, &phrase, msg, sizeof(msg));
-					logstore_write("cixd", "warn",
-					               "image %s: converge could not start %s: %s (ADR-0330)", image,
-					               entries[i].package, msg);
+					if (!converge_refusal_said(image, entries[i].package, msg))
+						logstore_write("cixd", "warn",
+						               "image %s: converge could not start %s: %s (ADR-0330)",
+						               image, entries[i].package, msg);
 				}
 			}
 		}
@@ -10438,10 +10494,11 @@ int pkg_try_start_queued_rebuild(pid_t *out_pid, int *out_pidfd, int *out_chain_
 					char msg[1100];
 
 					pkg_error_describe(perr, &phrase, msg, sizeof(msg));
-					logstore_write("cixd", "warn",
-					               "image %s: could not upgrade its dependency %s: %s "
-					               "(ADR-0378)",
-					               image, depname, msg);
+					if (!converge_refusal_said(image, depname, msg))
+						logstore_write("cixd", "warn",
+						               "image %s: could not upgrade its dependency %s: %s "
+						               "(ADR-0378)",
+						               image, depname, msg);
 				}
 				break;
 			}
@@ -10497,6 +10554,7 @@ int pkg_try_start_queued_rebuild(pid_t *out_pid, int *out_pidfd, int *out_chain_
 		}
 		approval_consume(PKG_GATE_ROLL, image);
 		converge_strays_forget_refusals(image);
+		converge_refusals_forget(image);
 		rebuild_queue_remove_at(qi);
 	}
 	return 0;

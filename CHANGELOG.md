@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A converge says an entry it cannot start once, not once per pass
+
+- **Before:** an image whose converge refused one entry while another waited on a build elsewhere stayed queued and was passed over again every loop turn, logging the same refusal each time. Measured on the box, 2026-11-27: a pin no recipe resolved logged `converge could not start hibr` about 13 times a second (#767).
+- **Now:** each refused entry, and each dependency a converge could not upgrade, is logged once per reason, and said again only when the reason changes or the image's next convergence starts. A pin naming no recipe is still accepted, as an image recipe's apply declares the same way.
+
 ### A second recipe sync is refused until the first one's merge ends
 
 - **Before:** a sync counted as running only while its fetch child lived. A second `POST /v1/pkg/sync` during the first one's extraction and merge started, refetched over the archives being extracted, and both ended with nothing added (measured on the box, 2026-11-26, #741).
