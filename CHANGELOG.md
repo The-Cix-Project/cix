@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A role disk that comes back under another disk's old name is mounted
+
+- **Before:** with both role disks replugged at once (measured on the box, 2026-12-04), the backup disk came back under the 5 TB disk's old name. The 5 TB disk's role saw that disk, refused it as another filesystem, and counted itself present; when it then followed its own disk to sdb it never counted as appeared, so nothing mounted it and `nas` waited (#745).
+- **Now:** a role that follows its filesystem to a new name counts as a disk that appeared there, and is mounted.
+
 ### A volume on a disk waits for its disk, and so do its containers
 
 - **Before:** a volume placed on a disk got the default directory on the OS disk whenever that disk was absent or unmounted, so a container restarted then wrote its data into an empty tree in the wrong place; and a running container whose volume's disk was unplugged kept a mount of a filesystem that was gone (#745).

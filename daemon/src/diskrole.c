@@ -500,6 +500,13 @@ void diskrole_follow(struct diskrole_follow_result *out)
 			out->renamed_n++;
 			note_moved(r->disk_name, r->fs_uuid);
 			snprintf(r->disk_name, sizeof(r->disk_name), "%s", resolved);
+			/* A role that follows its filesystem to a new name is a disk
+			 * that appeared there, whatever the old name showed. Measured
+			 * on the box, 2026-12-04: two disks replugged at once, the
+			 * other disk took this one's old name, this role counted it
+			 * as present (refusing to mount it, correctly), then followed
+			 * its own disk to sdb and never mounted it. */
+			r->present = 0;
 		}
 		/* Presence is the device's existence, one stat, so an unmount
 		 * (which touches the disk) never reads as leaving and coming
