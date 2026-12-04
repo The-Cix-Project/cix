@@ -19,6 +19,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+static int volume_disk_name_present(const char *disk);
+
 static struct volume g_volumes[VOLUME_MAX];
 static char g_state_path[PATH_MAX];
 static char g_volumes_dir[PATH_MAX];
@@ -160,6 +162,7 @@ int volume_init(const char *state_path)
 				    (og != NULL && og->type == JSON_NUMBER) ? (int)json_as_number(og) : -1;
 			}
 		}
+		g_volumes[count].disk_present = volume_disk_name_present(g_volumes[count].disk);
 		g_volumes[count].in_use = 1;
 		count++;
 	}
@@ -210,17 +213,86 @@ int volume_host_path(const struct volume *v, char *out, size_t out_size)
 		}
 		return -1;
 	}
+	/*
+	 * #745: a volume placed on a disk lives only there. While the disk
+	 * is absent or unmounted the volume has no path, the same as an
+	 * adopted one: falling back to the default directory would hand a
+	 * restarted container an empty tree on the OS disk, and its writes
+	 * would land there instead of on its data. The disk is found by its
+	 * filesystem's UUID when the volume recorded one, so a disk that came
+	 * back under another kernel name is still this volume's.
+	 */
 	if (v->disk[0] != '\0') {
+		char now[VOLUME_DISK_NAME_MAX];
+
+		snprintf(now, sizeof(now), "%s", v->disk);
+		if (v->disk_uuid[0] != '\0')
+			(void)diskrole_resolve_recorded(v->disk, v->disk_uuid, now, sizeof(now));
 		count = disk_enumerate(disks, DISK_ENUM_MAX, g_volumes_dir);
 		for (i = 0; i < count; i++) {
-			if (strcmp(disks[i].name, v->disk) == 0 && disks[i].mounted) {
+			if (strcmp(disks[i].name, now) == 0 && disks[i].mounted) {
 				snprintf(out, out_size, "%s/volumes/%s", disks[i].mount_path, v->name);
 				return 0;
 			}
 		}
+		return -1;
 	}
 	snprintf(out, out_size, "%s/%s", g_volumes_dir, v->name);
 	return 0;
+}
+
+/* #745: whether a disk of that kernel name exists now: one stat, so a
+ * disk whose identity is unknown for a moment (a touch) still counts. */
+static int volume_disk_name_present(const char *disk)
+{
+	char path[PATH_MAX];
+
+	if (disk == NULL || disk[0] == '\0' || strchr(disk, '/') != NULL)
+		return 0;
+	snprintf(path, sizeof(path), "/sys/class/block/%s/size", disk);
+	return access(path, F_OK) == 0;
+}
+
+/*
+ * #745: run after each disk snapshot install. A volume on a disk follows
+ * its filesystem to the disk's current name (the UUID adopted from the
+ * disk's role when the volume recorded none), and is saved when either
+ * changed. A volume whose disk was present at the last look and is
+ * absent now is written into `gone`: a container mounting it holds a
+ * mount of a filesystem that left. Returns how many.
+ */
+int volume_follow_disks(char gone[][VOLUME_NAME_MAX], int cap)
+{
+	int i, n = 0, changed = 0;
+
+	for (i = 0; i < VOLUME_MAX; i++) {
+		struct volume *v = &g_volumes[i];
+		int present;
+
+		if (!v->in_use || v->disk[0] == '\0')
+			continue;
+		if (diskrole_follow_reference(v->disk, sizeof(v->disk), v->disk_uuid,
+		                              sizeof(v->disk_uuid)))
+			changed = 1;
+		present = volume_disk_name_present(v->disk);
+		if (!present && v->disk_present && n < cap)
+			snprintf(gone[n++], VOLUME_NAME_MAX, "%s", v->name);
+		v->disk_present = present;
+	}
+	if (changed && save_state() != 0)
+		logstore_write("cixd", "error",
+		               "%s: could not save a volume that followed its disk -- the next start "
+		               "follows it again (#745)",
+		               g_state_path);
+	return n;
+}
+
+/* #745: whether a volume placed on a disk has no path now. */
+int volume_disk_missing(const struct volume *v)
+{
+	char path[PATH_MAX];
+
+	return v != NULL && v->disk[0] != '\0' && volume_host_path(v, path, sizeof(path)) != 0;
 }
 
 void volume_set_dir(const char *dir)
@@ -323,8 +395,14 @@ enum volume_error volume_create(const char *name, const char *disk, int nocow,
 	v->owner_uid = -1;
 	v->owner_gid = -1;
 	snprintf(v->name, sizeof(v->name), "%s", name);
-	if (disk != NULL)
+	if (disk != NULL) {
+		/* #745: the disk's filesystem, so the volume follows it. */
+		const char *u = diskrole_lookup_uuid(disk);
+
 		snprintf(v->disk, sizeof(v->disk), "%s", disk);
+		snprintf(v->disk_uuid, sizeof(v->disk_uuid), "%s", u != NULL ? u : "");
+	}
+	v->disk_present = v->disk[0] != '\0' ? volume_disk_name_present(v->disk) : 0;
 	v->created_at = time(NULL);
 	v->in_use = 1;
 
@@ -440,6 +518,7 @@ enum volume_error volume_adopt(const char *name, const char *disk, struct volume
 	snprintf(v->disk, sizeof(v->disk), "%s", disk);
 	snprintf(v->disk_uuid, sizeof(v->disk_uuid), "%s", uuid);
 	v->adopted = 1;
+	v->disk_present = volume_disk_name_present(v->disk);
 	v->created_at = time(NULL);
 	v->in_use = 1;
 	/* Nothing is created on the disk: the volume IS what is there. */
@@ -541,9 +620,9 @@ void volume_write_json_one(const struct volume *v, struct json_writer *w)
 		jw_int(w, v->owner_gid);
 	else
 		jw_null(w);
-	/* Reported so an operator can see where the data really landed --
-	 * a disk that is currently unmounted silently falls back to the
-	 * default location, and that should never be invisible. */
+	/* Reported so an operator can see where the data is. Null while the
+	 * volume's disk is absent or unmounted: since #745 such a volume
+	 * has no path, never the default location in its place. */
 	jw_key(w, "host_path");
 	if (volume_host_path(v, path, sizeof(path)) == 0)
 		jw_str(w, path);
@@ -680,6 +759,7 @@ enum volume_error volume_migrate(const char *name, const char *disk_name)
 	char old_path[PATH_MAX];
 	char new_path[PATH_MAX];
 	char old_disk[VOLUME_DISK_NAME_MAX];
+	char old_uuid[sizeof(((struct volume *)0)->disk_uuid)];
 
 	if (v == NULL)
 		return VOLUME_ERR_NOT_FOUND;
@@ -703,9 +783,18 @@ enum volume_error volume_migrate(const char *name, const char *disk_name)
 		return VOLUME_ERR_IO;
 
 	snprintf(old_disk, sizeof(old_disk), "%s", v->disk);
+	snprintf(old_uuid, sizeof(old_uuid), "%s", v->disk_uuid);
 	snprintf(v->disk, sizeof(v->disk), "%s", disk_name);
+	/* #745: the UUID moves with the disk, or the old one would resolve
+	 * the volume back to the disk it is leaving. */
+	{
+		const char *u = disk_name[0] != '\0' ? diskrole_lookup_uuid(disk_name) : NULL;
+
+		snprintf(v->disk_uuid, sizeof(v->disk_uuid), "%s", u != NULL ? u : "");
+	}
 	if (volume_host_path(v, new_path, sizeof(new_path)) != 0) {
 		snprintf(v->disk, sizeof(v->disk), "%s", old_disk);
+		snprintf(v->disk_uuid, sizeof(v->disk_uuid), "%s", old_uuid);
 		return VOLUME_ERR_IO;
 	}
 
@@ -714,10 +803,12 @@ enum volume_error volume_migrate(const char *name, const char *disk_name)
 	 * restored, a written one is not. */
 	if (treecopy_recursive(old_path, new_path) != 0) { /* creates new_path, parents too */
 		snprintf(v->disk, sizeof(v->disk), "%s", old_disk);
+		snprintf(v->disk_uuid, sizeof(v->disk_uuid), "%s", old_uuid);
 		return VOLUME_ERR_COPY_FAILED;
 	}
 	if (save_state() != 0) {
 		snprintf(v->disk, sizeof(v->disk), "%s", old_disk);
+		snprintf(v->disk_uuid, sizeof(v->disk_uuid), "%s", old_uuid);
 		return VOLUME_ERR_PERSIST_FAILED;
 	}
 

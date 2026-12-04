@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A volume on a disk waits for its disk, and so do its containers
+
+- **Before:** a volume placed on a disk got the default directory on the OS disk whenever that disk was absent or unmounted, so a container restarted then wrote its data into an empty tree in the wrong place; and a running container whose volume's disk was unplugged kept a mount of a filesystem that was gone (#745).
+- **Now:** a volume on a disk follows the disk's filesystem UUID to its current name and has no path while the disk is absent or unmounted (`host_path` null). A container mounting it is failed when the disk leaves; its create or restart is a 409 until the disk is back, and its restart policy then brings it up (ADR-0346's retry). [ADR-0409](docs/adr/0409-a-disk-that-leaves-is-followed-and-its-volumes-wait-for-it.md) records the whole rule.
+
 ### One disk has one storage role, and a role disk that leaves gives its name back
 
 - **Before:** `GET /v1/storage-roles` listed sda twice with one filesystem UUID: the 5 TB disk had come back once as sdb and been given its role again under that name, and load merged nothing (measured on the box, 2026-12-04, #745). And a role disk unplugged while mounted kept its dead mount, which pins the device, so the disk came back under a new kernel name (the Game Drive returned as sdc) and nothing stopped a backup writing into a filesystem that was gone.

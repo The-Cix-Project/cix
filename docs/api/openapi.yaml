@@ -19662,7 +19662,14 @@ components:
             btrfs data checksum.
         host_path:
           type: string
-          description: The resolved host directory backing this volume, for operator visibility.
+          nullable: true
+          description: >
+            The resolved host directory backing this volume, for
+            operator visibility. Null while the volume has no path: its
+            disk is absent or unmounted (#745), or an adopted volume's
+            filesystem is not present. A volume on a disk never falls
+            back to the default location; a container mounting it waits
+            for the disk (its create or restart is a 409 until then).
         quota_bytes:
           type: integer
           description: >

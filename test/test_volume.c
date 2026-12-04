@@ -179,7 +179,10 @@ int main(void)
 			return 1;
 		}
 		fprintf(f, "[{\"name\":\"adoptedvol\",\"disk\":\"sdz\",\"created_at\":1,"
-		           "\"adopted\":true,\"disk_uuid\":\"7e57ad09-0000-4000-8000-000000000725\"}]\n");
+		           "\"adopted\":true,\"disk_uuid\":\"7e57ad09-0000-4000-8000-000000000725\"},"
+		           /* #745: an ordinary volume placed on a disk that is
+		            * not here. */
+		           "{\"name\":\"ondiskvol\",\"disk\":\"sdz\",\"created_at\":1}]\n");
 		fclose(f);
 	}
 
@@ -258,6 +261,24 @@ int main(void)
 	check(cix_client_request(&client, "GET", "/v1/volumes/vol1", NULL, &r) == 0 &&
 	          r.status == 200 && r.body != NULL && strstr(r.body, "\"nocow\":false") != NULL,
 	      "an ordinary volume reads nocow false");
+	cix_response_free(&r);
+
+	/* 2d. #745: a volume placed on a disk that is not here has no path,
+	 * never the default directory, and a container mounting it waits:
+	 * its create is a 409 naming the disk. */
+	memset(&r, 0, sizeof(r));
+	check(cix_client_request(&client, "GET", "/v1/volumes/ondiskvol", NULL, &r) == 0 &&
+	          r.status == 200 && r.body != NULL && strstr(r.body, "\"host_path\":null") != NULL,
+	      "#745: a volume whose disk is absent reports no host path, not the default one");
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	check(cix_client_request(&client, "POST", "/v1/containers",
+	                         "{\"name\":\"cwait\",\"image\":\"voltest\","
+	                         "\"volumes\":[{\"name\":\"ondiskvol\",\"path\":\"/vol\"}],"
+	                         "\"services\":[{\"name\":\"main\",\"on_exit\":\"fail-container\",\"cmd\":[\"/bin/volume_child\"]}]}",
+	                         &r) == 0 &&
+	          r.status == 409 && r.body != NULL && strstr(r.body, "sdz") != NULL,
+	      "#745: a container mounting a volume whose disk is absent is refused (409), naming it");
 	cix_response_free(&r);
 
 	/* 3. a container naming an UNKNOWN volume is refused rather than

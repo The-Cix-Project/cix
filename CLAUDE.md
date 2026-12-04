@@ -598,6 +598,15 @@ Stated by the owner on 2026-09-26, in these words: *"we should never ever have a
 - **One helper, `fsflags_set_nocow()`.** Swap and volumes both call it; never set `FS_NOCOW_FL` anywhere else.
 - **It turns off btrfs data checksums too**, so a database on such a volume keeps its own (`initdb --data-checksums`).
 
+## A disk is its filesystem, and what depends on it waits for it
+
+**A role, the backup targets and a volume follow a disk's filesystem UUID to whatever kernel name it has, while the daemon runs; a disk that leaves gives its name back; a volume on an absent disk has no path, and its containers are failed and come back when it returns** -- [ADR-0409](docs/adr/0409-a-disk-that-leaves-is-followed-and-its-volumes-wait-for-it.md), #745, the owner's "Let's fix the drive and disk naming issue" (2026-12-04).
+
+- **Never fall back to the default directory for a volume placed on a disk.** An absent or unmounted disk means no path; a fallback hands a restarted container an empty tree on the OS disk.
+- **Mount a role disk only when it appears, never because it is unmounted**: presence is the device's existence (one stat), so an operator's unmount stands.
+- **One disk, one role record.** A role for a filesystem that already has one is refused.
+- **Never detach a disk holding the daemon's own data, rebuildable or log storage.** Only backup and volume-storage disks that left are detached.
+
 ## A disk with an operator's data is adopted, never formatted
 
 **An operator's existing filesystem becomes a volume by `adopt`, and Cix never changes its data** -- [ADR-0390](docs/adr/0390-a-volume-can-adopt-an-existing-filesystem.md), the owner's decision of 2026-11-22 (#725): their 5 TB disk is `share` on `nas`, read-write.

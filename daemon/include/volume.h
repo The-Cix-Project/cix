@@ -183,6 +183,13 @@ struct volume {
 	 * later switch, since it can only hold for files written after it.
 	 */
 	int nocow;
+	/*
+	 * #745: whether `disk` was present at the last look, in memory only:
+	 * set at load, updated by volume_follow_disks(). A volume whose disk
+	 * goes from present to absent is reported, and the containers
+	 * mounting it are failed.
+	 */
+	int disk_present;
 	int in_use;
 };
 
@@ -238,6 +245,18 @@ int volume_list(struct volume out[], int max);
  * placement. Returns 0 on success.
  */
 int volume_host_path(const struct volume *v, char *out, size_t out_size);
+
+/*
+ * #745: after each disk snapshot install. Volumes placed on a disk follow
+ * its filesystem to its current kernel name, and each whose disk went
+ * from present to absent is written into `gone` (the containers mounting
+ * it hold a mount of a filesystem that left). Returns how many.
+ */
+int volume_follow_disks(char gone[][VOLUME_NAME_MAX], int cap);
+
+/* #745: 1 when a volume placed on a disk has no path now (the disk is
+ * absent or unmounted), so a container mounting it cannot start. */
+int volume_disk_missing(const struct volume *v);
 
 void volume_write_json_one(const struct volume *v, struct json_writer *w);
 void volume_write_json_list(struct json_writer *w);

@@ -16902,6 +16902,16 @@ static int body_reference_gone(const struct json_value *root, int ldap_client,
 				snprintf(err, err_size, "no such volume: %s", vname);
 				return 400;
 			}
+			/* #745: a volume whose disk is absent or unmounted has no
+			 * path, and the container waits for it: a restart refused
+			 * here is retried (ADR-0346) until the disk is back. */
+			if (vname != NULL && volume_disk_missing(volume_find(vname))) {
+				snprintf(err, err_size,
+				         "volume %s is on disk %s, which is not here or not mounted -- the "
+				         "container starts when it is back (#745)",
+				         vname, volume_find(vname)->disk);
+				return 409;
+			}
 		}
 	}
 	if (ldap_client && jallow_groups != NULL && jallow_groups->type == JSON_ARRAY) {
@@ -39491,6 +39501,59 @@ static void rolemount_queue_step(const char *name, int detach)
 	g_rolemount_n++;
 }
 
+/*
+ * #745, the volume half: a running container mounting a volume whose disk
+ * just left holds a mount of a filesystem that is gone, and no process
+ * can be handed a new one. As ADR-0347 does for an interface, the
+ * container is failed: its restart is refused while the volume has no
+ * path (body_reference_gone()) and retried on ADR-0346's backoff, so it
+ * comes back by itself once the disk is back and mounted.
+ */
+static void rolemount_fail_volume_users(void)
+{
+	char gone[VOLUME_MAX][VOLUME_NAME_MAX];
+	char names[REGISTRY_MAX_CONTAINERS][REGISTRY_NAME_MAX];
+	int ngone = volume_follow_disks(gone, VOLUME_MAX);
+	int ncount, i, g;
+
+	if (ngone == 0)
+		return;
+	ncount = registry_list_names(names, REGISTRY_MAX_CONTAINERS);
+	for (i = 0; i < ncount; i++) {
+		struct registry_entry *e = registry_find(names[i]);
+		const struct container_def *def;
+		struct json_value *root;
+		const struct json_value *jv;
+		const char *hit = NULL;
+		size_t k;
+
+		if (e == NULL || !e->running || e->teardown_kind != REGISTRY_TEARDOWN_NONE)
+			continue;
+		def = containerdef_find(e->name);
+		if (def == NULL)
+			continue;
+		root = json_parse(def->body, def->body_len);
+		jv = root != NULL ? json_object_get(root, "volumes") : NULL;
+		for (k = 0; jv != NULL && jv->type == JSON_ARRAY && hit == NULL &&
+		            k < jv->u.array.count;
+		     k++) {
+			const char *vn = json_as_string(json_object_get(jv->u.array.items[k], "name"));
+
+			for (g = 0; vn != NULL && g < ngone && hit == NULL; g++)
+				if (strcmp(vn, gone[g]) == 0)
+					hit = gone[g];
+		}
+		json_free(root);
+		if (hit == NULL)
+			continue;
+		logstore_write("cixd", "error",
+		               "container %s: the disk under its volume %s left the host -- failed, so "
+		               "its restart policy brings it back when the disk returns (#745)",
+		               e->name, hit);
+		begin_container_stop(e, REGISTRY_TEARDOWN_FAIL);
+	}
+}
+
 /* After a snapshot install: follow renamed role disks and mount the ones
  * that appeared. */
 static void rolemount_follow(void)
@@ -39503,6 +39566,7 @@ static void rolemount_follow(void)
 	 * the next start reads the disk's current name and UUID. */
 	volumebackup_follow_and_save();
 	backupconfig_follow_and_save();
+	rolemount_fail_volume_users();
 	for (i = 0; i < fr.renamed_n; i++)
 		logstore_write("cixd", "info",
 		               "storage role disk %s now appears as %s (same filesystem) -- following "
