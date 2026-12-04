@@ -45,6 +45,7 @@ static struct diskrole_entry g_roles[DISKROLE_MAX];
 static struct {
 	char from[DISKROLE_DISK_NAME_MAX];
 	char uuid[DISK_FS_UUID_MAX];
+	int detach_said; /* the old name's mount was reported for detaching */
 } g_moved[DISKROLE_MAX];
 static int g_moved_next;
 
@@ -54,6 +55,7 @@ static void note_moved(const char *from, const char *uuid)
 		return;
 	snprintf(g_moved[g_moved_next].from, sizeof(g_moved[0].from), "%s", from);
 	snprintf(g_moved[g_moved_next].uuid, sizeof(g_moved[0].uuid), "%s", uuid);
+	g_moved[g_moved_next].detach_said = 0;
 	g_moved_next = (g_moved_next + 1) % DISKROLE_MAX;
 }
 
@@ -384,6 +386,32 @@ static int load_state(void)
 			disk_name = resolved;
 		}
 
+		/*
+		 * #745: one disk, one record. A record naming the same disk, or
+		 * the same filesystem, as one already loaded is a duplicate:
+		 * measured on the box, 2026-12-04, GET /v1/storage-roles listed
+		 * sda twice with one fs_uuid, after the disk had come back once
+		 * as sdb and been given its role again under that name. The
+		 * first is kept, and the list is saved without the rest.
+		 */
+		{
+			int j;
+			int dup = 0;
+
+			for (j = 0; j < count && !dup; j++)
+				dup = strcmp(g_roles[j].disk_name, disk_name) == 0 ||
+				      (fs_uuid != NULL && fs_uuid[0] != '\0' &&
+				       strcasecmp(g_roles[j].fs_uuid, fs_uuid) == 0);
+			if (dup) {
+				fprintf(stderr,
+				        "%s: a second role record for %s (filesystem %s) -- one disk has one "
+				        "record, so it is dropped (#745)\n",
+				        g_state_path, disk_name, fs_uuid != NULL ? fs_uuid : "unknown");
+				renamed++;
+				continue;
+			}
+		}
+
 		memset(&g_roles[count], 0, sizeof(g_roles[count]));
 		snprintf(g_roles[count].disk_name, sizeof(g_roles[count].disk_name), "%s", disk_name);
 		if (fs_uuid != NULL)
@@ -480,7 +508,24 @@ void diskrole_follow(struct diskrole_follow_result *out)
 		if (present && !r->present)
 			snprintf(out->appeared[out->appeared_n++], DISKROLE_DISK_NAME_MAX, "%s",
 			         r->disk_name);
+		/* A backup or volume-storage disk that left: its mount is the
+		 * caller's to detach. Never a disk holding the daemon's own
+		 * data, rebuildable or log storage. */
+		if (!present && r->present &&
+		    (r->role == DISKROLE_BACKUP || r->role == DISKROLE_VOLUME_STORAGE))
+			snprintf(out->left[out->left_n++], DISKROLE_DISK_NAME_MAX, "%s", r->disk_name);
 		r->present = present;
+	}
+	/* A name a role moved away from, at start or just now, may still
+	 * carry the old, dead mount of that same filesystem: reported once
+	 * for detaching, when no device has that name now. */
+	for (i = 0; i < DISKROLE_MAX; i++) {
+		if (g_moved[i].from[0] == '\0' || g_moved[i].detach_said ||
+		    out->left_n >= DISKROLE_MAX || role_find(g_moved[i].from) != NULL)
+			continue;
+		g_moved[i].detach_said = 1;
+		if (!disk_currently_present(g_moved[i].from))
+			snprintf(out->left[out->left_n++], DISKROLE_DISK_NAME_MAX, "%s", g_moved[i].from);
 	}
 	if (out->renamed_n > 0 && save_state() != 0)
 		out->save_failed = 1;
@@ -542,6 +587,7 @@ enum diskrole_error diskrole_create(const char *disk_name, const char *role_str_
                                      const char *os_containers_dir)
 {
 	enum diskrole_kind role;
+	char uuid[DISK_FS_UUID_MAX];
 	int slot = -1;
 	int i;
 
@@ -555,6 +601,16 @@ enum diskrole_error diskrole_create(const char *disk_name, const char *role_str_
 
 	if (role_find(disk_name) != NULL)
 		return DISKROLE_ERR_DUPLICATE;
+	/* #745: one filesystem, one role. A disk that came back under
+	 * another name already has its role, under that name until the role
+	 * follows it; a second record is how one disk was listed twice. */
+	if (disk_identity_of(disk_name, NULL, 0, uuid, sizeof(uuid)) == 1 && uuid[0] != '\0') {
+		for (i = 0; i < DISKROLE_MAX; i++)
+			if (g_roles[i].in_use && strcasecmp(g_roles[i].fs_uuid, uuid) == 0)
+				return DISKROLE_ERR_DUPLICATE;
+	} else {
+		uuid[0] = '\0';
+	}
 
 	for (i = 0; i < DISKROLE_MAX; i++) {
 		if (!g_roles[i].in_use) {
@@ -567,8 +623,10 @@ enum diskrole_error diskrole_create(const char *disk_name, const char *role_str_
 
 	memset(&g_roles[slot], 0, sizeof(g_roles[slot]));
 	snprintf(g_roles[slot].disk_name, sizeof(g_roles[slot].disk_name), "%s", disk_name);
+	snprintf(g_roles[slot].fs_uuid, sizeof(g_roles[slot].fs_uuid), "%s", uuid);
 	g_roles[slot].role = role;
 	g_roles[slot].in_use = 1;
+	g_roles[slot].present = disk_currently_present(disk_name);
 
 	if (save_state() != 0) {
 		memset(&g_roles[slot], 0, sizeof(g_roles[slot]));

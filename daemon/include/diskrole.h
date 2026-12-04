@@ -158,6 +158,11 @@ struct diskrole_follow_result {
 	char renamed_to[DISKROLE_MAX][DISKROLE_DISK_NAME_MAX];
 	int appeared_n;
 	char appeared[DISKROLE_MAX][DISKROLE_DISK_NAME_MAX];
+	/* Backup and volume-storage disks that were present and are gone:
+	 * the daemon detaches their mounts, so the kernel name is free for
+	 * the disk's return and nothing writes into a filesystem that left. */
+	int left_n;
+	char left[DISKROLE_MAX][DISKROLE_DISK_NAME_MAX];
 	int save_failed;
 };
 

@@ -190,7 +190,10 @@ static void respond_diskrole_error(int fd, enum diskrole_error err)
 		              "this disk holds the fixed OS layout -- it is never a role-assignment candidate");
 		break;
 	case DISKROLE_ERR_DUPLICATE:
-		respond_error(fd, 409, "Conflict", "this disk already has a role assigned");
+		respond_error(fd, 409, "Conflict",
+		              "this disk already has a role assigned, under this name or, if it came "
+		              "back under another one, under the name it had (GET /v1/storage-roles, "
+		              "fs_uuid)");
 		break;
 	case DISKROLE_ERR_FULL:
 		respond_error(fd, 500, "Internal Server Error", "disk role table full");

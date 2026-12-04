@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### One disk has one storage role, and a role disk that leaves gives its name back
+
+- **Before:** `GET /v1/storage-roles` listed sda twice with one filesystem UUID: the 5 TB disk had come back once as sdb and been given its role again under that name, and load merged nothing (measured on the box, 2026-12-04, #745). And a role disk unplugged while mounted kept its dead mount, which pins the device, so the disk came back under a new kernel name (the Game Drive returned as sdc) and nothing stopped a backup writing into a filesystem that was gone.
+- **Now:** load keeps the first record naming a disk or a filesystem and saves the list without the rest, and giving a role to a disk whose filesystem already has one is a 409 naming where to look. When a backup or volume-storage disk leaves, its mount is detached (MNT_DETACH, in a helper child), and so is a dead mount under a name a role has moved away from; a disk holding the daemon's own data, rebuildable or log storage is never detached. `test_diskrole` checks the merge.
+
 ### Build ISO makes its iso-builder image itself, then builds
 
 - **Before:** Build ISO on a host with no `iso-builder` image was refused (`no iso-builder image with a current version`), and the operator had to create the image, set its policy and apply its recipe by hand (2026-11-30, #780).

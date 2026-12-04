@@ -42,7 +42,7 @@ CLIENT_SRCS := client/src/httpclient.c daemon/src/json.c
 SELFTESTS = \
 	$(BUILD)/test_apigen $(BUILD)/test_apiroute $(BUILD)/test_api_surfaces \
 	$(BUILD)/test_docindex $(BUILD)/test_web_vt $(BUILD)/test_web_tree $(BUILD)/test_web_palette $(BUILD)/test_web_syntax $(BUILD)/test_web_form $(BUILD)/test_secrets \
-	$(BUILD)/test_clitree \
+	$(BUILD)/test_clitree $(BUILD)/test_diskrole \
 	$(BUILD)/test_curl_guards \
 	$(BUILD)/test_timebounds \
 	$(BUILD)/test_procfuse \
@@ -753,6 +753,10 @@ $(BUILD)/test_toolcapture: test/test_toolcapture.c test/test_image_fixture.c dae
 	$(CC) $(CLIENT_CFLAGS) $^ -o $@
 
 $(BUILD)/test_diskpart: test/test_diskpart.c test/test_image_fixture.c daemon/src/disk.c daemon/src/diskpart.c daemon/src/diskrole.c daemon/src/partlabel.c daemon/src/persist.c $(CLIENT_SRCS) | $(BUILD)
+	$(CC) $(CLIENT_CFLAGS) $^ -o $@
+
+# #745: the storage-role table's rules, with no block device.
+$(BUILD)/test_diskrole: test/test_diskrole.c daemon/src/disk.c daemon/src/diskpart.c daemon/src/diskrole.c daemon/src/partlabel.c daemon/src/persist.c $(CLIENT_SRCS) | $(BUILD)
 	$(CC) $(CLIENT_CFLAGS) $^ -o $@
 
 $(BUILD)/test_apishape: test/test_apishape.c test/test_image_fixture.c test/test_drift.c $(CLIENT_SRCS) $(BUILD)/generated/api_shapes.h | $(BUILD)

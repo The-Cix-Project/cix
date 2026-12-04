@@ -39310,28 +39310,62 @@ static void disksnap_start(void);
  * child (ADR-0377), one disk at a time from a queue; a plain fork shares
  * the daemon's mount namespace, as the format job's mount does.
  */
-static char g_rolemount_queue[DISKROLE_MAX][DISKROLE_DISK_NAME_MAX];
+/* One step per entry: mount a disk that appeared, or detach the mount of
+ * one that left (a dead mount pins the device, so the kernel cannot give
+ * the disk its name back, and a backup would write into a filesystem
+ * that is gone). */
+struct rolemount_step {
+	char name[DISKROLE_DISK_NAME_MAX];
+	int detach;
+};
+static struct rolemount_step g_rolemount_queue[2 * DISKROLE_MAX];
 static int g_rolemount_n;
 static int g_rolemount_running;
-static char g_rolemount_current[DISKROLE_DISK_NAME_MAX];
+static struct rolemount_step g_rolemount_current;
 
 enum {
 	ROLEMOUNT_MOUNTED = 0,    /* mounted now */
 	ROLEMOUNT_NOT_SEEN = 1,   /* the snapshot does not show it, or its identity, yet */
-	ROLEMOUNT_FAILED = 2,     /* mount(2) failed */
+	ROLEMOUNT_FAILED = 2,     /* mount(2) or umount2(2) failed */
 	ROLEMOUNT_NO_FSTYPE = 3,  /* no recorded filesystem to mount it as */
 	ROLEMOUNT_WRONG_DISK = 4, /* another filesystem now carries the role's name */
-	ROLEMOUNT_ALREADY = 5     /* already mounted */
+	ROLEMOUNT_ALREADY = 5,    /* already mounted */
+	ROLEMOUNT_DETACHED = 6,   /* the mount of a disk that left is detached */
+	ROLEMOUNT_NOT_MOUNTED = 7 /* a disk that left had no mount to detach */
 };
+
+/* A disk that left: its mount point is detached (MNT_DETACH, so a process
+ * holding a file there does not block it), when it is still a mount. A
+ * mount whose filesystem is gone may fail stat() with EIO; that is a
+ * mount too. */
+static int roleleave_work(const char *name)
+{
+	char path[PATH_MAX];
+	struct stat st, parent;
+
+	if (snprintf(path, sizeof(path), "%s/%s", DISKS_MOUNT_DIR, name) >= (int)sizeof(path))
+		return ROLEMOUNT_FAILED;
+	if (stat(DISKS_MOUNT_DIR, &parent) != 0)
+		return ROLEMOUNT_FAILED;
+	if (stat(path, &st) == 0 && st.st_dev == parent.st_dev)
+		return ROLEMOUNT_NOT_MOUNTED;
+	if (stat(path, &st) != 0 && errno == ENOENT)
+		return ROLEMOUNT_NOT_MOUNTED;
+	return umount2(path, MNT_DETACH) == 0 ? ROLEMOUNT_DETACHED : ROLEMOUNT_FAILED;
+}
 
 static int rolemount_work(void *arg)
 {
 	struct discovered_disk disks[DISK_ENUM_MAX];
-	const char *name = arg;
-	const char *want_uuid = diskrole_lookup_uuid(name);
-	int n = disk_enumerate(disks, DISK_ENUM_MAX, CONTAINERS_DIR);
-	int i;
+	const struct rolemount_step *step = arg;
+	const char *name = step->name;
+	const char *want_uuid;
+	int n, i;
 
+	if (step->detach)
+		return roleleave_work(name);
+	want_uuid = diskrole_lookup_uuid(name);
+	n = disk_enumerate(disks, DISK_ENUM_MAX, CONTAINERS_DIR);
 	for (i = 0; i < n; i++) {
 		char msg[PATH_MAX + 256];
 
@@ -39364,46 +39398,57 @@ static void rolemount_next(void);
 
 static void rolemount_done(int exit_status, void *ctx)
 {
+	const char *name = g_rolemount_current.name;
+
 	(void)ctx;
 	g_rolemount_running = 0;
 	switch (exit_status) {
 	case ROLEMOUNT_MOUNTED:
 		logstore_write("cixd", "info",
-		               "storage role disk %s appeared and is mounted at %s/%s (#745)",
-		               g_rolemount_current, DISKS_MOUNT_DIR, g_rolemount_current);
+		               "storage role disk %s appeared and is mounted at %s/%s (#745)", name,
+		               DISKS_MOUNT_DIR, name);
+		break;
+	case ROLEMOUNT_DETACHED:
+		logstore_write("cixd", "info",
+		               "storage role disk %s left; its mount at %s/%s is detached, so the disk "
+		               "can come back under its name (#745)",
+		               name, DISKS_MOUNT_DIR, name);
 		break;
 	case ROLEMOUNT_ALREADY:
+	case ROLEMOUNT_NOT_MOUNTED:
 		break;
 	case ROLEMOUNT_WRONG_DISK:
 		logstore_write("cixd", "warn",
 		               "a disk appeared as %s, the name a storage role records, but it carries "
 		               "another filesystem -- not mounted (#745)",
-		               g_rolemount_current);
+		               name);
 		break;
 	case ROLEMOUNT_NOT_SEEN:
 		/* Tried again when the next snapshot shows it. */
-		diskrole_forget_present(g_rolemount_current);
+		diskrole_forget_present(name);
 		break;
 	case ROLEMOUNT_NO_FSTYPE:
 		logstore_write("cixd", "warn",
 		               "storage role disk %s appeared but its role records no filesystem; it "
 		               "is mounted at the next start (#745)",
-		               g_rolemount_current);
+		               name);
 		break;
 	default:
 		logstore_write("cixd", "error",
-		               "storage role disk %s appeared but could not be mounted (helper exit "
-		               "%d); it is tried again when it next appears, or at the next start "
-		               "(#745)",
-		               g_rolemount_current, exit_status);
+		               "storage role disk %s %s (helper exit %d); it is tried again when it "
+		               "next %s, or at the next start (#745)",
+		               name,
+		               g_rolemount_current.detach ? "left but its mount could not be detached"
+		                                          : "appeared but could not be mounted",
+		               exit_status, g_rolemount_current.detach ? "leaves" : "appears");
 		break;
 	}
-	/* Only a mount changes what the snapshot should say. A touch makes
-	 * the device's identity unknown until the next probe, so touching
-	 * after "not seen" would only produce another "not seen"; that case
-	 * waits for the next refresh instead. */
-	if (exit_status == ROLEMOUNT_MOUNTED)
-		disksnap_touch(g_rolemount_current);
+	/* Only a mount or a detach changes what the snapshot should say. A
+	 * touch makes the device's identity unknown until the next probe,
+	 * so touching after "not seen" would only produce another "not
+	 * seen"; that case waits for the next refresh instead. */
+	if (exit_status == ROLEMOUNT_MOUNTED || exit_status == ROLEMOUNT_DETACHED)
+		disksnap_touch(name);
 	rolemount_next();
 }
 
@@ -39411,19 +39456,39 @@ static void rolemount_next(void)
 {
 	if (g_rolemount_running || g_rolemount_n == 0)
 		return;
-	snprintf(g_rolemount_current, sizeof(g_rolemount_current), "%s", g_rolemount_queue[0]);
+	g_rolemount_current = g_rolemount_queue[0];
 	g_rolemount_n--;
-	memmove(g_rolemount_queue[0], g_rolemount_queue[1],
+	memmove(&g_rolemount_queue[0], &g_rolemount_queue[1],
 	        (size_t)g_rolemount_n * sizeof(g_rolemount_queue[0]));
-	if (helper_run_result(rolemount_work, g_rolemount_current, rolemount_done, NULL,
-	                      "a storage role disk's mount") == 0) {
+	if (helper_run_result(rolemount_work, &g_rolemount_current, rolemount_done, NULL,
+	                      g_rolemount_current.detach ? "a storage role disk's detach"
+	                                                 : "a storage role disk's mount") == 0) {
 		g_rolemount_running = 1;
 		return;
 	}
 	logstore_write("cixd", "error",
-	               "storage role disk %s appeared but its mount could not start (%s); it is "
-	               "mounted at the next start (#745)",
-	               g_rolemount_current, strerror(errno));
+	               "storage role disk %s: its %s could not start (%s); the next start does it "
+	               "(#745)",
+	               g_rolemount_current.name, g_rolemount_current.detach ? "detach" : "mount",
+	               strerror(errno));
+}
+
+/* Queue one step unless the same step is running or already queued. */
+static void rolemount_queue_step(const char *name, int detach)
+{
+	int j;
+
+	if (g_rolemount_running && g_rolemount_current.detach == detach &&
+	    strcmp(g_rolemount_current.name, name) == 0)
+		return;
+	for (j = 0; j < g_rolemount_n; j++)
+		if (g_rolemount_queue[j].detach == detach && strcmp(g_rolemount_queue[j].name, name) == 0)
+			return;
+	if (g_rolemount_n >= (int)(sizeof(g_rolemount_queue) / sizeof(g_rolemount_queue[0])))
+		return;
+	snprintf(g_rolemount_queue[g_rolemount_n].name, sizeof(g_rolemount_queue[0].name), "%s", name);
+	g_rolemount_queue[g_rolemount_n].detach = detach;
+	g_rolemount_n++;
 }
 
 /* After a snapshot install: follow renamed role disks and mount the ones
@@ -39431,7 +39496,7 @@ static void rolemount_next(void)
 static void rolemount_follow(void)
 {
 	static struct diskrole_follow_result fr;
-	int i, j;
+	int i;
 
 	diskrole_follow(&fr);
 	/* The backup targets follow too, and are saved here on the loop, so
@@ -39447,15 +39512,12 @@ static void rolemount_follow(void)
 		logstore_write("cixd", "error",
 		               "a followed storage role could not be saved -- the next start follows "
 		               "it again (#745)");
-	for (i = 0; i < fr.appeared_n; i++) {
-		int queued = strcmp(g_rolemount_current, fr.appeared[i]) == 0 && g_rolemount_running;
-
-		for (j = 0; j < g_rolemount_n && !queued; j++)
-			queued = strcmp(g_rolemount_queue[j], fr.appeared[i]) == 0;
-		if (!queued && g_rolemount_n < DISKROLE_MAX)
-			snprintf(g_rolemount_queue[g_rolemount_n++], DISKROLE_DISK_NAME_MAX, "%s",
-			         fr.appeared[i]);
-	}
+	/* Detaches first: a disk that left and came straight back under the
+	 * same name needs its dead mount gone before the new one. */
+	for (i = 0; i < fr.left_n; i++)
+		rolemount_queue_step(fr.left[i], 1);
+	for (i = 0; i < fr.appeared_n; i++)
+		rolemount_queue_step(fr.appeared[i], 0);
 	/* A followed role changes what the role list says: announced here,
 	 * since no request made the change (ADR-0339). Presence alone is
 	 * already in the snapshot's own announcement. */
