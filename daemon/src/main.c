@@ -33977,6 +33977,156 @@ static enum hostauth_authz request_authz(const struct http_request *req, const c
  * written.
  */
 /*
+ * ADR-0412: an owner is a user named in owner_users, and only a login
+ * session of one counts -- never an app password, whoever it belongs to,
+ * and never another admin.
+ */
+static int caller_is_owner(void)
+{
+	return g_req_basic == 0 && g_req_user[0] != '\0' &&
+	       hostauth_list_contains(HOSTAUTH_LIST_OWNER_USERS, g_req_user);
+}
+
+/* ADR-0412: whether `volume` is mounted by an owner-only deployment's
+ * container, read from that container's stored definition. */
+static int volume_is_owner_only(const char *volume)
+{
+	int n = hostauth_list_count(HOSTAUTH_LIST_OWNER_ONLY), i, hit = 0;
+
+	for (i = 0; i < n && !hit; i++) {
+		const struct container_def *def =
+		    containerdef_find(hostauth_list_at(HOSTAUTH_LIST_OWNER_ONLY, i));
+		struct json_value *root = def != NULL ? json_parse(def->body, def->body_len) : NULL;
+		const struct json_value *jv = root != NULL ? json_object_get(root, "volumes") : NULL;
+		size_t k;
+
+		for (k = 0; jv != NULL && jv->type == JSON_ARRAY && k < jv->u.array.count && !hit; k++) {
+			const char *vn = json_as_string(json_object_get(jv->u.array.items[k], "name"));
+
+			hit = vn != NULL && strcmp(vn, volume) == 0;
+		}
+		json_free(root);
+	}
+	return hit;
+}
+
+/* ADR-0412: whether a JSON array of names differs from a list. An
+ * absent key leaves the list unchanged, so it differs from nothing. */
+static int list_change_proposed(const struct json_value *root, enum hostauth_list list)
+{
+	const struct json_value *ja = json_object_get(root, hostauth_list_key(list));
+	size_t i;
+
+	if (ja == NULL)
+		return 0;
+	if (ja->type != JSON_ARRAY || (int)ja->u.array.count != hostauth_list_count(list))
+		return 1;
+	for (i = 0; i < ja->u.array.count; i++) {
+		const char *s = json_as_string(ja->u.array.items[i]);
+		const char *cur = hostauth_list_at(list, (int)i);
+
+		if (s == NULL || cur == NULL || strcmp(s, cur) != 0)
+			return 1;
+	}
+	return 0;
+}
+
+/*
+ * ADR-0412: what only an owner may do. A deployment named in owner_only
+ * is that deployment, its container (the same name, ADR-0151) and every
+ * volume the container mounts. Anyone else -- every app password, every
+ * other admin -- may read their status and nothing more: any other
+ * operation addressing one is refused, including reading its files or
+ * opening its console, so a new operation is refused until it is named
+ * here as a status read. So is a request that would create a container
+ * or deployment by a marked name, or mount a marked volume elsewhere.
+ * Once owner_users names anyone, only an owner changes owner_users or
+ * owner_only.
+ *
+ * Explicit requests only: the owner chose to let marked containers keep
+ * following rolling packages and image recipes (2026-12-05).
+ *
+ * Asked with identity_app_password_refuses() by caller_guards_refuse(),
+ * the one place both are asked. 1 when refused, with why written.
+ */
+static int owner_only_refuses(const struct api_route *route, char params[][APIROUTE_PARAM_MAX],
+                              const char *body, size_t body_len, char *why, size_t why_size)
+{
+	static const char *const status_reads[] = {
+		"getContainer", "getContainerStats", "getDeployment",
+		"getVolume",    "getVolumeUsage",    "getVolumeBackups",
+	};
+	const char *op = route->op_id;
+	const char *area = route->n_segs >= 2 ? route->segs[1] : NULL;
+	struct json_value *root = NULL;
+	const char *hit = NULL;
+	int k, is_read = 0, refused = 0;
+
+	if (caller_is_owner())
+		return 0;
+	for (k = 0; k < (int)(sizeof(status_reads) / sizeof(status_reads[0])); k++)
+		is_read = is_read || strcmp(op, status_reads[k]) == 0;
+
+	/* The owner lists themselves, once there is an owner. */
+	if (strcmp(op, "putHostauthConfig") == 0) {
+		if (hostauth_list_count(HOSTAUTH_LIST_OWNER_USERS) == 0)
+			return 0;
+		root = body != NULL ? json_parse(body, body_len) : NULL;
+		refused = root != NULL && (list_change_proposed(root, HOSTAUTH_LIST_OWNER_USERS) ||
+		                           list_change_proposed(root, HOSTAUTH_LIST_OWNER_ONLY));
+		json_free(root);
+		if (refused)
+			snprintf(why, why_size,
+			         "owner_users and owner_only change only from an owner's login session "
+			         "(ADR-0412)");
+		return refused;
+	}
+	if (hostauth_list_count(HOSTAUTH_LIST_OWNER_ONLY) == 0 || area == NULL)
+		return 0;
+
+	/* An operation addressing a marked deployment, container or volume. */
+	if (route->n_segs >= 3 && route->segs[2] == NULL && !is_read) {
+		if ((strcmp(area, "containers") == 0 || strcmp(area, "deployments") == 0) &&
+		    hostauth_list_contains(HOSTAUTH_LIST_OWNER_ONLY, params[0]))
+			hit = params[0];
+		else if (strcmp(area, "volumes") == 0 && volume_is_owner_only(params[0]))
+			hit = params[0];
+	}
+	/* A body naming a marked container, deployment or volume. */
+	if (hit == NULL &&
+	    (strcmp(op, "createContainer") == 0 || strcmp(op, "addDeployment") == 0 ||
+	     strcmp(op, "attachContainerVolume") == 0)) {
+		const struct json_value *jv;
+		const char *nm;
+		size_t i;
+
+		root = body != NULL ? json_parse(body, body_len) : NULL;
+		nm = root != NULL ? json_as_string(json_object_get(root, "name")) : NULL;
+		if (nm != NULL && strcmp(op, "attachContainerVolume") != 0 &&
+		    hostauth_list_contains(HOSTAUTH_LIST_OWNER_ONLY, nm))
+			hit = nm;
+		if (hit == NULL && nm != NULL && strcmp(op, "attachContainerVolume") == 0 &&
+		    volume_is_owner_only(nm))
+			hit = nm;
+		jv = root != NULL ? json_object_get(root, "volumes") : NULL;
+		for (i = 0; hit == NULL && jv != NULL && jv->type == JSON_ARRAY && i < jv->u.array.count;
+		     i++) {
+			const char *vn = json_as_string(json_object_get(jv->u.array.items[i], "name"));
+
+			if (vn != NULL && volume_is_owner_only(vn))
+				hit = vn;
+		}
+	}
+	if (hit != NULL) {
+		snprintf(why, why_size,
+		         "%s is owner-only; %s takes an owner's login session (ADR-0412)", hit, op);
+		refused = 1;
+	}
+	json_free(root);
+	return refused;
+}
+
+/*
  * ADR-0411: the permissions that can change who may do what. Besides
  * identity:write itself, a restore (system:write) brings identities and
  * permissions back from a bundle, and config apply (config:write) carries
@@ -34119,6 +34269,24 @@ static int identity_app_password_refuses(const struct api_route *route,
 	return 0;
 }
 
+/*
+ * ADR-0411 and ADR-0412: the guards that depend on who the caller is and
+ * what the request names, beyond its permission. Asked after
+ * authorize_route() wherever an operation runs for a caller: dispatch(),
+ * authorize_upgrade_route() and api_run() (an MCP tool call). A refusal
+ * is audited here. 1 when refused, with why written.
+ */
+static int caller_guards_refuse(const char *method, const char *path,
+                                const struct api_route *route, char params[][APIROUTE_PARAM_MAX],
+                                const char *body, size_t body_len, char *why, size_t why_size)
+{
+	if (!identity_app_password_refuses(route, params, body, body_len, why, why_size) &&
+	    !owner_only_refuses(route, params, body, body_len, why, why_size))
+		return 0;
+	logstore_write("audit", "warn", "%s %s %s REFUSED (%s)", audit_who(), method, path, why);
+	return 1;
+}
+
 static int authorize_route(int fd, const struct http_request *req, const struct api_route *route,
                            int is_head)
 {
@@ -34239,7 +34407,19 @@ static int authorize_upgrade_route(int fd, const struct http_request *req)
 		respond_error(fd, 404, "Not Found", "no such endpoint");
 		return 0;
 	}
-	return authorize_route(fd, req, &g_api_routes[idx], 0);
+	if (!authorize_route(fd, req, &g_api_routes[idx], 0))
+		return 0;
+	/* ADR-0412: a console is an upgrade, so its guard is asked here. */
+	{
+		char why[256];
+
+		if (caller_guards_refuse(req->method, req->path, &g_api_routes[idx], params, NULL, 0, why,
+		                         sizeof(why))) {
+			respond_error(fd, 403, "Forbidden", why);
+			return 0;
+		}
+	}
+	return 1;
 }
 
 /*
@@ -34397,11 +34577,12 @@ static void dispatch(int fd, const struct http_request *req)
 			{
 				char why[256];
 
-				if (identity_app_password_refuses(&g_api_routes[idx], params, req->body,
-				                                  req->body_len, why, sizeof(why))) {
-					logstore_write("audit", "warn", "%s %s %s REFUSED (%s)", audit_who(),
-					               req->method, req->path, why);
-					respond_error(fd, 403, "Forbidden", why);
+				if (caller_guards_refuse(req->method, req->path, &g_api_routes[idx], params,
+				                         req->body, req->body_len, why, sizeof(why))) {
+					if (is_head)
+						respond_error_head(fd, 403, "Forbidden", why);
+					else
+						respond_error(fd, 403, "Forbidden", why);
 					return;
 				}
 			}
@@ -38571,17 +38752,15 @@ static int api_run(const char *method, const char *path, const char *body_in, si
 			snprintf(out_type, out_type_size, "application/json");
 		return 0;
 	}
-	/* ADR-0411: an MCP tool call is the caller's own request, so the
-	 * app-password identity guard dispatch() asks applies here too. */
+	/* ADR-0411, ADR-0412: an MCP tool call is the caller's own request,
+	 * so the guards dispatch() asks apply here too. */
 	{
 		char why[256];
 
-		if (identity_app_password_refuses(&g_api_routes[idx], params, body_in, body_in_len, why,
-		                                  sizeof(why))) {
+		if (caller_guards_refuse(method, path, &g_api_routes[idx], params, body_in, body_in_len,
+		                         why, sizeof(why))) {
 			struct json_writer w;
 
-			logstore_write("audit", "warn", "%s %s %s REFUSED (%s)", audit_who(), method, path,
-			               why);
 			jw_init(&w);
 			jw_obj_open(&w);
 			jw_key(&w, "error");

@@ -34,9 +34,11 @@ struct hostauth_config {
 	int ldap_enabled;
 	char ldap_servers[HOSTAUTH_LDAP_MAX_SERVERS][HOSTAUTH_LDAP_HOST_MAX];
 	int ldap_server_count;
-	/* ADR-0410: the users whose app passwords may write identities. */
-	char app_pw_identity_writers[HOSTAUTH_APP_PW_IDENTITY_WRITERS_MAX][HOSTAUTH_USERNAME_MAX];
-	int app_pw_identity_writer_count;
+	/* The name lists, hostauth.h's enum hostauth_list (ADR-0410, ADR-0412). */
+	struct {
+		char names[HOSTAUTH_NAME_LIST_MAX][HOSTAUTH_LIST_NAME_LEN];
+		int count;
+	} lists[HOSTAUTH_LIST_COUNT];
 	int ldap_port;
 	/* #416: the daemon's OWN bind runs over TLS. Separate from
 	 * ldap.c's client_tls, which configures the LDAP clients inside
@@ -549,18 +551,23 @@ static int load_config(void)
 		}
 	}
 	{
-		const struct json_value *jw = json_object_get(root, "app_password_identity_writers");
-		size_t i;
+		int l;
 
-		g_config.app_pw_identity_writer_count = 0;
-		for (i = 0; jw != NULL && jw->type == JSON_ARRAY && i < jw->u.array.count &&
-		            g_config.app_pw_identity_writer_count < HOSTAUTH_APP_PW_IDENTITY_WRITERS_MAX;
-		     i++) {
-			const char *u = json_as_string(jw->u.array.items[i]);
+		for (l = 0; l < HOSTAUTH_LIST_COUNT; l++) {
+			const struct json_value *jw =
+			    json_object_get(root, hostauth_list_key((enum hostauth_list)l));
+			size_t i;
 
-			if (u != NULL && u[0] != '\0')
-				snprintf(g_config.app_pw_identity_writers[g_config.app_pw_identity_writer_count++],
-				         sizeof(g_config.app_pw_identity_writers[0]), "%s", u);
+			g_config.lists[l].count = 0;
+			for (i = 0; jw != NULL && jw->type == JSON_ARRAY && i < jw->u.array.count &&
+			            g_config.lists[l].count < HOSTAUTH_NAME_LIST_MAX;
+			     i++) {
+				const char *u = json_as_string(jw->u.array.items[i]);
+
+				if (u != NULL && u[0] != '\0')
+					snprintf(g_config.lists[l].names[g_config.lists[l].count++],
+					         sizeof(g_config.lists[l].names[0]), "%s", u);
+			}
 		}
 	}
 	jldapport = json_object_get(root, "ldap_port");
@@ -889,32 +896,76 @@ int hostauth_rename_admin_group(const char *old_name, const char *new_name)
 	return 1;
 }
 
-enum hostauth_config_error hostauth_set_app_password_identity_writers(const char *const *names,
-                                                                      int count)
+static const struct {
+	const char *key;
+	int name_max; /* including the NUL, as simple_name_is_valid() takes it */
+	const char *audit;
+} g_list_info[HOSTAUTH_LIST_COUNT] = {
+	[HOSTAUTH_LIST_APP_PW_IDENTITY_WRITERS] = {"app_password_identity_writers",
+	                                           HOSTAUTH_USERNAME_MAX,
+	                                           "user(s) whose app passwords may write "
+	                                           "identities (ADR-0410)"},
+	[HOSTAUTH_LIST_OWNER_USERS] = {"owner_users", HOSTAUTH_USERNAME_MAX, "owner(s) (ADR-0412)"},
+	[HOSTAUTH_LIST_OWNER_ONLY] = {"owner_only", HOSTAUTH_LIST_NAME_LEN,
+	                              "owner-only deployment(s) (ADR-0412)"},
+};
+
+const char *hostauth_list_key(enum hostauth_list list)
 {
-	char prev[HOSTAUTH_APP_PW_IDENTITY_WRITERS_MAX][HOSTAUTH_USERNAME_MAX];
-	int prev_count = g_config.app_pw_identity_writer_count;
+	return g_list_info[list].key;
+}
+
+int hostauth_list_name_max(enum hostauth_list list)
+{
+	return g_list_info[list].name_max;
+}
+
+int hostauth_list_count(enum hostauth_list list)
+{
+	return g_config.lists[list].count;
+}
+
+const char *hostauth_list_at(enum hostauth_list list, int index)
+{
+	return index >= 0 && index < g_config.lists[list].count ? g_config.lists[list].names[index]
+	                                                         : NULL;
+}
+
+int hostauth_list_contains(enum hostauth_list list, const char *name)
+{
 	int i;
 
-	if (count < 0 || count > HOSTAUTH_APP_PW_IDENTITY_WRITERS_MAX)
+	for (i = 0; name != NULL && i < g_config.lists[list].count; i++)
+		if (strcmp(g_config.lists[list].names[i], name) == 0)
+			return 1;
+	return 0;
+}
+
+enum hostauth_config_error hostauth_set_list(enum hostauth_list list, const char *const *names,
+                                             int count)
+{
+	char prev[HOSTAUTH_NAME_LIST_MAX][HOSTAUTH_LIST_NAME_LEN];
+	int prev_count = g_config.lists[list].count;
+	int i;
+
+	if (count < 0 || count > HOSTAUTH_NAME_LIST_MAX)
 		return HOSTAUTH_CONFIG_ERR_INVALID_FIELD;
 	for (i = 0; i < count; i++)
-		if (names[i] == NULL || !simple_name_is_valid(names[i], HOSTAUTH_USERNAME_MAX))
+		if (names[i] == NULL || !simple_name_is_valid(names[i], g_list_info[list].name_max))
 			return HOSTAUTH_CONFIG_ERR_INVALID_FIELD;
-	memcpy(prev, g_config.app_pw_identity_writers, sizeof(prev));
-	memset(g_config.app_pw_identity_writers, 0, sizeof(g_config.app_pw_identity_writers));
+	memcpy(prev, g_config.lists[list].names, sizeof(prev));
+	memset(g_config.lists[list].names, 0, sizeof(g_config.lists[list].names));
 	for (i = 0; i < count; i++)
-		snprintf(g_config.app_pw_identity_writers[i], sizeof(g_config.app_pw_identity_writers[0]),
-		         "%s", names[i]);
-	g_config.app_pw_identity_writer_count = count;
+		snprintf(g_config.lists[list].names[i], sizeof(g_config.lists[list].names[0]), "%s",
+		         names[i]);
+	g_config.lists[list].count = count;
 	if (save_config() != 0) {
-		memcpy(g_config.app_pw_identity_writers, prev, sizeof(prev));
-		g_config.app_pw_identity_writer_count = prev_count;
+		memcpy(g_config.lists[list].names, prev, sizeof(prev));
+		g_config.lists[list].count = prev_count;
 		return HOSTAUTH_CONFIG_ERR_PERSIST_FAILED;
 	}
-	logstore_write("audit", "info",
-	               "host-auth: app passwords of %d user(s) may now write identities (ADR-0410)",
-	               count);
+	logstore_write("audit", "info", "host-auth: %s is now %d %s", g_list_info[list].key, count,
+	               g_list_info[list].audit);
 	return HOSTAUTH_CONFIG_OK;
 }
 
@@ -943,11 +994,17 @@ static void write_config_fields(struct json_writer *w)
 	for (i = 0; i < g_config.ldap_server_count; i++)
 		jw_str(w, g_config.ldap_servers[i]);
 	jw_arr_close(w);
-	jw_key(w, "app_password_identity_writers");
-	jw_arr_open(w);
-	for (i = 0; i < g_config.app_pw_identity_writer_count; i++)
-		jw_str(w, g_config.app_pw_identity_writers[i]);
-	jw_arr_close(w);
+	{
+		int l;
+
+		for (l = 0; l < HOSTAUTH_LIST_COUNT; l++) {
+			jw_key(w, g_list_info[l].key);
+			jw_arr_open(w);
+			for (i = 0; i < g_config.lists[l].count; i++)
+				jw_str(w, g_config.lists[l].names[i]);
+			jw_arr_close(w);
+		}
+	}
 	jw_key(w, "ldap_port");
 	jw_int(w, g_config.ldap_port);
 	jw_key(w, "ldap_tls");
@@ -1830,14 +1887,9 @@ enum hostauth_authz hostauth_authorize_app_password(const char *username, const 
 	 * grant it. See the header. */
 	if (strcmp(permission, "authenticated") == 0)
 		return HOSTAUTH_AUTHZ_FORBIDDEN;
-	if (strcmp(permission, "identity:write") == 0) {
-		int i, named = 0;
-
-		for (i = 0; i < g_config.app_pw_identity_writer_count && !named; i++)
-			named = strcmp(g_config.app_pw_identity_writers[i], username) == 0;
-		if (!named)
-			return HOSTAUTH_AUTHZ_FORBIDDEN;
-	}
+	if (strcmp(permission, "identity:write") == 0 &&
+	    !hostauth_list_contains(HOSTAUTH_LIST_APP_PW_IDENTITY_WRITERS, username))
+		return HOSTAUTH_AUTHZ_FORBIDDEN;
 	return hostauth_user_has_permission(username, permission) ? HOSTAUTH_AUTHZ_OK
 	                                                          : HOSTAUTH_AUTHZ_FORBIDDEN;
 }

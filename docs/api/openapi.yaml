@@ -875,6 +875,39 @@ paths:
                     one, permissions or this
                     configuration (ADR-0411, 403), so only a login session
                     changes the list.
+                owner_users:
+                  title: Owners
+                  type: array
+                  maxItems: 8
+                  items:
+                    type: string
+                    pattern: "^[A-Za-z0-9_\\-]{1,31}$"
+                  description: >
+                    ADR-0412. The users whose login sessions alone may change
+                    an owner-only deployment; never an app password, and
+                    never another admin. Optional: absent leaves the list as
+                    it is. Once it names anyone, only an owner's login session
+                    changes owner_users or owner_only (403 otherwise).
+                owner_only:
+                  title: Owner-only deployments
+                  type: array
+                  maxItems: 8
+                  items:
+                    type: string
+                    pattern: "^[A-Za-z0-9_\\-]{1,63}$"
+                  description: >
+                    ADR-0412. Deployments only an owner may change, by name,
+                    which is also their container's name. For anyone else,
+                    every operation on the deployment, its container or a
+                    volume the container mounts is refused (403) except the
+                    status reads (getDeployment, getContainer,
+                    getContainerStats, getVolume, getVolumeUsage,
+                    getVolumeBackups), and so is creating a container or
+                    deployment by that name or mounting such a volume
+                    elsewhere. Reading files and opening a console are
+                    refused too. A marked container still follows rolling
+                    packages and image recipes, by the owner's choice.
+                    Optional: absent leaves the list as it is.
       responses:
         "200":
           description: Updated
@@ -20319,6 +20352,21 @@ components:
             never changes an account that holds identity:write, system:write or
             config:write, a group that grants one, a membership of one,
             permissions or this configuration (ADR-0411, 403).
+        owner_users:
+          type: array
+          items:
+            type: string
+          description: >
+            ADR-0412: the users whose login sessions alone may change an
+            owner-only deployment or either owner list; empty means none.
+        owner_only:
+          type: array
+          items:
+            type: string
+          description: >
+            ADR-0412: owner-only deployments, by name (also their
+            container's). Anyone but an owner's login session may only read
+            their status.
         ldap_port:
           type: integer
         ldap_tls:

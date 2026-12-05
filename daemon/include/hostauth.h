@@ -129,17 +129,37 @@ enum hostauth_config_error hostauth_set_config(const char *const *admin_groups, 
 void hostauth_write_config_json(struct json_writer *w);
 
 /*
- * ADR-0410: the users whose app passwords may write identities (users,
- * groups, permissions, app passwords). ADR-0370 refuses identity:write
- * to every app password; a user named here is the owner's exception,
- * and the permission still has to come from the user's groups. Set only
- * through PUT /v1/system/hostauth-config, which itself needs
- * identity:write, so an app password can never name its own user here.
- * HOSTAUTH_CONFIG_ERR_INVALID_FIELD for too many names or an invalid one.
+ * The host-auth configuration's name lists, each a JSON array under its
+ * own key, optional on PUT /v1/system/hostauth-config and unchanged when
+ * absent:
+ *
+ *   HOSTAUTH_LIST_APP_PW_IDENTITY_WRITERS  ADR-0410: users whose app
+ *       passwords may write identities, the permission still coming from
+ *       their groups (and narrowed by ADR-0411).
+ *   HOSTAUTH_LIST_OWNER_USERS  ADR-0412: the owners, whose login sessions
+ *       alone may change an owner-only deployment, or either owner list.
+ *   HOSTAUTH_LIST_OWNER_ONLY   ADR-0412: owner-only deployments, by name,
+ *       which is also their container's name (ADR-0151).
  */
-#define HOSTAUTH_APP_PW_IDENTITY_WRITERS_MAX 8
-enum hostauth_config_error hostauth_set_app_password_identity_writers(const char *const *names,
-                                                                      int count);
+#define HOSTAUTH_NAME_LIST_MAX 8
+#define HOSTAUTH_LIST_NAME_LEN 64
+enum hostauth_list {
+	HOSTAUTH_LIST_APP_PW_IDENTITY_WRITERS = 0,
+	HOSTAUTH_LIST_OWNER_USERS,
+	HOSTAUTH_LIST_OWNER_ONLY,
+	HOSTAUTH_LIST_COUNT
+};
+/* The list's JSON key, and the longest name it accepts (+1). */
+const char *hostauth_list_key(enum hostauth_list list);
+int hostauth_list_name_max(enum hostauth_list list);
+int hostauth_list_count(enum hostauth_list list);
+const char *hostauth_list_at(enum hostauth_list list, int index);
+int hostauth_list_contains(enum hostauth_list list, const char *name);
+/* Replaces a list and saves. HOSTAUTH_CONFIG_ERR_INVALID_FIELD for more
+ * than HOSTAUTH_NAME_LIST_MAX names or an invalid one; nothing changes
+ * then, nor when the save fails. */
+enum hostauth_config_error hostauth_set_list(enum hostauth_list list, const char *const *names,
+                                             int count);
 
 /* Called by ldap_group_rename() (ADR-0147) before it commits an LDAP
  * group rename. ADR-0317 (#540): the permission mapping is keyed by

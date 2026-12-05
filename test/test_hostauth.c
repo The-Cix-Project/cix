@@ -2487,6 +2487,113 @@ int main(void)
 										ok = 0;
 									}
 									cix_response_free(&r);
+									/*
+									 * ADR-0412: owner-only deployments. root_admin names itself the owner
+									 * and marks "ownedsvc"; a second admin's login session and root_admin's
+									 * own app password are then refused, status reads stay open, and the
+									 * owner's session is not refused.
+									 */
+									{
+										char put_owner[1200], put_steal[1200], token2[128] = "";
+										size_t pl = strlen(put_named);
+
+										snprintf(ubody, sizeof(ubody),
+										         "{\"name\":\"second_admin\",\"primarygroup\":%d,"
+										         "\"password\":\"another long admin passphrase\"}",
+										         agid);
+										memset(&r, 0, sizeof(r));
+										if (request_with_token(&client, "POST", "/v1/ldap/users", token, ubody, &r) != 0 ||
+										    r.status != 201 ||
+										    !login_as(&client, "second_admin", "another long admin passphrase", token2,
+										              sizeof(token2))) {
+											fprintf(stderr, "FAIL: ADR-0412 a second admin: %d\n", r.status);
+											ok = 0;
+										}
+										cix_response_free(&r);
+										snprintf(put_owner, sizeof(put_owner),
+										         "%.*s,\"owner_users\":[\"root_admin\"],\"owner_only\":[\"ownedsvc\"]}",
+										         (int)(pl - 1), put_named);
+										snprintf(put_steal, sizeof(put_steal),
+										         "%.*s,\"owner_users\":[\"second_admin\"],\"owner_only\":[]}", (int)(pl - 1),
+										         put_named);
+										memset(&r, 0, sizeof(r));
+										if (request_with_token(&client, "PUT", "/v1/system/hostauth-config", token, put_owner,
+										                       &r) != 0 ||
+										    r.status != 200 || r.body == NULL ||
+										    strstr(r.body, "\"owner_only\":[\"ownedsvc\"]") == NULL) {
+											fprintf(stderr, "FAIL: ADR-0412 naming the owner: %d %.200s\n", r.status,
+											        r.body != NULL ? r.body : "");
+											ok = 0;
+										}
+										cix_response_free(&r);
+										if (token2[0] != '\0') {
+											memset(&r, 0, sizeof(r));
+											if (request_with_token(&client, "PUT", "/v1/system/hostauth-config", token2,
+											                       put_steal, &r) != 0 ||
+											    r.status != 403) {
+												fprintf(stderr, "FAIL: ADR-0412 another admin must not change the owners, "
+												                "expected 403, got %d\n",
+												        r.status);
+												ok = 0;
+											}
+											cix_response_free(&r);
+											memset(&r, 0, sizeof(r));
+											if (request_with_token(&client, "POST", "/v1/deployments", token2,
+											                       "{\"name\":\"ownedsvc\",\"content\":\"{}\"}", &r) != 0 ||
+											    r.status != 403) {
+												fprintf(stderr, "FAIL: ADR-0412 another admin must not add an owner-only "
+												                "deployment, expected 403, got %d\n",
+												        r.status);
+												ok = 0;
+											}
+											cix_response_free(&r);
+											memset(&r, 0, sizeof(r));
+											if (request_with_token(&client, "GET", "/v1/deployments/ownedsvc", token2, NULL,
+											                       &r) != 0 ||
+											    r.status == 403) {
+												fprintf(stderr, "FAIL: ADR-0412 a status read stays open, got %d\n",
+												        r.status);
+												ok = 0;
+											}
+											cix_response_free(&r);
+										}
+										st = basic_request("GET", "/v1/containers/ownedsvc/files?path=/etc/hostname",
+										                   "root_admin", admin_secret, NULL, body, sizeof(body));
+										if (st != 403) {
+											fprintf(stderr, "FAIL: ADR-0412 an owner's app password must not read an "
+											                "owner-only container's files, expected 403, got %d\n",
+											        st);
+											ok = 0;
+										}
+										memset(&r, 0, sizeof(r));
+										if (request_with_token(&client, "DELETE", "/v1/deployments/ownedsvc", token, NULL,
+										                       &r) != 0 ||
+										    r.status == 403) {
+											fprintf(stderr, "FAIL: ADR-0412 the owner's session is not refused, got %d\n",
+											        r.status);
+											ok = 0;
+										}
+										cix_response_free(&r);
+										/* Clear the lists and the second admin, as the owner. */
+										snprintf(put_owner, sizeof(put_owner), "%.*s,\"owner_users\":[],\"owner_only\":[]}",
+										         (int)(pl - 1), put_named);
+										memset(&r, 0, sizeof(r));
+										if (request_with_token(&client, "PUT", "/v1/system/hostauth-config", token, put_owner,
+										                       &r) != 0 ||
+										    r.status != 200) {
+											fprintf(stderr, "FAIL: ADR-0412 clearing the owner lists: %d\n", r.status);
+											ok = 0;
+										}
+										cix_response_free(&r);
+										memset(&r, 0, sizeof(r));
+										if (request_with_token(&client, "DELETE", "/v1/ldap/users/second_admin", token, NULL,
+										                       &r) != 0 ||
+										    r.status >= 300) {
+											fprintf(stderr, "FAIL: ADR-0412 removing the second admin: %d\n", r.status);
+											ok = 0;
+										}
+										cix_response_free(&r);
+									}
 								} else {
 									fprintf(stderr, "FAIL: ADR-0411 admin group %s's gid\n",
 									        admin_group);

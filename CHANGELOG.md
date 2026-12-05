@@ -7,6 +7,12 @@ All notable changes to this project are recorded here, **newest first**. Format 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
 
+
+### An owner-only deployment changes only from an owner's session
+
+- **Before:** any user or agent with container or volume permissions could apply, delete, stop, enter and read any deployment, including the services that carry and read the owner's chat approvals.
+- **Now:** `owner_users` and `owner_only` in `PUT /v1/system/hostauth-config` name the owners and their deployments; for anyone but an owner's login session, every operation on a marked deployment, its container or its volumes answers `403` except the status reads, and so does creating one by that name or mounting its volume elsewhere ([ADR-0412](docs/adr/0412-an-owner-only-deployment-changes-only-from-an-owners-session.md), the owner's choices of 2026-12-05). Marked containers keep rolling. The three host-auth name lists now share one implementation (`hostauth_set_list()`).
+
 ### An app password never writes an identity that can write identities
 
 - **Before:** an app password named in `app_password_identity_writers` (ADR-0410) could change any account or group, including an admin's SSH key or app passwords, an admin group's members, what a group grants and the list itself, so an agent holding one could take over the owner's account.
