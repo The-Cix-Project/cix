@@ -2664,9 +2664,11 @@ int main(void)
 				cix_response_free(&r);
 
 				/* The audit trail names the app password. The refused
-				 * create above is a write, so it was audited. */
+				 * create above is a write, so it was audited. Filtered by
+				 * name: later cases audit more lines than a tail would hold. */
 				memset(&r, 0, sizeof(r));
-				if (request_with_token(&client, "GET", "/v1/system/logs?source=audit&tail=50",
+				if (request_with_token(&client, "GET",
+				                       "/v1/system/logs?source=audit&regex=app-password%20ci&tail=50",
 				                        token, NULL, &r) != 0 ||
 				    r.body == NULL || strstr(r.body, "plain_user (app-password ci)") == NULL) {
 					fprintf(stderr, "FAIL: #543 the audit log does not name the app password\n");
