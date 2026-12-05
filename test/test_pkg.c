@@ -106,6 +106,32 @@ static int create_image(const struct cix_client *c, const char *name)
 }
 
 /*
+ * ADR-0416: an image's current version and how many versions it has
+ * produced (the length of its newest-first history), or -1.
+ */
+static int image_versions(const struct cix_client *c, const char *name, char *current,
+                          size_t current_size)
+{
+	struct cix_response r;
+	char path[160];
+	const struct json_value *v;
+	int count = -1;
+
+	snprintf(path, sizeof(path), "/v1/images/%s", name);
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(c, "GET", path, NULL, &r) == 0 && r.status == 200 && r.json != NULL) {
+		const char *cur = json_str_field(r.json, "current_version");
+
+		snprintf(current, current_size, "%s", cur != NULL ? cur : "");
+		v = json_object_get(r.json, "versions");
+		if (v != NULL && v->type == JSON_ARRAY)
+			count = (int)v->u.array.count;
+	}
+	cix_response_free(&r);
+	return count;
+}
+
+/*
  * How long a started daemon gets to answer /v1/health, in 100 ms tries.
  * It was 50 (5 s) at every call site, and the 0.2.57-616 release's
  * selftest on 192.168.15.95 (2026-10-28) failed one of this file's nine
@@ -4899,6 +4925,120 @@ int main(void)
 		cix_response_free(&r);
 	}
 
+
+	/* ADR-0416 (#752): an install whose chain adds a dependency the image
+	 * lacks makes one image version, or none. The consumer declares the
+	 * dependency as a build tool AND at runtime, so its build can only
+	 * compose from the dependency while it is pending -- the shape of
+	 * dnsmasq@2.90-6, which builds against what it adds.
+	 *
+	 * (a) The consumer's build fails: the image keeps its version and the
+	 *     dependency is not installed in it.
+	 * (b) The consumer builds: exactly one new version, holding both, and
+	 *     the consumer's build read the dependency's file. */
+	{
+		char cur_before[128], cur_after[128];
+		int n_before, n_after;
+		struct cix_response dr;
+
+		if (write_stamped_recipe(&client, "pdepfail", "1.0", tarball_path, sha256) != 0 ||
+		    write_stamped_recipe(&client, "pdepok", "1.0", tarball_path, sha256) != 0 ||
+		    publish_cpdl_recipe(&client, "pchainfail", "1.0", tarball_path, sha256, NULL,
+		                        "            tool \"pdepfail\"\n"
+		                        "            tool \"bash\"\n"
+		                        "            tool \"coreutils\"\n",
+		                        "        runtime {\n"
+		                        "            package \"pdepfail\"\n"
+		                        "        }\n",
+		                        "        run \"test\" {\n"
+		                        "            \"-f\" \"/usr/share/pdepfail.version\"\n"
+		                        "        }\n"
+		                        "        run \"false\" {\n"
+		                        "        }\n",
+		                        "        mkdir \"${dest}/usr/share\" chmod 0755\n") != 0 ||
+		    publish_cpdl_recipe(&client, "pchainok", "1.0", tarball_path, sha256, NULL,
+		                        "            tool \"pdepok\"\n"
+		                        "            tool \"bash\"\n"
+		                        "            tool \"coreutils\"\n",
+		                        "        runtime {\n"
+		                        "            package \"pdepok\"\n"
+		                        "        }\n",
+		                        "        run \"true\" {\n"
+		                        "        }\n",
+		                        "        mkdir \"${dest}/usr/share\" chmod 0755\n"
+		                        "        run \"cp\" {\n"
+		                        "            \"/usr/share/pdepok.version\"\n"
+		                        "            \"${dest}/usr/share/pchainok.saw\"\n"
+		                        "        }\n") != 0) {
+			fprintf(stderr, "FAIL: ADR-0416 could not publish the chain recipes\n");
+			ok = 0;
+		}
+		if (create_image(&client, "chainfail") != 0 || create_image(&client, "chainok") != 0)
+			ok = 0;
+
+		/* (a) */
+		n_before = image_versions(&client, "chainfail", cur_before, sizeof(cur_before));
+		memset(&r, 0, sizeof(r));
+		if (ok && (cix_client_request(&client, "POST", "/v1/pkg/install",
+		                              "{\"name\":\"pchainfail\",\"image\":\"chainfail\"}", &r) != 0 ||
+		           r.status != 202)) {
+			fprintf(stderr, "FAIL: ADR-0416 install pchainfail, status=%d\n", r.status);
+			ok = 0;
+		}
+		cix_response_free(&r);
+		if (ok && (poll_pkg_state(&client, "pchainfail@chainfail", state, sizeof(state), 400) != 0 ||
+		           strncmp(state, "failed", 6) != 0)) {
+			fprintf(stderr, "FAIL: ADR-0416 pchainfail ended '%s', expected failed\n", state);
+			ok = 0;
+		}
+		n_after = image_versions(&client, "chainfail", cur_after, sizeof(cur_after));
+		if (ok && (n_after != n_before || strcmp(cur_after, cur_before) != 0)) {
+			fprintf(stderr,
+			        "FAIL: ADR-0416 a chain whose package failed moved its image: %d version(s) "
+			        "-> %d, %s -> %s\n",
+			        n_before, n_after, cur_before, cur_after);
+			ok = 0;
+		}
+		memset(&dr, 0, sizeof(dr));
+		if (ok && cix_client_request(&client, "GET", "/v1/pkg/pdepfail@chainfail", NULL, &dr) == 0 &&
+		    dr.status == 200 && json_str_field(dr.json, "state") != NULL &&
+		    strcmp(json_str_field(dr.json, "state"), "installed") == 0) {
+			fprintf(stderr, "FAIL: ADR-0416 pdepfail is installed in chainfail, whose chain failed\n");
+			ok = 0;
+		}
+		cix_response_free(&dr);
+
+		/* (b) */
+		n_before = image_versions(&client, "chainok", cur_before, sizeof(cur_before));
+		memset(&r, 0, sizeof(r));
+		if (ok && (cix_client_request(&client, "POST", "/v1/pkg/install",
+		                              "{\"name\":\"pchainok\",\"image\":\"chainok\"}", &r) != 0 ||
+		           r.status != 202)) {
+			fprintf(stderr, "FAIL: ADR-0416 install pchainok, status=%d\n", r.status);
+			ok = 0;
+		}
+		cix_response_free(&r);
+		if (ok && (poll_pkg_state(&client, "pchainok@chainok", state, sizeof(state), 400) != 0 ||
+		           strcmp(state, "installed") != 0)) {
+			fprintf(stderr, "FAIL: ADR-0416 pchainok ended '%s', expected installed\n", state);
+			ok = 0;
+		}
+		n_after = image_versions(&client, "chainok", cur_after, sizeof(cur_after));
+		if (ok && n_after != n_before + 1) {
+			fprintf(stderr,
+			        "FAIL: ADR-0416 a two-member chain made %d image version(s), expected one\n",
+			        n_after - n_before);
+			ok = 0;
+		}
+		memset(&dr, 0, sizeof(dr));
+		if (ok && (cix_client_request(&client, "GET", "/v1/pkg/pdepok@chainok", NULL, &dr) != 0 ||
+		           dr.status != 200 || json_str_field(dr.json, "state") == NULL ||
+		           strcmp(json_str_field(dr.json, "state"), "installed") != 0)) {
+			fprintf(stderr, "FAIL: ADR-0416 pdepok is not installed in chainok\n");
+			ok = 0;
+		}
+		cix_response_free(&dr);
+	}
 
 	/* 15. multi-source recipes (ADR-0036): a real install with one main
 	 * tarball plus two extra plain files, proving (a) the whole thing
