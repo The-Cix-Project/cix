@@ -14851,7 +14851,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "500":
-          description: Refreshing the build container's own recipe/install-destination staging failed, or spawning the resumed container failed
+          description: >-
+            Staging the resume in the kept build container failed, or spawning the
+            resumed container failed. A staging failure names its step and errno,
+            for example "pkg resume rust: could not recreate the dest tree: No space
+            left on device" (#763), and logs the same sentence.
           content:
             application/json:
               schema:

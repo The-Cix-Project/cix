@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A refused resume says which step failed (#763)
+
+- **Before:** `POST /v1/pkg/resume` answered `500 package operation failed` when any of its seven staging steps in the kept build container failed, and logged nothing; two resumes of rust on the site box (2026-11-27) failed that way with no cause to read.
+- **Now:** each step names itself and its errno, in the response and once in the log, for example `pkg resume rust: could not recreate the dest tree: No space left on device`. The README no longer says a resume skips extraction: `cbs build` runs every phase again (#779).
+
 ### The TLS throttle never blocks a known client (#751)
 
 - **Before:** 20 failed handshakes in 60 s from one address blocked it for 5 minutes, whatever the failures were; a tool retrying through a restart, or a probe timing out mid-handshake, locked its own operator out of the API when it was most needed.

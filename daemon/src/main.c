@@ -30118,7 +30118,11 @@ static void handle_pkg_resume(int fd, const char *body, size_t body_len)
 	                         &chain_idx, &stdio_write_fd);
 	if (perr != PKG_OK) {
 		json_free(root);
-		respond_pkg_error(fd, perr);
+		/* #763: the step and its errno, when staging failed. */
+		if (perr == PKG_ERR_PERSIST_FAILED && pkg_resume_last_error()[0] != '\0')
+			respond_error(fd, 500, "Internal Server Error", pkg_resume_last_error());
+		else
+			respond_pkg_error(fd, perr);
 		return;
 	}
 	json_free(root);

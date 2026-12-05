@@ -14974,6 +14974,30 @@ int pkg_unpack_completed(int chain_idx, int exit_status, struct container_spec *
  * sequence exactly, with one extra registry_remove() first since this
  * name is a reuse, not a fresh one.
  */
+/*
+ * #763: why a resume's staging failed. Six steps used to return
+ * PKG_ERR_PERSIST_FAILED bare, so the site box's two refused resumes of
+ * rust (2026-11-27) answered "package operation failed" and logged
+ * nothing. Each step now names itself and its errno, captured at the
+ * failure, in the log and in the response (pkg_resume_last_error()).
+ */
+static char g_resume_err[256];
+
+const char *pkg_resume_last_error(void)
+{
+	return g_resume_err;
+}
+
+static enum pkg_error resume_step_failed(const char *name, const char *what)
+{
+	int e = errno;
+
+	snprintf(g_resume_err, sizeof(g_resume_err), "pkg resume %s: could not %s: %s", name, what,
+	         e != 0 ? strerror(e) : "no error reported");
+	logstore_write("cixd", "error", "%s", g_resume_err);
+	return PKG_ERR_PERSIST_FAILED;
+}
+
 enum pkg_error pkg_resume_build(const char *name, const char *image, const char *version,
                                  const char *extra_config_symbols, int keep_on_failure,
                                  struct container_spec *spec_out, int *out_chain_idx,
@@ -14985,6 +15009,7 @@ enum pkg_error pkg_resume_build(const char *name, const char *image, const char 
 	char dest_dir[PATH_MAX], recipe_dst[PATH_MAX], extra_dir[PATH_MAX];
 	int chain_idx;
 
+	g_resume_err[0] = '\0';
 	if (!pkg_name_is_valid(name))
 		return PKG_ERR_INVALID_NAME;
 	if (extra_config_symbols != NULL &&
@@ -15029,20 +15054,26 @@ enum pkg_error pkg_resume_build(const char *name, const char *image, const char 
 	snprintf(dest_dir, sizeof(dest_dir), "%s/%s", e->build_tree, PKG_DEST_REL_CBS);
 	snprintf(extra_dir, sizeof(extra_dir), "%s/build/extra", e->build_tree);
 
+	errno = 0;
 	if (copy_file_simple(recipe_path, recipe_dst) != 0)
-		return PKG_ERR_PERSIST_FAILED;
+		return resume_step_failed(name, "copy the recipe into the kept tree");
 	/* ADR-0251: staged wherever recipe.sh is, so the two cannot
 	 * disagree about whether the policy ran. */
+	errno = 0;
 	if (write_finalize_script(e->build_tree) != 0)
-		return PKG_ERR_PERSIST_FAILED;
+		return resume_step_failed(name, "write the finalize script");
+	errno = 0;
 	if (write_verbatim_list(e->build_tree, recipe_path) != 0)
-		return PKG_ERR_PERSIST_FAILED;
+		return resume_step_failed(name, "write the verbatim list");
+	errno = 0;
 	if (prepare_artifact_dir(e->build_tree) != 0)
-		return PKG_ERR_PERSIST_FAILED;
+		return resume_step_failed(name, "prepare the artifact directory");
+	errno = 0;
 	if (cix_btrfs_subvol_delete_or_rmtree(dest_dir) != 0)
-		return PKG_ERR_PERSIST_FAILED;
+		return resume_step_failed(name, "delete the previous dest tree");
+	errno = 0;
 	if (persist_mkdir_p(dest_dir) != 0)
-		return PKG_ERR_PERSIST_FAILED;
+		return resume_step_failed(name, "recreate the dest tree");
 	/* ADR-0367: an attempt that built and failed at install left its
 	 * unpacked artifact, and `cbs extract` refuses an existing
 	 * destination. A whole tree, so it leaves through ADR-0341's queue. */
@@ -15051,8 +15082,9 @@ enum pkg_error pkg_resume_build(const char *name, const char *image, const char 
 
 		snprintf(install_dir, sizeof(install_dir), "%s/%s", e->build_tree,
 		         PKG_INSTALL_TREE_REL);
+		errno = 0;
 		if (rootfs_discard(e->kept_build_container, install_dir, CONTAINER_ROOTFS_DIR) != 0)
-			return PKG_ERR_PERSIST_FAILED;
+			return resume_step_failed(name, "set the previous install tree aside");
 	}
 
 	e->kept_build_container[0] = '\0';
@@ -15114,8 +15146,9 @@ enum pkg_error pkg_resume_build(const char *name, const char *image, const char 
 	e->build_envp[1] = "PATH=/usr/bin:/bin";
 	e->build_envp[2] = "HOME=/build";
 	e->build_envp[3] = NULL;
+	errno = 0;
 	if (write_kmod_extra_config(extra_dir, extra_config_symbols) != 0)
-		return PKG_ERR_PERSIST_FAILED;
+		return resume_step_failed(name, "write the kernel config input");
 
 	g_chains[chain_idx].is_hostbuild = (strcmp(e->image, PKG_HOSTBUILD_IMAGE) == 0);
 	snprintf(g_chains[chain_idx].target_version, sizeof(g_chains[chain_idx].target_version), "%s",

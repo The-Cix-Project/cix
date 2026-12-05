@@ -1150,6 +1150,9 @@ enum pkg_error pkg_resume_build(const char *name, const char *image, const char 
                                  const char *extra_config_symbols, int keep_on_failure,
                                  struct container_spec *spec_out, int *out_chain_idx,
                                  int *out_stdio_write_fd);
+/* #763: the step a resume failed at and its errno, after
+ * pkg_resume_build() returned PKG_ERR_PERSIST_FAILED; "" otherwise. */
+const char *pkg_resume_last_error(void);
 
 /*
  * Called once the tracked fetch subprocess's pidfd fires (caller has
