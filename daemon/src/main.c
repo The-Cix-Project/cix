@@ -33987,48 +33987,44 @@ static int caller_is_owner(void)
 	       hostauth_list_contains(HOSTAUTH_LIST_OWNER_USERS, g_req_user);
 }
 
-/* ADR-0412: whether `volume` is mounted by an owner-only deployment's
- * container, read from that container's stored definition. */
+/* Whether a container body (a POST /containers body, as a definition or
+ * a deployment stores it) mounts `volume`. */
+static int body_mounts_volume(const char *body, size_t body_len, const char *volume)
+{
+	struct json_value *root = body != NULL ? json_parse(body, body_len) : NULL;
+	const struct json_value *jv = root != NULL ? json_object_get(root, "volumes") : NULL;
+	size_t k;
+	int hit = 0;
+
+	for (k = 0; jv != NULL && jv->type == JSON_ARRAY && k < jv->u.array.count && !hit; k++) {
+		const char *vn = json_as_string(json_object_get(jv->u.array.items[k], "name"));
+
+		hit = vn != NULL && strcmp(vn, volume) == 0;
+	}
+	json_free(root);
+	return hit;
+}
+
+/* ADR-0412: whether `volume` belongs to an owner-only deployment: mounted
+ * by its container's definition, or by the deployment's stored content,
+ * so its data stays protected before a first apply, after a container
+ * delete, and between a remove and an apply. */
 static int volume_is_owner_only(const char *volume)
 {
 	int n = hostauth_list_count(HOSTAUTH_LIST_OWNER_ONLY), i, hit = 0;
 
 	for (i = 0; i < n && !hit; i++) {
-		const struct container_def *def =
-		    containerdef_find(hostauth_list_at(HOSTAUTH_LIST_OWNER_ONLY, i));
-		struct json_value *root = def != NULL ? json_parse(def->body, def->body_len) : NULL;
-		const struct json_value *jv = root != NULL ? json_object_get(root, "volumes") : NULL;
-		size_t k;
+		const char *name = hostauth_list_at(HOSTAUTH_LIST_OWNER_ONLY, i);
+		const struct container_def *def = containerdef_find(name);
+		char *content = NULL;
+		size_t len = 0;
 
-		for (k = 0; jv != NULL && jv->type == JSON_ARRAY && k < jv->u.array.count && !hit; k++) {
-			const char *vn = json_as_string(json_object_get(jv->u.array.items[k], "name"));
-
-			hit = vn != NULL && strcmp(vn, volume) == 0;
-		}
-		json_free(root);
+		hit = def != NULL && body_mounts_volume(def->body, def->body_len, volume);
+		if (!hit && deployment_get(name, &content, &len) == PKG_OK)
+			hit = body_mounts_volume(content, len, volume);
+		free(content);
 	}
 	return hit;
-}
-
-/* ADR-0412: whether a JSON array of names differs from a list. An
- * absent key leaves the list unchanged, so it differs from nothing. */
-static int list_change_proposed(const struct json_value *root, enum hostauth_list list)
-{
-	const struct json_value *ja = json_object_get(root, hostauth_list_key(list));
-	size_t i;
-
-	if (ja == NULL)
-		return 0;
-	if (ja->type != JSON_ARRAY || (int)ja->u.array.count != hostauth_list_count(list))
-		return 1;
-	for (i = 0; i < ja->u.array.count; i++) {
-		const char *s = json_as_string(ja->u.array.items[i]);
-		const char *cur = hostauth_list_at(list, (int)i);
-
-		if (s == NULL || cur == NULL || strcmp(s, cur) != 0)
-			return 1;
-	}
-	return 0;
 }
 
 /*
@@ -34039,9 +34035,11 @@ static int list_change_proposed(const struct json_value *root, enum hostauth_lis
  * operation addressing one is refused, including reading its files or
  * opening its console, so a new operation is refused until it is named
  * here as a status read. So is a request that would create a container
- * or deployment by a marked name, or mount a marked volume elsewhere.
- * Once owner_users names anyone, only an owner changes owner_users or
- * owner_only.
+ * or deployment by a marked name, mount a marked volume elsewhere, or
+ * register or unregister a marked container as a DNS, DHCP, NTP or LDAP
+ * server. Once owner_users names anyone, only an owner changes the
+ * host-auth configuration (the owner lists and where logins are checked)
+ * or an owner's own account, so no other session can become an owner.
  *
  * Explicit requests only: the owner chose to let marked containers keep
  * following rolling packages and image recipes (2026-12-05).
@@ -34067,22 +34065,73 @@ static int owner_only_refuses(const struct api_route *route, char params[][APIRO
 	for (k = 0; k < (int)(sizeof(status_reads) / sizeof(status_reads[0])); k++)
 		is_read = is_read || strcmp(op, status_reads[k]) == 0;
 
-	/* The owner lists themselves, once there is an owner. */
-	if (strcmp(op, "putHostauthConfig") == 0) {
-		if (hostauth_list_count(HOSTAUTH_LIST_OWNER_USERS) == 0)
-			return 0;
-		root = body != NULL ? json_parse(body, body_len) : NULL;
-		refused = root != NULL && (list_change_proposed(root, HOSTAUTH_LIST_OWNER_USERS) ||
-		                           list_change_proposed(root, HOSTAUTH_LIST_OWNER_ONLY));
-		json_free(root);
-		if (refused)
+	/*
+	 * Once there is an owner, who the owner is stays the owner's: the
+	 * host-auth configuration (the owner lists, and the LDAP servers a
+	 * login is checked against), and each owner's own account (its
+	 * password, keys and app passwords, or a rename onto its name).
+	 */
+	if (hostauth_list_count(HOSTAUTH_LIST_OWNER_USERS) > 0) {
+		const char *owner_hit = NULL;
+
+		if (strcmp(op, "putHostauthConfig") == 0) {
 			snprintf(why, why_size,
-			         "owner_users and owner_only change only from an owner's login session "
-			         "(ADR-0412)");
-		return refused;
+			         "the host-auth configuration changes only from an owner's login session "
+			         "once owner_users names anyone (ADR-0412)");
+			return 1;
+		}
+		if (area != NULL && strcmp(area, "ldap") == 0 && route->n_segs >= 4 &&
+		    route->segs[2] != NULL && strcmp(route->segs[2], "users") == 0 &&
+		    route->segs[3] == NULL && strcmp(route->method, "GET") != 0 &&
+		    hostauth_list_contains(HOSTAUTH_LIST_OWNER_USERS, params[0]))
+			owner_hit = params[0];
+		if (owner_hit == NULL &&
+		    (strcmp(op, "createLdapUser") == 0 || strcmp(op, "updateLdapUser") == 0)) {
+			root = body != NULL ? json_parse(body, body_len) : NULL;
+			if (root != NULL &&
+			    hostauth_list_contains(HOSTAUTH_LIST_OWNER_USERS,
+			                           json_as_string(json_object_get(root, "name"))))
+				owner_hit = json_as_string(json_object_get(root, "name"));
+		}
+		if (owner_hit != NULL) {
+			snprintf(why, why_size,
+			         "%s is an owner; that account changes only from an owner's login session "
+			         "(ADR-0412)",
+			         owner_hit);
+			json_free(root);
+			return 1;
+		}
+		json_free(root);
+		root = NULL;
 	}
 	if (hostauth_list_count(HOSTAUTH_LIST_OWNER_ONLY) == 0 || area == NULL)
 		return 0;
+
+	/* A DNS, DHCP, NTP or LDAP server registration names its container,
+	 * in the path to end one or in the body to make one; cixd writes into
+	 * a registered container and restarts its services. */
+	if ((strcmp(area, "dhcp") == 0 || strcmp(area, "dns") == 0 || strcmp(area, "ntp") == 0 ||
+	     strcmp(area, "ldap") == 0) &&
+	    route->n_segs >= 3 && route->segs[2] != NULL &&
+	    (strcmp(route->segs[2], "servers") == 0 || strcmp(route->segs[2], "relays") == 0) &&
+	    strcmp(route->method, "GET") != 0) {
+		const char *c = NULL;
+
+		if (route->n_segs >= 4 && route->segs[3] == NULL) {
+			c = params[0];
+		} else {
+			root = body != NULL ? json_parse(body, body_len) : NULL;
+			c = root != NULL ? json_as_string(json_object_get(root, "container")) : NULL;
+		}
+		if (c != NULL && hostauth_list_contains(HOSTAUTH_LIST_OWNER_ONLY, c)) {
+			snprintf(why, why_size, "%s is owner-only; %s takes an owner's login session (ADR-0412)",
+			         c, op);
+			json_free(root);
+			return 1;
+		}
+		json_free(root);
+		root = NULL;
+	}
 
 	/* An operation addressing a marked deployment, container or volume. */
 	if (route->n_segs >= 3 && route->segs[2] == NULL && !is_read) {

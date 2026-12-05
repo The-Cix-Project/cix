@@ -887,7 +887,8 @@ paths:
                     an owner-only deployment; never an app password, and
                     never another admin. Optional: absent leaves the list as
                     it is. Once it names anyone, only an owner's login session
-                    changes owner_users or owner_only (403 otherwise).
+                    changes this configuration or an owner's own account (403
+                    otherwise).
                 owner_only:
                   title: Owner-only deployments
                   type: array

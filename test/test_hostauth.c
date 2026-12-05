@@ -2556,6 +2556,28 @@ int main(void)
 												ok = 0;
 											}
 											cix_response_free(&r);
+											snprintf(ubody, sizeof(ubody),
+											         "{\"primarygroup\":%d,\"uidnumber\":10001,\"password\":\"taken over\"}", agid);
+											memset(&r, 0, sizeof(r));
+											if (request_with_token(&client, "PUT", "/v1/ldap/users/root_admin", token2, ubody, &r) !=
+											        0 ||
+											    r.status != 403) {
+												fprintf(stderr, "FAIL: ADR-0412 another admin must not change an owner's account, "
+												                "expected 403, got %d\n",
+												        r.status);
+												ok = 0;
+											}
+											cix_response_free(&r);
+											memset(&r, 0, sizeof(r));
+											if (request_with_token(&client, "POST", "/v1/containers", token2,
+											                       "{\"name\":\"ownedsvc\",\"image\":\"base\"}", &r) != 0 ||
+											    r.status != 403) {
+												fprintf(stderr, "FAIL: ADR-0412 another admin must not create an owner-only "
+												                "container, expected 403, got %d\n",
+												        r.status);
+												ok = 0;
+											}
+											cix_response_free(&r);
 										}
 										st = basic_request("GET", "/v1/containers/ownedsvc/files?path=/etc/hostname",
 										                   "root_admin", admin_secret, NULL, body, sizeof(body));
