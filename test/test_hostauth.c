@@ -2420,6 +2420,73 @@ int main(void)
 										        st);
 										ok = 0;
 									}
+									/* An ordinary account into an admin group. */
+									snprintf(ubody, sizeof(ubody), "{\"secondary_groups\":[%d]}", agid);
+									st = basic_request("PUT", "/v1/ldap/users/plain_user", "root_admin", admin_secret, ubody,
+									                   body, sizeof(body));
+									if (st != 403) {
+										fprintf(stderr, "FAIL: ADR-0411 an app password must not add a member to an "
+										                "admin group, expected 403, got %d\n",
+										        st);
+										ok = 0;
+									}
+									/* An ordinary group onto the admin group's name (which carries its
+									 * permissions) or its gid. */
+									snprintf(ubody, sizeof(ubody), "{\"name\":\"%s\"}", admin_group);
+									st = basic_request("PUT", "/v1/ldap/groups/apppwgroup", "root_admin", admin_secret, ubody,
+									                   body, sizeof(body));
+									if (st != 403) {
+										fprintf(stderr, "FAIL: ADR-0411 an app password must not rename onto an admin "
+										                "group, expected 403, got %d\n",
+										        st);
+										ok = 0;
+									}
+									snprintf(ubody, sizeof(ubody), "{\"gidnumber\":%d}", agid);
+									st = basic_request("PUT", "/v1/ldap/groups/apppwgroup", "root_admin", admin_secret, ubody,
+									                   body, sizeof(body));
+									if (st != 403) {
+										fprintf(stderr, "FAIL: ADR-0411 an app password must not take an admin group's "
+										                "gid, expected 403, got %d\n",
+										        st);
+										ok = 0;
+									}
+									/* Permissions' own configuration. */
+									st = basic_request("PUT", "/v1/system/hostauth-config", "root_admin", admin_secret,
+									                   put_named, body, sizeof(body));
+									if (st != 403) {
+										fprintf(stderr, "FAIL: ADR-0411 an app password must not change the host-auth "
+										                "config, expected 403, got %d\n",
+										        st);
+										ok = 0;
+									}
+									/* The MCP gateway asks the same guard. */
+									memset(&r, 0, sizeof(r));
+									if (request_with_token(&client, "PUT", "/v1/system/mcp", token, "{\"enabled\":true}",
+									                       &r) != 0 ||
+									    r.status != 200) {
+										fprintf(stderr, "FAIL: ADR-0411 enabling MCP: %d\n", r.status);
+										ok = 0;
+									}
+									cix_response_free(&r);
+									st = basic_request("POST", "/v1/mcp", "root_admin", admin_secret,
+									                   "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\","
+									                   "\"params\":{\"name\":\"deleteLdapUser\",\"arguments\":"
+									                   "{\"name\":\"root_admin\"}}}",
+									                   body, sizeof(body));
+									if (st != 200 || strstr(body, "ADR-0411") == NULL) {
+										fprintf(stderr, "FAIL: ADR-0411 an MCP tool call must be refused by the guard: "
+										                "%d %.300s\n",
+										        st, body);
+										ok = 0;
+									}
+									memset(&r, 0, sizeof(r));
+									if (request_with_token(&client, "PUT", "/v1/system/mcp", token, "{\"enabled\":false}",
+									                       &r) != 0 ||
+									    r.status != 200) {
+										fprintf(stderr, "FAIL: ADR-0411 disabling MCP: %d\n", r.status);
+										ok = 0;
+									}
+									cix_response_free(&r);
 								} else {
 									fprintf(stderr, "FAIL: ADR-0411 admin group %s's gid\n",
 									        admin_group);

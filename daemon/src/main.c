@@ -33977,12 +33977,39 @@ static enum hostauth_authz request_authz(const struct http_request *req, const c
  * written.
  */
 /*
+ * ADR-0411: the permissions that can change who may do what. Besides
+ * identity:write itself, a restore (system:write) brings identities and
+ * permissions back from a bundle, and config apply (config:write) carries
+ * them, so a holder of any of the three can make itself an admin.
+ */
+static const char *const g_identity_power[] = {"identity:write", "system:write", "config:write"};
+
+static int user_has_identity_power(const char *user)
+{
+	int k;
+
+	for (k = 0; k < (int)(sizeof(g_identity_power) / sizeof(g_identity_power[0])); k++)
+		if (hostauth_user_has_permission(user, g_identity_power[k]))
+			return 1;
+	return 0;
+}
+
+static int group_has_identity_power(const char *group)
+{
+	int k;
+
+	for (k = 0; k < (int)(sizeof(g_identity_power) / sizeof(g_identity_power[0])); k++)
+		if (hostauth_group_grants(group, g_identity_power[k]))
+			return 1;
+	return 0;
+}
+
+/*
  * ADR-0411: what an app password may do with identity:write, which
  * ADR-0410 allows to named users. Only the account and group operations,
- * and never on a protected target: a group whose own grants include
- * identity:write (every admin group among them), a user who holds
- * identity:write, or a body that would make anyone a member of such a
- * group. Without this, an agent could take over the owner's account or
+ * and never on a protected target: a group that grants any of
+ * g_identity_power (every admin group among them), a user who holds
+ * one, or a body that would make anyone a member of such a group. Without this, an agent could take over the owner's account or
  * make one for itself that can (the lab session's report, 2026-12-05),
  * and the owner treats chat messages from his account as approvals.
  * Permissions, the host-auth configuration, LDAP servers and sessions
@@ -34017,17 +34044,18 @@ static int identity_app_password_refuses(const struct api_route *route,
 	}
 	is_user_op = strstr(op, "LdapUser") != NULL;
 	if (strcmp(op, "createLdapUser") != 0 && strcmp(op, "createLdapGroup") != 0) {
-		if (is_user_op && hostauth_user_has_permission(params[0], "identity:write")) {
+		if (is_user_op && user_has_identity_power(params[0])) {
 			snprintf(why, why_size,
-			         "%s holds identity:write; changing that account, its keys or its app "
-			         "passwords takes a login session (ADR-0411)",
+			         "%s can change who may do what (identity, system or config write); "
+			         "changing that account, its keys or its app passwords takes a login "
+			         "session (ADR-0411)",
 			         params[0]);
 			return 1;
 		}
-		if (!is_user_op && hostauth_group_grants(params[0], "identity:write")) {
+		if (!is_user_op && group_has_identity_power(params[0])) {
 			snprintf(why, why_size,
-			         "group %s grants identity:write; changing it takes a login session "
-			         "(ADR-0411)",
+			         "group %s grants identity, system or config write; changing it takes a "
+			         "login session (ADR-0411)",
 			         params[0]);
 			return 1;
 		}
@@ -34038,18 +34066,19 @@ static int identity_app_password_refuses(const struct api_route *route,
 		struct json_value *root = body != NULL ? json_parse(body, body_len) : NULL;
 		const char *nn = root != NULL ? json_as_string(json_object_get(root, "name")) : NULL;
 		const struct json_value *jg = root != NULL ? json_object_get(root, "gidnumber") : NULL;
+		/* Read as handle_ldap_group_update() reads it: any type, through
+		 * json_as_number(), so the guard judges the gid the handler uses. */
 		const struct ldap_group *g =
-		    jg != NULL && jg->type == JSON_NUMBER ? ldap_group_find_by_gid((int)json_as_number(jg))
-		                                          : NULL;
-		const char *hit = nn != NULL && hostauth_group_grants(nn, "identity:write") ? nn
-		                  : g != NULL && hostauth_group_grants(g->name, "identity:write")
+		    jg != NULL ? ldap_group_find_by_gid((int)json_as_number(jg)) : NULL;
+		const char *hit = nn != NULL && group_has_identity_power(nn) ? nn
+		                  : g != NULL && group_has_identity_power(g->name)
 		                      ? g->name
 		                      : NULL;
 
 		if (hit != NULL)
 			snprintf(why, why_size,
-			         "group %s grants identity:write; taking its name or gid takes a login "
-			         "session (ADR-0411)",
+			         "group %s grants identity, system or config write; taking its name or gid "
+			         "takes a login session (ADR-0411)",
 			         hit);
 		json_free(root);
 		if (hit != NULL)
@@ -34064,20 +34093,21 @@ static int identity_app_password_refuses(const struct api_route *route,
 		int gids[1 + LDAP_USER_MAX_SECONDARY_GROUPS], n = 0, refused = 0;
 		size_t i;
 
-		if (jp != NULL && jp->type == JSON_NUMBER)
-			gids[n++] = (int)json_as_number(jp);
+		/* Read exactly as parse_ldap_user_body() (api_ldap.c) reads them:
+		 * every value through json_as_number(), whatever its type, so the
+		 * guard judges the gids the handler will store. */
+		gids[n++] = (int)json_as_number(jp);
 		for (i = 0; js != NULL && js->type == JSON_ARRAY && i < js->u.array.count &&
 		            n < (int)(sizeof(gids) / sizeof(gids[0]));
 		     i++)
-			if (js->u.array.items[i]->type == JSON_NUMBER)
-				gids[n++] = (int)json_as_number(js->u.array.items[i]);
+			gids[n++] = (int)json_as_number(js->u.array.items[i]);
 		for (k = 0; k < n && !refused; k++) {
 			const struct ldap_group *g = ldap_group_find_by_gid(gids[k]);
 
-			if (g != NULL && hostauth_group_grants(g->name, "identity:write")) {
+			if (g != NULL && group_has_identity_power(g->name)) {
 				snprintf(why, why_size,
-				         "group %s grants identity:write; making a member of it takes a login "
-				         "session (ADR-0411)",
+				         "group %s grants identity, system or config write; making a member of it "
+				         "takes a login session (ADR-0411)",
 				         g->name);
 				refused = 1;
 			}

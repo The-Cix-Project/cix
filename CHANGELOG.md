@@ -10,7 +10,7 @@ All notable changes to this project are recorded here, **newest first**. Format 
 ### An app password never writes an identity that can write identities
 
 - **Before:** an app password named in `app_password_identity_writers` (ADR-0410) could change any account or group, including an admin's SSH key or app passwords, an admin group's members, what a group grants and the list itself, so an agent holding one could take over the owner's account.
-- **Now:** an app password never changes an account that holds `identity:write`, a group that grants it, or a membership of one, and never changes permissions or the host-auth configuration; those take a login session and answer `403` naming the identity ([ADR-0411](docs/adr/0411-an-app-password-never-writes-an-identity-that-can-write-identities.md), the owner's choice of 2026-12-05). Ordinary accounts and groups stay the named user's to manage. One decision, `identity_app_password_refuses()`, asked by `dispatch()` and by the MCP gateway's `api_run()`.
+- **Now:** an app password never changes an account that holds `identity:write`, `system:write` or `config:write`, a group that grants one, or a membership of one, and never changes permissions or the host-auth configuration; those take a login session and answer `403` naming the identity ([ADR-0411](docs/adr/0411-an-app-password-never-writes-an-identity-that-can-write-identities.md), the owner's choice of 2026-12-05). Ordinary accounts and groups stay the named user's to manage. One decision, `identity_app_password_refuses()`, asked by `dispatch()` and by the MCP gateway's `api_run()`.
 
 ### A named user's app passwords may write identities (the lab agent)
 

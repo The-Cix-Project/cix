@@ -12,13 +12,13 @@ On 2026-12-05 the owner decided that chat messages from his own account count as
 
 ## Decision
 
-**An app password may write only ordinary identities. It never changes an account that holds `identity:write`, a group that grants it, or a membership of such a group, and it never changes permissions, the host-auth configuration or anything else under `identity:write` but accounts and groups.** A login session is not limited.
+**An app password may write only ordinary identities. It never changes a protected account, a protected group, or a membership of a protected group, and it never changes permissions, the host-auth configuration or anything else under `identity:write` but accounts and groups.** A login session is not limited.
 
-- **Protected means holding `identity:write`.** Every admin group grants every permission (ADR-0369), so every admin and admin group is protected. So is an agent group given the word, and lab's own account: the guard does not let any holder of the power change another holder's account.
+- **Protected means holding `identity:write`, `system:write` or `config:write`.** Each can change who may do what: `identity:write` directly, a restore (`system:write`) by bringing identities and permissions back from a bundle, and config apply (`config:write`) by carrying them. Every admin group grants every permission (ADR-0369), so every admin and admin group is protected. So is an agent group given one of the words, and lab's own account: the guard does not let any holder of the power change another holder's account.
 - **What it refuses, by operation:**
-  - a user's update, delete or app passwords, when that user holds `identity:write`;
-  - a group's update or delete, when that group grants it;
-  - a user create or update whose `primarygroup` or `secondary_groups` names a group that grants it;
+  - a user's update, delete or app passwords, when that user is protected;
+  - a group's update or delete, when that group is protected;
+  - a user create or update whose `primarygroup` or `secondary_groups` names a protected group;
   - a group create or update whose `name` or `gidnumber` is a protected group's;
   - every other `identity:write` operation: permissions, the host-auth configuration, LDAP servers, sessions.
 - **One decision, `identity_app_password_refuses()`**, asked where an operation runs for a caller: `dispatch()` after `authorize_route()`, and `api_run()` for an MCP tool call. It is not a check in a handler. A refusal is a 403 naming the protected identity, and is audited.
@@ -26,9 +26,9 @@ On 2026-12-05 the owner decided that chat messages from his own account count as
 
 ## Consequences
 
-- An admin's account, keys and app passwords change only from a login session, so a chat message from the owner's account was sent by someone holding his password or a session he opened.
+- An admin's account, keys and app passwords change only from a login session. Whether a chat message from the owner's account can be sent by anyone else is a property of the chat service, which this guard does not decide.
 - Lab still creates, changes and removes ordinary site accounts and their app passwords, and manages ordinary groups.
-- An agent with ADR-0410's exemption cannot make a new holder of `identity:write`, so the set of holders changes only from a session.
+- An agent with ADR-0410's exemption cannot make a new holder of any of the three words, so the set of holders changes only from a session.
 
 ## Alternatives
 
