@@ -140,6 +140,9 @@ void hostauth_write_config_json(struct json_writer *w);
  *       alone may change an owner-only deployment, or either owner list.
  *   HOSTAUTH_LIST_OWNER_ONLY   ADR-0412: owner-only deployments, by name,
  *       which is also their container's name (ADR-0151).
+ *   HOSTAUTH_LIST_PROTECTED_GROUPS  ADR-0413: groups an app password may
+ *       not change or add members to, nor change a member of, beyond the
+ *       ones ADR-0411 protects by their permissions.
  */
 #define HOSTAUTH_NAME_LIST_MAX 8
 #define HOSTAUTH_LIST_NAME_LEN 64
@@ -147,6 +150,7 @@ enum hostauth_list {
 	HOSTAUTH_LIST_APP_PW_IDENTITY_WRITERS = 0,
 	HOSTAUTH_LIST_OWNER_USERS,
 	HOSTAUTH_LIST_OWNER_ONLY,
+	HOSTAUTH_LIST_PROTECTED_GROUPS,
 	HOSTAUTH_LIST_COUNT
 };
 /* The list's JSON key, and the longest name it accepts (+1). */

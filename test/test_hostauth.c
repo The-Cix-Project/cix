@@ -2596,8 +2596,47 @@ int main(void)
 											ok = 0;
 										}
 										cix_response_free(&r);
+										/* ADR-0413: a group the owner lists in protected_groups takes a login
+										 * session to join, though it grants no identity, system or config write. */
+										memset(&r, 0, sizeof(r));
+										if (request_with_token(&client, "POST", "/v1/ldap/groups", token,
+										                       "{\"name\":\"guarded\",\"gidnumber\":7810}", &r) != 0 ||
+										    r.status != 201) {
+											fprintf(stderr, "FAIL: ADR-0413 creating the guarded group: %d\n", r.status);
+											ok = 0;
+										}
+										cix_response_free(&r);
+										snprintf(put_owner, sizeof(put_owner),
+										         "%.*s,\"owner_users\":[\"root_admin\"],\"owner_only\":[\"ownedsvc\"],"
+										         "\"protected_groups\":[\"guarded\"]}",
+										         (int)(pl - 1), put_named);
+										memset(&r, 0, sizeof(r));
+										if (request_with_token(&client, "PUT", "/v1/system/hostauth-config", token, put_owner, &r) !=
+										        0 ||
+										    r.status != 200 || r.body == NULL ||
+										    strstr(r.body, "\"protected_groups\":[\"guarded\"]") == NULL) {
+											fprintf(stderr, "FAIL: ADR-0413 listing the guarded group: %d\n", r.status);
+											ok = 0;
+										}
+										cix_response_free(&r);
+										st = basic_request("POST", "/v1/ldap/users", "root_admin", admin_secret,
+										                   "{\"name\":\"joiner\",\"primarygroup\":7810}", body, sizeof(body));
+										if (st != 403) {
+											fprintf(stderr, "FAIL: ADR-0413 an app password must not add a member to a protected "
+											                "group, expected 403, got %d\n",
+											        st);
+											ok = 0;
+										}
+										st = basic_request("DELETE", "/v1/ldap/groups/guarded", "root_admin", admin_secret, NULL, body,
+										                   sizeof(body));
+										if (st != 403) {
+											fprintf(stderr, "FAIL: ADR-0413 an app password must not delete a protected group, "
+											                "expected 403, got %d\n",
+											        st);
+											ok = 0;
+										}
 										/* Clear the lists and the second admin, as the owner. */
-										snprintf(put_owner, sizeof(put_owner), "%.*s,\"owner_users\":[],\"owner_only\":[]}",
+										snprintf(put_owner, sizeof(put_owner), "%.*s,\"owner_users\":[],\"owner_only\":[],\"protected_groups\":[]}",
 										         (int)(pl - 1), put_named);
 										memset(&r, 0, sizeof(r));
 										if (request_with_token(&client, "PUT", "/v1/system/hostauth-config", token, put_owner,
@@ -2612,6 +2651,13 @@ int main(void)
 										                       &r) != 0 ||
 										    r.status >= 300) {
 											fprintf(stderr, "FAIL: ADR-0412 removing the second admin: %d\n", r.status);
+											ok = 0;
+										}
+										cix_response_free(&r);
+										memset(&r, 0, sizeof(r));
+										if (request_with_token(&client, "DELETE", "/v1/ldap/groups/guarded", token, NULL, &r) != 0 ||
+										    r.status >= 300) {
+											fprintf(stderr, "FAIL: ADR-0413 removing the guarded group: %d\n", r.status);
 											ok = 0;
 										}
 										cix_response_free(&r);

@@ -908,6 +908,8 @@ static const struct {
 	[HOSTAUTH_LIST_OWNER_USERS] = {"owner_users", HOSTAUTH_USERNAME_MAX, "owner(s) (ADR-0412)"},
 	[HOSTAUTH_LIST_OWNER_ONLY] = {"owner_only", HOSTAUTH_LIST_NAME_LEN,
 	                              "owner-only deployment(s) (ADR-0412)"},
+	[HOSTAUTH_LIST_PROTECTED_GROUPS] = {"protected_groups", HOSTAUTH_GROUP_NAME_MAX,
+	                                    "protected group(s) (ADR-0413)"},
 };
 
 const char *hostauth_list_key(enum hostauth_list list)

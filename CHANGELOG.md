@@ -6,7 +6,10 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### An owner-listed group is protected from app passwords
 
+- **Before:** ADR-0411 protected only groups granting identity, system or config write, so a named app password could add accounts to `agents-full`, `cix-operators` or `cix-agents`.
+- **Now:** `protected_groups` in `PUT /v1/system/hostauth-config` lists further groups an app password may not change or join, nor change a member of (`403`), set by the owner ([ADR-0413](docs/adr/0413-an-owner-listed-group-is-protected-like-an-identity-writing-one.md), the owner's choice of 2026-12-05).
 
 ### An owner-only deployment changes only from an owner's session
 

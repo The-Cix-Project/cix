@@ -909,6 +909,19 @@ paths:
                     refused too. A marked container still follows rolling
                     packages and image recipes, by the owner's choice.
                     Optional: absent leaves the list as it is.
+                protected_groups:
+                  title: Protected groups
+                  type: array
+                  maxItems: 8
+                  items:
+                    type: string
+                    pattern: "^[A-Za-z0-9_\\-]{1,31}$"
+                  description: >
+                    ADR-0413. Groups an app password may not change, delete,
+                    rename onto or add a member to, nor change a member of
+                    (403), as ADR-0411 already has it for groups granting
+                    identity:write, system:write or config:write. Optional:
+                    absent leaves the list as it is.
       responses:
         "200":
           description: Updated
@@ -20368,6 +20381,13 @@ components:
             ADR-0412: owner-only deployments, by name (also their
             container's). Anyone but an owner's login session may only read
             their status.
+        protected_groups:
+          type: array
+          items:
+            type: string
+          description: >
+            ADR-0413: groups protected from app passwords like those
+            granting identity, system or config write, with their members.
         ldap_port:
           type: integer
         ldap_tls:

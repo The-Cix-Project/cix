@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted on 2026-12-05 by the owner, answering directly in the platform session (*"Build the guard, no suspension"*), over suspending ADR-0410 until it ships and over revoking ADR-0410. It narrows [ADR-0410](0410-a-named-users-app-passwords-may-write-identities.md), which stays in force for every other identity write.
+Accepted on 2026-12-05 by the owner, answering directly in the platform session (*"Build the guard, no suspension"*), over suspending ADR-0410 until it ships and over revoking ADR-0410. It narrows [ADR-0410](0410-a-named-users-app-passwords-may-write-identities.md), which stays in force for every other identity write. Widened on 2026-12-05 by [ADR-0413](0413-an-owner-listed-group-is-protected-like-an-identity-writing-one.md): a group the owner lists in `protected_groups` is protected too.
 
 ## Context
 

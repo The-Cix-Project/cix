@@ -34183,22 +34183,31 @@ static int owner_only_refuses(const struct api_route *route, char params[][APIRO
  */
 static const char *const g_identity_power[] = {"identity:write", "system:write", "config:write"};
 
-static int user_has_identity_power(const char *user)
+/* A protected group grants one of g_identity_power (ADR-0411) or is in
+ * the owner's protected_groups list (ADR-0413). */
+static int group_is_protected(const char *group)
 {
 	int k;
 
+	if (hostauth_list_contains(HOSTAUTH_LIST_PROTECTED_GROUPS, group))
+		return 1;
 	for (k = 0; k < (int)(sizeof(g_identity_power) / sizeof(g_identity_power[0])); k++)
-		if (hostauth_user_has_permission(user, g_identity_power[k]))
+		if (hostauth_group_grants(group, g_identity_power[k]))
 			return 1;
 	return 0;
 }
 
-static int group_has_identity_power(const char *group)
+/* A protected user holds one of g_identity_power or is a member of a
+ * listed protected group. */
+static int user_is_protected(const char *user)
 {
-	int k;
+	int k, n = hostauth_list_count(HOSTAUTH_LIST_PROTECTED_GROUPS);
 
 	for (k = 0; k < (int)(sizeof(g_identity_power) / sizeof(g_identity_power[0])); k++)
-		if (hostauth_group_grants(group, g_identity_power[k]))
+		if (hostauth_user_has_permission(user, g_identity_power[k]))
+			return 1;
+	for (k = 0; k < n; k++)
+		if (ldap_user_is_in_group(user, hostauth_list_at(HOSTAUTH_LIST_PROTECTED_GROUPS, k)))
 			return 1;
 	return 0;
 }
@@ -34243,17 +34252,17 @@ static int identity_app_password_refuses(const struct api_route *route,
 	}
 	is_user_op = strstr(op, "LdapUser") != NULL;
 	if (strcmp(op, "createLdapUser") != 0 && strcmp(op, "createLdapGroup") != 0) {
-		if (is_user_op && user_has_identity_power(params[0])) {
+		if (is_user_op && user_is_protected(params[0])) {
 			snprintf(why, why_size,
-			         "%s can change who may do what (identity, system or config write); "
+			         "%s is a protected account (ADR-0411, ADR-0413); "
 			         "changing that account, its keys or its app passwords takes a login "
 			         "session (ADR-0411)",
 			         params[0]);
 			return 1;
 		}
-		if (!is_user_op && group_has_identity_power(params[0])) {
+		if (!is_user_op && group_is_protected(params[0])) {
 			snprintf(why, why_size,
-			         "group %s grants identity, system or config write; changing it takes a "
+			         "group %s is protected (ADR-0411, ADR-0413); changing it takes a "
 			         "login session (ADR-0411)",
 			         params[0]);
 			return 1;
@@ -34269,14 +34278,14 @@ static int identity_app_password_refuses(const struct api_route *route,
 		 * json_as_number(), so the guard judges the gid the handler uses. */
 		const struct ldap_group *g =
 		    jg != NULL ? ldap_group_find_by_gid((int)json_as_number(jg)) : NULL;
-		const char *hit = nn != NULL && group_has_identity_power(nn) ? nn
-		                  : g != NULL && group_has_identity_power(g->name)
+		const char *hit = nn != NULL && group_is_protected(nn) ? nn
+		                  : g != NULL && group_is_protected(g->name)
 		                      ? g->name
 		                      : NULL;
 
 		if (hit != NULL)
 			snprintf(why, why_size,
-			         "group %s grants identity, system or config write; taking its name or gid "
+			         "group %s is protected (ADR-0411, ADR-0413); taking its name or gid "
 			         "takes a login session (ADR-0411)",
 			         hit);
 		json_free(root);
@@ -34303,9 +34312,9 @@ static int identity_app_password_refuses(const struct api_route *route,
 		for (k = 0; k < n && !refused; k++) {
 			const struct ldap_group *g = ldap_group_find_by_gid(gids[k]);
 
-			if (g != NULL && group_has_identity_power(g->name)) {
+			if (g != NULL && group_is_protected(g->name)) {
 				snprintf(why, why_size,
-				         "group %s grants identity, system or config write; making a member of it "
+				         "group %s is protected (ADR-0411, ADR-0413); making a member of it "
 				         "takes a login session (ADR-0411)",
 				         g->name);
 				refused = 1;
