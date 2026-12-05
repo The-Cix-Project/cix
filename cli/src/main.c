@@ -10426,19 +10426,18 @@ static int cmd_hostauth_config_show(const struct cix_client *c, int json_mode)
 	return emit(&r, json_mode, fmt_hostauth_config);
 }
 
-/* The host-auth configuration's name lists and their flags: --FLAG=NAME
- * adds one, --CLEAR sends an empty list. */
+/* The host-auth configuration's name lists and their flags. */
 #define HOSTAUTH_CLI_LISTS 4
 static const struct {
-	const char *flag;  /* --FLAG=NAME adds one */
-	const char *clear; /* --CLEAR sends an empty list */
+	const char *flag;  /* adds one name: flag immediately followed by it */
+	const char *clear; /* sends an empty list */
 	const char *key;
 } g_hostauth_cli_lists[HOSTAUTH_CLI_LISTS] = {
-	{"app-password-identity-writer", "no-app-password-identity-writers",
-	 "app_password_identity_writers"},                             /* ADR-0410 */
-	{"owner-user", "no-owner-users", "owner_users"},               /* ADR-0412 */
-	{"owner-only", "no-owner-only", "owner_only"},                 /* ADR-0412 */
-	{"protected-group", "no-protected-groups", "protected_groups"}, /* ADR-0413 */
+	{"--app-password-identity-writer=", "--no-app-password-identity-writers",
+	 "app_password_identity_writers"},                                   /* ADR-0410 */
+	{"--owner-user=", "--no-owner-users", "owner_users"},                 /* ADR-0412 */
+	{"--owner-only=", "--no-owner-only", "owner_only"},                   /* ADR-0412 */
+	{"--protected-group=", "--no-protected-groups", "protected_groups"}, /* ADR-0413 */
 };
 
 static int cmd_hostauth_config_set(const struct cix_client *c, int json_mode, int argc, char **argv)
@@ -10489,25 +10488,23 @@ static int cmd_hostauth_config_set(const struct cix_client *c, int json_mode, in
 		} else if (strncmp(argv[i], "--ldap-base-dn=", 15) == 0) {
 			ldap_base_dn = argv[i] + 15;
 		} else {
-			/* The name lists: --FLAG=NAME repeats, --CLEAR empties. */
+			/* The name lists: a flag repeats, its clearing form empties. */
 			int l, matched = 0;
 
 			for (l = 0; l < HOSTAUTH_CLI_LISTS && !matched; l++) {
 				const char *flag = g_hostauth_cli_lists[l].flag;
 				size_t fl = strlen(flag);
 
-				if (strncmp(argv[i], "--", 2) == 0 && strncmp(argv[i] + 2, flag, fl) == 0 &&
-				    argv[i][2 + fl] == '=') {
+				if (strncmp(argv[i], flag, fl) == 0) {
 					if (list_counts[l] < 0)
 						list_counts[l] = 0;
 					if (list_counts[l] >= 8) {
-						fprintf(stderr, "cixctl: too many --%s= flags (max 8)\n", flag);
+						fprintf(stderr, "cixctl: too many %s flags (max 8)\n", flag);
 						return 2;
 					}
-					list_names[l][list_counts[l]++] = argv[i] + 3 + fl;
+					list_names[l][list_counts[l]++] = argv[i] + fl;
 					matched = 1;
-				} else if (strncmp(argv[i], "--", 2) == 0 &&
-				           strcmp(argv[i] + 2, g_hostauth_cli_lists[l].clear) == 0) {
+				} else if (strcmp(argv[i], g_hostauth_cli_lists[l].clear) == 0) {
 					list_counts[l] = 0;
 					matched = 1;
 				}

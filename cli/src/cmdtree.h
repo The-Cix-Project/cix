@@ -288,6 +288,14 @@ static const char *const n_hostauth_config_set_flags[] = {
 	"--ldap-server=",
 	"--ldap-tls",
 	"--no-ldap-tls",
+	"--app-password-identity-writer=",
+	"--no-app-password-identity-writers",
+	"--owner-user=",
+	"--no-owner-users",
+	"--owner-only=",
+	"--no-owner-only",
+	"--protected-group=",
+	"--no-protected-groups",
 	NULL
 };
 
@@ -927,6 +935,7 @@ static const char *const n_container_run_flags[] = {
 	"--ip-forward",
 	"--ksm",
 	"--ldap-allow-group=",
+	"--ldap-deny-group=",
 	"--ldap-client",
 	"--ldap-group=",
 	"--ldap-provision",
@@ -1223,6 +1232,10 @@ static const char *const n_ldap_config_set_flags[] = {
 	"--server-tls-port=",
 	"--start-gid=",
 	"--start-uid=",
+	"--login-allow-group=",
+	"--login-deny-group=",
+	"--no-login-allow-groups",
+	"--no-login-deny-groups",
 	NULL
 };
 
