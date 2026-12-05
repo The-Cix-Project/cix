@@ -40782,8 +40782,28 @@ static int client_conn_advance_handshake(struct conn *cc)
 		cix_epoll_ctl(g_epfd, EPOLL_CTL_MOD, cc->fd, &ev);
 		return 0;
 	}
-	log_tls_error("https handshake failed", cc->peer_ip, connthrottle_should_log_failure(cc->peer_ip));
-	connthrottle_record_failure(cc->peer_ip);
+	{
+		/*
+		 * #751: only a handshake the client got wrong counts towards a
+		 * block: a protocol error, or an alert such as an untrusting
+		 * client's. A peer that closed or vanished mid-handshake is a
+		 * probe timing out or a client retrying through a restart, and
+		 * was what blocked a legitimate tool for 5 minutes on the site
+		 * box (2026-11-26). OpenSSL 3 reports that close as
+		 * SSL_ERROR_SSL with reason SSL_R_UNEXPECTED_EOF_WHILE_READING
+		 * (SSL_OP_IGNORE_UNEXPECTED_EOF is not set), so the reason is
+		 * read here, before log_tls_error() empties the error queue.
+		 */
+		unsigned long first = ERR_peek_error();
+		int peer_closed = err == SSL_ERROR_SYSCALL || err == SSL_ERROR_ZERO_RETURN ||
+		                  (err == SSL_ERROR_SSL && ERR_GET_LIB(first) == ERR_LIB_SSL &&
+		                   ERR_GET_REASON(first) == SSL_R_UNEXPECTED_EOF_WHILE_READING);
+
+		log_tls_error("https handshake failed", cc->peer_ip,
+		              connthrottle_should_log_failure(cc->peer_ip));
+		if (!peer_closed)
+			connthrottle_record_failure(cc->peer_ip);
+	}
 	return -1;
 }
 

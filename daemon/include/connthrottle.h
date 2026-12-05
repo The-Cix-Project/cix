@@ -25,6 +25,9 @@
 
 #define CONNTHROTTLE_MAX_ENTRIES 256
 #define CONNTHROTTLE_IP_MAX 16 /* "255.255.255.255" + NUL */
+/* #751: how long after completing a handshake an address is trusted:
+ * its failed handshakes are logged and never counted towards a block. */
+#define CONNTHROTTLE_TRUST_SECONDS 3600
 
 struct throttle_config {
 	int enabled;
@@ -82,7 +85,10 @@ int connthrottle_should_block(const char *ip);
  * Records a failed TLS handshake from ip -- starts (or continues) that
  * IP's rolling failure window; once threshold is reached within
  * window_seconds, the IP is blocked for block_seconds from the moment
- * threshold was reached. A no-op when throttling is disabled. When the
+ * threshold was reached. A no-op when throttling is disabled, or (#751)
+ * when ip completed a handshake or a well-formed request within
+ * CONNTHROTTLE_TRUST_SECONDS: a known client's failures during a restart
+ * or a switch are logged, never counted. When the
  * tracking table is full and ip isn't already in it, the attempt is
  * silently not tracked (a real, accepted limit -- 256 simultaneously
  * distinct failing sources is already an extreme case, and evicting an
@@ -125,8 +131,9 @@ int connthrottle_should_log_failure(const char *ip);
  * source's HTTPS block outlive proof it's behaving normally just
  * because that proof happened to arrive over the other listener. A
  * client that had a handful of transient failures and then behaved
- * normally shouldn't stay one failure away from a block. No-op if ip
- * isn't tracked.
+ * normally shouldn't stay one failure away from a block. #751: the entry
+ * is created if need be and the time recorded, which starts the address's
+ * trust window. A full table fails open: nothing is recorded.
  */
 void connthrottle_record_success(const char *ip);
 

@@ -13,6 +13,8 @@ struct throttle_entry {
 	time_t window_start;
 	time_t blocked_until; /* 0 = not currently blocked */
 	time_t last_logged;   /* 0 = never logged yet -- connthrottle_should_log_failure() */
+	/* #751: when this address last completed a handshake; 0 = never. */
+	time_t last_success;
 	/* #547: the authentication class -- failed credential checks,
 	 * counted apart from TLS handshakes and never cleared by a merely
 	 * well-formed request (connthrottle.h). */
@@ -180,6 +182,7 @@ static struct throttle_entry *get_or_create_entry(const char *ip, time_t now)
 	e->window_start = now;
 	e->blocked_until = 0;
 	e->last_logged = 0;
+	e->last_success = 0;
 	e->auth_fail_count = 0;
 	e->auth_window_start = now;
 	e->auth_blocked_until = 0;
@@ -237,6 +240,13 @@ void connthrottle_record_failure(const char *ip)
 	if (e == NULL)
 		return;
 
+	/* #751: an address that completed a handshake within the last
+	 * CONNTHROTTLE_TRUST_SECONDS is a client this daemon knows; its
+	 * failures (a restart, a switch, a path blip) are logged and never
+	 * counted towards a block. */
+	if (e->last_success != 0 && now - e->last_success < CONNTHROTTLE_TRUST_SECONDS)
+		return;
+
 	/* Outside the rolling window -- start counting fresh rather than
 	 * accumulating failures across unrelated incidents. */
 	if (now - e->window_start > g_config.window_seconds) {
@@ -265,12 +275,17 @@ int connthrottle_should_log_failure(const char *ip)
 
 void connthrottle_record_success(const char *ip)
 {
-	struct throttle_entry *e = find_entry(ip);
+	time_t now = time(NULL);
+	/* #751: created, not only found, so the success is remembered for
+	 * an address that has never failed. A full table fails open here
+	 * as everywhere else (connthrottle.h). */
+	struct throttle_entry *e = get_or_create_entry(ip, now);
 
 	if (e == NULL)
 		return;
 	e->fail_count = 0;
 	e->blocked_until = 0;
+	e->last_success = now;
 }
 
 /*

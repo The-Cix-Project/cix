@@ -52,6 +52,9 @@ extern char **environ;
 #define STR(x) #x
 #define TOSTR(x) STR(x)
 #define ATTACKER_IP "127.0.0.2"
+/* #751: a known client, and a peer that only connects and closes. */
+#define KNOWN_IP "127.0.0.3"
+#define CLOSER_IP "127.0.0.4"
 
 static char g_data_dir[PATH_MAX];
 
@@ -544,6 +547,39 @@ int main(void)
 			}
 		}
 		cix_response_free(&r);
+	}
+
+	/* 12. #751: an address that completed a clean request within the last
+	 * hour is known, and its failed handshakes are never counted towards a
+	 * block (a restart or a switch fails many of a legitimate client's).
+	 * And a peer that only connects and closes mid-handshake is not a
+	 * failure at all, even from an unknown address. */
+	if (ok) {
+		int k;
+
+		if (!can_reach_health(KNOWN_IP)) {
+			fprintf(stderr, "FAIL: #751 the known address's clean request should succeed\n");
+			ok = 0;
+		}
+		for (k = 0; k < 6; k++)
+			trigger_one_handshake_failure(KNOWN_IP);
+		if (ok && !attacker_reaches_https_layer(KNOWN_IP)) {
+			fprintf(stderr, "FAIL: #751 a known address must not be blocked by its failed "
+			                "handshakes\n");
+			ok = 0;
+		}
+		for (k = 0; k < 6; k++) {
+			int fd = connect_from(CLOSER_IP, HTTPS_PORT);
+
+			if (fd >= 0)
+				close(fd);
+			usleep(150000);
+		}
+		if (ok && !attacker_reaches_https_layer(CLOSER_IP)) {
+			fprintf(stderr, "FAIL: #751 a peer closing mid-handshake must not count as a "
+			                "failure\n");
+			ok = 0;
+		}
 	}
 
 	/* 11. enabled=false genuinely disables enforcement -- flood well

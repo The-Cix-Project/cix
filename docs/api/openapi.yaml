@@ -25912,7 +25912,12 @@ components:
           description: Default true.
         threshold:
           type: integer
-          description: Default 20. Failures within window_seconds before a source is blocked.
+          description: >
+            Default 20. Failures within window_seconds before a source is
+            blocked. Only a handshake the client got wrong counts, not a peer
+            that closes mid-handshake, and an address that completed a
+            handshake or a well-formed request in the last hour is never
+            counted (#751).
         window_seconds:
           type: integer
           description: Default 60. The rolling window threshold is counted over.

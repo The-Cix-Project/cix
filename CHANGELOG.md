@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### The TLS throttle never blocks a known client (#751)
+
+- **Before:** 20 failed handshakes in 60 s from one address blocked it for 5 minutes, whatever the failures were; a tool retrying through a restart, or a probe timing out mid-handshake, locked its own operator out of the API when it was most needed.
+- **Now:** an address that completed a handshake or a well-formed request in the last hour is never counted towards a block, only logged; and a peer that closes or vanishes mid-handshake is not a failure at all (OpenSSL 3's unexpected-EOF reason included). A handshake the client got wrong still counts, so an untrusting or garbage flood from an unknown address is still blocked (the owner's choice of 2026-12-05).
+
 ### An apply waits for its deployment's commit (#781)
 
 - **Before:** applying a deployment while its own commit was still running rendered the content stored before the commit; on the site box a container restarted with the new secrets and the old files, and nothing said so.
