@@ -434,6 +434,10 @@ enum pkg_error {
 	PKG_ERR_OUTPUT_STRANDED
 };
 
+/* ADR-0416: discards pending build trees an earlier process left; once per
+ * start, after the rootfs discard sweep. */
+void pkg_pending_sweep(void);
+
 /*
  * pkg_dir is the root of pkg.c's own on-disk layout (recipes/,
  * sources/); installed_state_path is the persisted installed-package

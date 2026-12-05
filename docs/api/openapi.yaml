@@ -14845,7 +14845,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: The original build's own chain slot has since been reclaimed by a different, unrelated job -- retry once it finishes
+          description: >-
+            The original build's own chain slot has since been reclaimed by a
+            different, unrelated job -- retry once it finishes. Or (ADR-0416) the
+            package needs a runtime dependency that is neither installed in the
+            image nor kept from its install with this build (a daemon restart
+            discards that): install the package again; the message names it.
           content:
             application/json:
               schema:

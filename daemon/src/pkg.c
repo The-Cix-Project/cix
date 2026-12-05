@@ -467,6 +467,9 @@ static void pkg_job_set_state(struct pkg_entry *e, enum pkg_state s)
  * reads as "not built against it", which the hold would trust.
  */
 #define PKG_BUILT_AGAINST_MAX 1024
+/* ADR-0416: a pending member's build tree, in CONTAINER_ROOTFS_DIR:
+ * "<prefix><slot>-<k>". A daemon start discards every one it finds. */
+#define PKG_PENDING_TREE_PREFIX "__pkgpending-"
 #define PKG_BUILT_AGAINST_KEY "built_against"
 
 struct pkg_recipe {
@@ -895,6 +898,29 @@ static char g_artifacts_dir[PATH_MAX];
  * nothing across an event-loop turn and the flag is gone.
  */
 
+/*
+ * ADR-0416 (#752): one member of a chain that has built and waits for
+ * the chain's one production. tree is its whole build tree, renamed
+ * aside from the slot (its install tree is tree/PKG_INSTALL_TREE_REL);
+ * the rest is what the member's own production needs and its slot no
+ * longer holds once the next member starts: what it was installed at
+ * before, whether it is an upgrade, its recipe's `replaces`, and the
+ * ABI record its build was composed against (ADR-0373).
+ */
+struct chain_pending {
+	struct pkg_entry *e;
+	char tree[PATH_MAX];
+	char prev_version[PKG_VERSION_MAX];
+	char prev_depends[PKG_DEPENDS_MAX];
+	int is_upgrade;
+	char replaces[PKG_DEPENDS_MAX];
+	char built_against[PKG_BUILT_AGAINST_MAX];
+};
+
+/* Defined below: where an entry's build tree and install tree are. */
+static void install_staged_paths(const struct pkg_entry *e, char *tree, size_t tree_size,
+                                 char *dest_dir, size_t dest_dir_size);
+
 struct pkg_chain {
 	/* Was g_chains[chain_idx].name -- "" means this chain slot is idle. */
 	char name[PKG_NAME_MAX];
@@ -986,6 +1012,17 @@ struct pkg_chain {
 	struct pkg_entry *produce_e;
 	char produce_prev_version[PKG_VERSION_MAX];
 	char produce_prev_depends[PKG_DEPENDS_MAX];
+	/*
+	 * ADR-0416 (#752): the members of this chain that have built and wait
+	 * for the one production its last member makes, in chain order. Each
+	 * one's whole build tree was renamed aside (chain_pending_add()), and
+	 * a later member's build may compose from it. pending_kept: the last
+	 * member's build failed with --keep-on-failure, so the set stays with
+	 * the kept container for a resume.
+	 */
+	struct chain_pending pending[PKG_MAX_DEP_CHAIN];
+	int pending_count;
+	int pending_kept;
 	/*
 	 * ADR-0357 (#642): this chain's job is uninstalling produce_e, not
 	 * installing it. Such a chain fetches and builds nothing: from its
@@ -1223,8 +1260,79 @@ static int build_job_can_still_report(const struct pkg_entry *e)
  * listBuildEnvironments changing unannounced (0.2.57-528).
  * test_announce refuses a direct clear anywhere else.
  */
+/* Defined below; a discarded pending member that was an upgrade goes
+ * back on the version it had (#570). */
+static void install_keep_prev_version(struct pkg_entry *e, int is_upgrade,
+                                      const char *prev_version, const char *prev_depends);
+
+/*
+ * ADR-0416: where member k of slot chain_idx's pending set is kept --
+ * beside the slot's own tree in CONTAINER_ROOTFS_DIR, so setting a
+ * build tree aside is one rename of its subvolume within that directory,
+ * the same move rootfs_discard() makes.
+ */
+static void chain_pending_tree_path(int chain_idx, int k, char *out, size_t out_size)
+{
+	snprintf(out, out_size, "%s/%s%d-%d", CONTAINER_ROOTFS_DIR, PKG_PENDING_TREE_PREFIX,
+	         chain_idx, k);
+}
+
+/*
+ * ADR-0416: discards slot chain_idx's pending set. Every tree leaves
+ * through ADR-0341's queue. A member the set held that is not INSTALLED
+ * -- the chain ended before its one production recorded it -- is
+ * failed, naming the package the chain was for, and an upgrade goes
+ * back on the version it had. A member the production installed keeps
+ * its row; only its tree goes.
+ */
+static void chain_pending_discard(int chain_idx)
+{
+	int k;
+
+	for (k = 0; k < g_chains[chain_idx].pending_count; k++) {
+		struct chain_pending *p = &g_chains[chain_idx].pending[k];
+
+		if (rootfs_discard(PKG_PENDING_TREE_PREFIX, p->tree, CONTAINER_ROOTFS_DIR) != 0)
+			logstore_write("cixd", "warn",
+			               "pkg: could not set aside the pending build tree %s: %s (ADR-0416)",
+			               p->tree, strerror(errno));
+		if (p->e != NULL && p->e->in_use && p->e->state != PKG_STATE_INSTALLED &&
+		    p->e->state != PKG_STATE_FAILED) {
+			pkg_fail(p->e, p->is_upgrade, PIPELINE_INSTALL,
+			         "built, but not installed: the rest of its install, for %s, did not "
+			         "complete, so nothing of it reached image \"%s\" (ADR-0416)",
+			         g_chains[chain_idx].name, g_chains[chain_idx].image);
+			install_keep_prev_version(p->e, p->is_upgrade, p->prev_version, p->prev_depends);
+		}
+	}
+	g_chains[chain_idx].pending_count = 0;
+	g_chains[chain_idx].pending_kept = 0;
+}
+
 static void chain_release(int chain_idx)
 {
+	/*
+	 * ADR-0416: the pending set ends with the chain, whichever path ended
+	 * it. Kept with a kept build container instead, for a resume: its
+	 * members are failed once here, saying so, and their trees stay until
+	 * the resume produces them or the slot is handed out again.
+	 */
+	if (g_chains[chain_idx].pending_kept) {
+		int k;
+
+		for (k = 0; k < g_chains[chain_idx].pending_count; k++) {
+			struct pkg_entry *pe = g_chains[chain_idx].pending[k].e;
+
+			if (pe != NULL && pe->in_use && pe->state != PKG_STATE_INSTALLED &&
+			    pe->state != PKG_STATE_FAILED)
+				pkg_fail(pe, g_chains[chain_idx].pending[k].is_upgrade, PIPELINE_INSTALL,
+				         "built, and kept with %s's failed build: resume %s to install both "
+				         "(ADR-0416)",
+				         g_chains[chain_idx].name, g_chains[chain_idx].name);
+		}
+	} else if (g_chains[chain_idx].pending_count > 0) {
+		chain_pending_discard(chain_idx);
+	}
 	/* #388: a slot's build is over, whichever of thirty-four paths ended
 	 * it, so its event file is too. */
 	if (g_chains[chain_idx].events_open) {
@@ -1420,6 +1528,11 @@ static void chain_handout(int i)
 	g_chains[i].fetch_resolved_depends[0] = '\0';
 	g_chains[i].fetch_resolved_replaces[0] = '\0';
 	g_chains[i].fetch_resolved_build_memory = 0;
+	/* ADR-0416: a slot is handed out only once its kept container is
+	 * gone (#770), so a set kept for a resume that never came leaves
+	 * now. Its rows were failed when it was kept. */
+	if (g_chains[i].pending_count > 0)
+		chain_pending_discard(i);
 	/* ADR-0272: requested unless a caller says otherwise, so
 	 * a hostbuild and every other direct entry point are
 	 * right without having to remember to say so. */
@@ -6840,6 +6953,7 @@ struct produce_report {
 	long long took_ms;
 	int file_count;
 	int package_fault; /* #655: a gate refused the package's own file */
+	int member_count; /* ADR-0416: how many members' path lists follow */
 	char held[PRODUCE_HELD_LOG_MAX];
 };
 
@@ -6851,13 +6965,16 @@ static void produce_report_path(int chain_idx, char *out, size_t out_size)
 }
 
 /* In the producer child, after producing: rc is its outcome, and
- * files_of the entry whose recorded files go with it (NULL for none). */
+ * files_of the files_of_count entries whose recorded files go with it,
+ * in order (none for a production that records no package's files).
+ * Each entry's paths are followed by an empty string, which no path is,
+ * so the daemon can tell where one entry's list ends (ADR-0416). */
 static void produce_report_write(const char *report_path, int rc, const char *version,
                                  long long took_ms, const char *mutate_reason,
-                                 const struct pkg_entry *files_of)
+                                 const struct pkg_entry *const *files_of, int files_of_count)
 {
 	const char *reason = NULL;
-	int fd, i;
+	int fd, i, m;
 
 	if (rc != 0)
 		reason = mutate_reason != NULL && mutate_reason[0] != '\0'
@@ -6868,15 +6985,23 @@ static void produce_report_write(const char *report_path, int rc, const char *ve
 	snprintf(g_produce_report.version, sizeof(g_produce_report.version), "%s",
 	         rc == 0 ? version : "");
 	g_produce_report.took_ms = took_ms;
-	g_produce_report.file_count = rc == 0 && files_of != NULL ? files_of->file_count : 0;
+	g_produce_report.member_count = rc == 0 ? files_of_count : 0;
+	g_produce_report.file_count = 0;
+	for (m = 0; m < g_produce_report.member_count; m++)
+		g_produce_report.file_count += files_of[m]->file_count;
 	g_produce_report.package_fault = rc != 0 && g_merge_package_fault;
 	fd = open(report_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
 	if (fd < 0)
 		return;
 	if (cix_write_all(fd, &g_produce_report, sizeof(g_produce_report)) == 0) {
-		for (i = 0; i < g_produce_report.file_count; i++)
-			if (cix_write_all(fd, files_of->files[i], strlen(files_of->files[i]) + 1) != 0)
+		for (m = 0; m < g_produce_report.member_count; m++) {
+			for (i = 0; i < files_of[m]->file_count; i++)
+				if (cix_write_all(fd, files_of[m]->files[i],
+				                  strlen(files_of[m]->files[i]) + 1) != 0)
+					break;
+			if (i < files_of[m]->file_count || cix_write_all(fd, "", 1) != 0)
 				break;
+		}
 	}
 	close(fd);
 }
@@ -6931,7 +7056,7 @@ static int produce_report_take(const char *report_path, char *reason, size_t rea
 	*took_ms = g_produce_report.took_ms;
 	*out_file_count = g_produce_report.file_count;
 
-	if (g_produce_report.file_count > 0 && fstat(fd, &st) == 0 &&
+	if (g_produce_report.member_count > 0 && fstat(fd, &st) == 0 &&
 	    st.st_size > (off_t)sizeof(g_produce_report)) {
 		size_t len = (size_t)st.st_size - sizeof(g_produce_report);
 		char *buf = malloc(len);
@@ -6959,26 +7084,34 @@ static int produce_report_take(const char *report_path, char *reason, size_t rea
 }
 
 /*
- * Replaces e's recorded files with the list a producer reported. 0, or
- * -1 when the list did not hold the number of paths the report said, or
- * one could not be recorded.
+ * Replaces e's recorded files with one entry's list from what a producer
+ * reported: the paths from *off up to the empty string that ends the
+ * list, leaving *off past it and their number in *out_n. 0, or -1 when
+ * the list ended without its terminator or a path could not be
+ * recorded. The caller checks the counts add up to the report's total.
  */
-static int produce_files_apply(struct pkg_entry *e, const char *files, size_t len, int expected)
+static int produce_files_apply(struct pkg_entry *e, const char *files, size_t len, size_t *off,
+                               int *out_n)
 {
-	size_t off = 0;
 	int n = 0;
 
+	*out_n = 0;
 	pkg_entry_free_files(e);
-	while (off < len) {
-		const char *path = files + off;
+	/* ADR-0416: a member's list ends at an empty string. */
+	while (*off < len && files[*off] != '\0') {
+		const char *path = files + *off;
 		size_t plen = strlen(path);
 
 		if (pkg_entry_add_file(e, path) != 0)
 			return -1;
 		n++;
-		off += plen + 1;
+		*off += plen + 1;
 	}
-	return n == expected ? 0 : -1;
+	if (*off >= len)
+		return -1;
+	*off += 1;
+	*out_n = n;
+	return 0;
 }
 
 /*
@@ -7055,7 +7188,8 @@ static int child_exit_waiter(pid_t other, pid_t *out_pid, int *out_pidfd)
 static int image_version_fork(const char *image,
                               int (*mutate)(const char *staging_rootfs, void *ctx), void *ctx,
                               const char *extra_identity, char *mutate_reason,
-                              const struct pkg_entry *files_of, const char *report_path,
+                              const struct pkg_entry *const *files_of, int files_of_count,
+                              const char *report_path,
                               pid_t *out_pid, int *out_pidfd, char *err, size_t err_size)
 {
 	pid_t pid;
@@ -7096,7 +7230,7 @@ static int image_version_fork(const char *image,
 		produce_report_write(report_path, rc, version,
 		                     (long long)(t1.tv_sec - t0.tv_sec) * 1000 +
 		                             (t1.tv_nsec - t0.tv_nsec) / 1000000,
-		                     mutate_reason, files_of);
+		                     mutate_reason, files_of, files_of_count);
 		_exit(rc == 0 ? 0 : 1);
 	}
 
@@ -8070,6 +8204,41 @@ void pkg_log_explain_sweep(void)
 }
 
 /*
+ * ADR-0416: a pending set lives only in the daemon that built it, so a
+ * start discards every pending build tree an earlier process left in
+ * CONTAINER_ROOTFS_DIR -- a kept one too, which a resume then reports as
+ * a dependency neither installed nor kept. Called once per start, after
+ * the discard sweep, so these are this start's own deletes.
+ */
+void pkg_pending_sweep(void)
+{
+	DIR *d = opendir(CONTAINER_ROOTFS_DIR);
+	struct dirent *de;
+	int n = 0;
+
+	if (d == NULL)
+		return;
+	while ((de = readdir(d)) != NULL) {
+		char path[PATH_MAX];
+
+		if (strncmp(de->d_name, PKG_PENDING_TREE_PREFIX, strlen(PKG_PENDING_TREE_PREFIX)) != 0)
+			continue;
+		snprintf(path, sizeof(path), "%s/%s", CONTAINER_ROOTFS_DIR, de->d_name);
+		if (rootfs_discard(PKG_PENDING_TREE_PREFIX, path, CONTAINER_ROOTFS_DIR) == 0)
+			n++;
+		else
+			logstore_write("cixd", "warn", "pkg: could not set aside %s: %s (ADR-0416)",
+			               path, strerror(errno));
+	}
+	closedir(d);
+	if (n > 0)
+		logstore_write("cixd", "info",
+		               "pkg: discarded %d pending build tree(s) an earlier process left "
+		               "(ADR-0416)",
+		               n);
+}
+
+/*
  * cix#569: shell recipes do not exist (the owner, 2026-10-03), and
  * neither does the .tar.gz artifact they published. Nothing in this
  * daemon reads either, so what a store still holds of them is removed
@@ -8532,6 +8701,12 @@ struct buildenv_tool {
 	 * the member that installs it.
 	 */
 	char family[PKG_NAME_MAX];
+	/*
+	 * ADR-0416: set when the tool is a pending member of the chain whose
+	 * build is being composed -- built, not installed anywhere -- so its
+	 * files come from that member's install tree, not from an image.
+	 */
+	const struct chain_pending *pending;
 };
 
 struct buildenv_ctx {
@@ -8714,7 +8889,7 @@ static int buildenv_outputs_installed(const char *name, const char *version, cha
 }
 
 static int buildenv_add_tool(const char *name, const char *via, struct buildenv_tool *out, int max,
-                              int *n, char *err, size_t err_size, int depth);
+                              int *n, char *err, size_t err_size, int depth, int chain);
 
 /*
  * ADR-0372: a declared build tool brings its whole build -- every output
@@ -8723,7 +8898,7 @@ static int buildenv_add_tool(const char *name, const char *via, struct buildenv_
  * dependencies follow as any package's do.
  */
 static int buildenv_add_outputs(const char *name, const char *version, struct buildenv_tool *out,
-                                int max, int *n, char *err, size_t err_size, int depth)
+                                int max, int *n, char *err, size_t err_size, int depth, int chain)
 {
 	char path[PATH_MAX];
 	char outputs[PKG_RECIPE_OUTPUTS_MAX][PKG_NAME_MAX];
@@ -8740,7 +8915,7 @@ static int buildenv_add_outputs(const char *name, const char *version, struct bu
 			         outputs[k], name);
 			return -1;
 		}
-		if (buildenv_add_tool(spec, name, out, max, n, err, err_size, depth + 1) != 0)
+		if (buildenv_add_tool(spec, name, out, max, n, err, err_size, depth + 1, chain) != 0)
 			return -1;
 		/* Whether it was added just now or was already there as
 		 * another package's runtime dependency, it is this recipe's. */
@@ -8756,7 +8931,7 @@ static int buildenv_add_outputs(const char *name, const char *version, struct bu
 }
 
 static int buildenv_add_tool(const char *name, const char *via, struct buildenv_tool *out, int max,
-                              int *n, char *err, size_t err_size, int depth)
+                              int *n, char *err, size_t err_size, int depth, int chain)
 {
 	struct pkg_entry *found = NULL;
 	const char *unusable = NULL;
@@ -8802,7 +8977,7 @@ static int buildenv_add_tool(const char *name, const char *via, struct buildenv_
 		if (via != NULL)
 			return 0;
 		return buildenv_add_outputs(out[i].name, out[i].version, out, max, n, err, err_size,
-		                            depth);
+		                            depth, chain);
 	}
 	if (depth > PKG_BUILDENV_MAX_DEPTH) {
 		snprintf(err, err_size, "dependency chain under build tool \"%s\" is too deep", via);
@@ -8838,6 +9013,39 @@ static int buildenv_add_tool(const char *name, const char *via, struct buildenv_
 			missing_at = c->version;
 		}
 		below = c->version;
+	}
+	/*
+	 * ADR-0416 (#752): installed nowhere, but built earlier in the chain
+	 * this build belongs to and waiting for its one production. It is
+	 * composed from its install tree. Only this chain's own set counts.
+	 */
+	if (found == NULL && chain >= 0 && chain < PKG_MAX_CONCURRENT_JOBS) {
+		int k;
+
+		for (k = 0; k < g_chains[chain].pending_count; k++) {
+			const struct chain_pending *p = &g_chains[chain].pending[k];
+
+			if (p->e == NULL || !p->e->in_use || strcmp(p->e->name, bare_name) != 0 ||
+			    (want_version != NULL && strcmp(p->e->version, want_version) != 0))
+				continue;
+			snprintf(out[*n].name, sizeof(out[*n].name), "%s", p->e->name);
+			snprintf(out[*n].version, sizeof(out[*n].version), "%s", p->e->version);
+			snprintf(out[*n].family, sizeof(out[*n].family), "%s", p->e->name);
+			out[*n].entry = p->e;
+			out[*n].pending = p;
+			(*n)++;
+			snprintf(deps_copy, sizeof(deps_copy), "%s", p->e->depends);
+			for (tok = strtok_r(deps_copy, " \t", &save); tok != NULL;
+			     tok = strtok_r(NULL, " \t", &save)) {
+				if (buildenv_add_tool(tok, p->e->name, out, max, n, err, err_size, depth + 1,
+				                      chain) != 0)
+					return -1;
+			}
+			if (via == NULL)
+				return buildenv_add_outputs(p->e->name, p->e->version, out, max, n, err,
+				                            err_size, depth, chain);
+			return 0;
+		}
 	}
 	if (found == NULL && missing_at != NULL) {
 		snprintf(err, err_size,
@@ -8881,6 +9089,7 @@ static int buildenv_add_tool(const char *name, const char *via, struct buildenv_
 	snprintf(out[*n].version, sizeof(out[*n].version), "%s", found->version);
 	snprintf(out[*n].family, sizeof(out[*n].family), "%s", found->name);
 	out[*n].entry = found;
+	out[*n].pending = NULL;
 	(*n)++;
 
 	/* What this package needs in order to run, as recorded when it was
@@ -8888,19 +9097,20 @@ static int buildenv_add_tool(const char *name, const char *via, struct buildenv_
 	 * environment is built from the installed copy. */
 	snprintf(deps_copy, sizeof(deps_copy), "%s", found->depends);
 	for (tok = strtok_r(deps_copy, " \t", &save); tok != NULL; tok = strtok_r(NULL, " \t", &save)) {
-		if (buildenv_add_tool(tok, found->name, out, max, n, err, err_size, depth + 1) != 0)
+		if (buildenv_add_tool(tok, found->name, out, max, n, err, err_size, depth + 1,
+		                      chain) != 0)
 			return -1;
 	}
 	/* A declared tool brings its whole build (ADR-0372); a runtime
 	 * dependency is the one package it names. */
 	if (via == NULL)
 		return buildenv_add_outputs(found->name, found->version, out, max, n, err, err_size,
-		                            depth);
+		                            depth, chain);
 	return 0;
 }
 
 static int buildenv_resolve_tools(const char *declared, struct buildenv_tool *out, int max,
-                                   char *err, size_t err_size)
+                                   char *err, size_t err_size, int chain)
 {
 	char buf[PKG_BUILD_DEPENDS_MAX + sizeof(" cbs")];
 	char *tok;
@@ -8913,7 +9123,7 @@ static int buildenv_resolve_tools(const char *declared, struct buildenv_tool *ou
 		return -1;
 	}
 	for (tok = strtok_r(buf, " \t", &save); tok != NULL; tok = strtok_r(NULL, " \t", &save)) {
-		if (buildenv_add_tool(tok, NULL, out, max, &n, err, err_size, 0) != 0)
+		if (buildenv_add_tool(tok, NULL, out, max, &n, err, err_size, 0, chain) != 0)
 			return -1;
 	}
 	if (n == 0) {
@@ -8934,7 +9144,7 @@ static int buildenv_resolve_tools(const char *declared, struct buildenv_tool *ou
 	 * execve(/usr/bin/bash) with ENOENT -- which reads as a missing
 	 * bash and is really a missing loader (#186).
 	 */
-	if (buildenv_add_tool(PKG_BASE_LIBC, NULL, out, max, &n, err, err_size, 0) != 0)
+	if (buildenv_add_tool(PKG_BASE_LIBC, NULL, out, max, &n, err, err_size, 0, chain) != 0)
 		return -1;
 	return n;
 }
@@ -9159,6 +9369,24 @@ static int buildenv_mutate(const char *staging_rootfs, void *ctx_v)
 
 		if ((pass == 0) == is_libc)
 			continue;
+
+		/*
+		 * ADR-0416: a member of this build's own chain that has built
+		 * and is not installed anywhere yet. Its install tree is the
+		 * extracted artifact the chain's production will merge, so the
+		 * environment holds the same bytes it would once installed.
+		 */
+		if (ctx->tools[i].pending != NULL) {
+			char tree[PATH_MAX], install_dir[PATH_MAX];
+
+			install_staged_paths(e, tree, sizeof(tree), install_dir, sizeof(install_dir));
+			if (treecopy_recursive(install_dir, staging_rootfs) != 0)
+				return buildenv_fail("copying the install tree of %s@%s, built earlier in "
+				                     "this install and not installed yet, failed: %s "
+				                     "(ADR-0416)",
+				                     e->name, e->version, strerror(errno));
+			continue;
+		}
 
 		if (image_current_version(normalize_image(e->image), version, sizeof(version)) != IMAGE_OK)
 			return buildenv_fail("declared tool %s@%s lives in image \"%s\", which has no "
@@ -9399,7 +9627,8 @@ static int buildenv_image_for(const char *declared, char *out_image, size_t out_
 	int count;
 	int i;
 
-	count = buildenv_resolve_tools(declared, tools, PKG_BUILDENV_MAX_TOOLS, err, err_size);
+	count = buildenv_resolve_tools(declared, tools, PKG_BUILDENV_MAX_TOOLS, err, err_size,
+	                               self_chain);
 	if (count < 0)
 		return -1;
 
@@ -9504,7 +9733,7 @@ static int buildenv_image_for(const char *declared, char *out_image, size_t out_
 		               count);
 
 		if (image_version_fork(out_image, buildenv_mutate, &ctx, canonical, g_buildenv_fail_reason,
-		                       NULL, report_path, out_pid, out_pidfd, err, err_size) != 0)
+		                       NULL, 0, report_path, out_pid, out_pidfd, err, err_size) != 0)
 			return -1;
 		return 1;
 	}
@@ -15049,6 +15278,45 @@ enum pkg_error pkg_resume_build(const char *name, const char *image, const char 
 		}
 	}
 
+	/*
+	 * ADR-0416: the resumed build produces once, with whatever its chain
+	 * built before it and kept with this container. Every runtime
+	 * dependency must be installed in the image or in that kept set, or
+	 * the production would put the package into an image without it. A
+	 * daemon restart discards a kept set, so this is where that shows.
+	 */
+	{
+		char deps[PKG_DEPENDS_MAX];
+		char *tok, *save = NULL;
+
+		snprintf(deps, sizeof(deps), "%s", recipe.depends);
+		for (tok = strtok_r(deps, " \t", &save); tok != NULL;
+		     tok = strtok_r(NULL, " \t", &save)) {
+			char bare[PKG_NAME_MAX];
+			const struct pkg_entry *d;
+			int k, have;
+
+			snprintf(bare, sizeof(bare), "%.*s", (int)strcspn(tok, "@"), tok);
+			d = pkg_find(bare, e->image);
+			have = d != NULL && d->state == PKG_STATE_INSTALLED;
+			for (k = 0; !have && k < g_chains[chain_idx].pending_count; k++)
+				have = g_chains[chain_idx].pending[k].e != NULL &&
+				       strcmp(g_chains[chain_idx].pending[k].e->name, bare) == 0;
+			if (!have) {
+				snprintf(g_resume_err, sizeof(g_resume_err),
+				         "pkg resume %s: it needs %s, which is neither installed in image "
+				         "\"%s\" nor kept from its install (a daemon restart discards that) "
+				         "-- install %s again (ADR-0416)",
+				         name, bare, e->image, name);
+				logstore_write("cixd", "error", "%s", g_resume_err);
+				return PKG_ERR_DEP_UNRESOLVABLE;
+			}
+		}
+	}
+	/* The kept set now belongs to this resume: its production releases
+	 * it like any chain's (chain_release()). */
+	g_chains[chain_idx].pending_kept = 0;
+
 	snprintf(recipe_dst, sizeof(recipe_dst), "%s/build/recipe%s", e->build_tree,
 	         PKG_RECIPE_CBS_SUFFIX);
 	snprintf(dest_dir, sizeof(dest_dir), "%s/%s", e->build_tree, PKG_DEST_REL_CBS);
@@ -16935,6 +17203,10 @@ struct install_mutate_ctx {
 	int is_upgrade;
 	/* #552: keep declared setuid/setgid bits -- see merge_tree(). */
 	int keep_privileged;
+	/* ADR-0416: the chain whose pending set is merged first, in chain
+	 * order, each through its own gates; -1 for none. */
+	int chain_idx;
+	const char *image;
 };
 
 /*
@@ -17203,25 +17475,84 @@ static int undeclared_link_gate(const struct pkg_entry *e, const char *image,
 	return -1;
 }
 
-static int install_mutate(const char *staging_rootfs, void *ctx_v)
+/*
+ * One package into the staging tree. With gated, the #389 link gate and
+ * the #553 path-owner gate judge it first, against what the image
+ * already owns and the members merged before it: under ADR-0416 they
+ * run here, in the producer child, because a member's file list exists
+ * only once merge_tree() has recorded it, and a later member may link
+ * or claim what an earlier one installs. A refusal is the package's
+ * fault and says so through g_merge_fail_reason, as merge_tree()'s own
+ * refusals do.
+ */
+static int install_mutate_one(const char *staging_rootfs, struct pkg_entry *e,
+                              const char *dest_dir, int is_upgrade, int keep_privileged,
+                              const char *image, const char *replaces, int gated)
 {
-	struct install_mutate_ctx *ctx = ctx_v;
+	if (gated) {
+		char err[sizeof(g_merge_fail_reason)];
+		int r;
 
+		/* The link gate refuses with -1, always the package's fault. */
+		if (undeclared_link_gate(e, image, dest_dir, err, sizeof(err)) != 0) {
+			snprintf(g_merge_fail_reason, sizeof(g_merge_fail_reason), "%s", err);
+			g_merge_package_fault = 1;
+			return -1;
+		}
+		/* The path-owner gate refuses with 1; its -1 is a read error. */
+		r = path_owner_gate(e, image, dest_dir, replaces, err, sizeof(err));
+		if (r != 0) {
+			snprintf(g_merge_fail_reason, sizeof(g_merge_fail_reason), "%s", err);
+			g_merge_package_fault = r == 1;
+			return -1;
+		}
+	}
 	/*
 	 * ADR-0356: the version is named after this step from the installed
 	 * set, which must include this package. This is the child's copy of
 	 * the entry; the daemon's becomes INSTALLED when it records the
 	 * version (pkg_produce_completed()).
 	 */
-	pkg_job_set_state(ctx->e, PKG_STATE_INSTALLED);
-	if (ctx->is_upgrade) {
-		unlink_manifest_files(ctx->e, staging_rootfs);
-		pkg_entry_free_files(ctx->e);
+	pkg_job_set_state(e, PKG_STATE_INSTALLED);
+	if (is_upgrade) {
+		unlink_manifest_files(e, staging_rootfs);
+		pkg_entry_free_files(e);
 	}
 	/* ADR-0333: no baseline re-seed. An install puts the package's files
 	 * in and nothing else; what a container needs beyond its packages is
 	 * created for the container. */
-	return merge_tree(ctx->dest_dir, staging_rootfs, "", ctx->e, ctx->keep_privileged);
+	return merge_tree(dest_dir, staging_rootfs, "", e, keep_privileged);
+}
+
+/*
+ * The producer child's mutate for an install. ADR-0416: a chain's
+ * pending members go in first, in chain order, each judged by the gates
+ * against those before it, then the chain's last member, so the one
+ * version holds the whole chain or the production fails and holds none
+ * of it. With no pending set the last member's gates have already run on
+ * the loop (install_produce_start()), so a refusal costs no snapshot.
+ */
+static int install_mutate(const char *staging_rootfs, void *ctx_v)
+{
+	struct install_mutate_ctx *ctx = ctx_v;
+	int pending = ctx->chain_idx >= 0 ? g_chains[ctx->chain_idx].pending_count : 0;
+	int k;
+
+	for (k = 0; k < pending; k++) {
+		struct chain_pending *p = &g_chains[ctx->chain_idx].pending[k];
+		char build_tree[PATH_MAX], dest_dir[PATH_MAX];
+
+		install_staged_paths(p->e, build_tree, sizeof(build_tree), dest_dir, sizeof(dest_dir));
+		if (install_mutate_one(staging_rootfs, p->e, dest_dir, p->is_upgrade,
+		                       ctx->keep_privileged, ctx->image, p->replaces, 1) != 0)
+			return -1;
+	}
+	return install_mutate_one(staging_rootfs, ctx->e, ctx->dest_dir, ctx->is_upgrade,
+	                          ctx->keep_privileged, ctx->image,
+	                          ctx->chain_idx >= 0
+	                                  ? g_chains[ctx->chain_idx].fetch_resolved_replaces
+	                                  : "",
+	                          pending > 0);
 }
 
 /*
@@ -17580,6 +17911,49 @@ static void install_staged_paths(const struct pkg_entry *e, char *tree, size_t t
 	         e->build_dest_rel[0] != '\0' ? e->build_dest_rel : PKG_INSTALL_TREE_REL);
 }
 
+/*
+ * ADR-0416: sets e, a member of slot chain_idx's chain that has just
+ * built and is not its last, aside for the chain's one production. Its
+ * whole build tree is renamed beside the slot's (one rename of a
+ * subvolume within CONTAINER_ROOTFS_DIR), so the slot's next reset finds
+ * nothing to discard, and e->build_tree follows it, so its install tree
+ * is found where install_staged_paths() looks. What its production needs
+ * and the slot will not hold once the next member starts is kept with
+ * it. 0, or -1 with errno when the tree could not be moved.
+ */
+static int chain_pending_add(int chain_idx, struct pkg_entry *e, int is_upgrade,
+                             const char *prev_version, const char *prev_depends)
+{
+	struct chain_pending *p;
+	int k = g_chains[chain_idx].pending_count;
+
+	if (k >= PKG_MAX_DEP_CHAIN) {
+		errno = E2BIG;
+		return -1;
+	}
+	p = &g_chains[chain_idx].pending[k];
+	chain_pending_tree_path(chain_idx, k, p->tree, sizeof(p->tree));
+	/* A tree of this name left by an earlier job would make the rename
+	 * replace nothing and fail; it is set aside first. */
+	if (rootfs_discard(PKG_PENDING_TREE_PREFIX, p->tree, CONTAINER_ROOTFS_DIR) != 0 ||
+	    rename(e->build_tree, p->tree) != 0)
+		return -1;
+	snprintf(e->build_tree, sizeof(e->build_tree), "%s", p->tree);
+	p->e = e;
+	p->is_upgrade = is_upgrade;
+	snprintf(p->prev_version, sizeof(p->prev_version), "%s", prev_version);
+	snprintf(p->prev_depends, sizeof(p->prev_depends), "%s", prev_depends);
+	snprintf(p->replaces, sizeof(p->replaces), "%s", g_chains[chain_idx].fetch_resolved_replaces);
+	snprintf(p->built_against, sizeof(p->built_against), "%s", g_chains[chain_idx].built_against);
+	g_chains[chain_idx].pending_count = k + 1;
+	logstore_write("cixd", "info",
+	               "pkg %s@%s: built, waiting for the rest of its install (%d of %d) to be "
+	               "produced as one image version (ADR-0416)",
+	               e->name, g_chains[chain_idx].image, g_chains[chain_idx].dep_queue_pos + 1,
+	               g_chains[chain_idx].dep_queue_count);
+	return 0;
+}
+
 /* Is this chain on its last job, the package it was asked for? */
 static int chain_job_is_final(int chain_idx)
 {
@@ -17647,6 +18021,7 @@ static int install_produce_start(int chain_idx, pid_t *out_pid, int *out_pidfd, 
 	struct pkg_entry *e = g_chains[chain_idx].produce_e;
 	const char *image = g_chains[chain_idx].image;
 	struct install_mutate_ctx ctx;
+	struct pkg_entry *members[PKG_MAX_DEP_CHAIN + 1];
 	char build_tree[PATH_MAX], dest_dir[PATH_MAX], report_path[PATH_MAX];
 	int r = image_producer_wait(chain_idx, out_pid, out_pidfd, err, err_size);
 
@@ -17673,26 +18048,46 @@ static int install_produce_start(int chain_idx, pid_t *out_pid, int *out_pidfd, 
 	 * that one's version is recorded do its files count as owned for
 	 * the #553 check below.
 	 */
-	stallwatch_step("pkg install: link and path-owner gates");
-	if (undeclared_link_gate(e, image, dest_dir, err, err_size) != 0)
-		return -2;
-	/* #553, at the same point and for the same reasons: nothing is
-	 * staged, and the message names both packages and the path. */
-	if (path_owner_gate(e, image, dest_dir, g_chains[chain_idx].fetch_resolved_replaces, err,
-	                    err_size) != 0) {
-		logstore_write("cixd", "error", "pkg install: %s: %s", e->name, err);
-		return -2;
+	/*
+	 * ADR-0416: with a pending set, every member's gates run in the
+	 * producer child instead, in chain order, because this member may
+	 * link or claim what a pending one installs, and a pending member has
+	 * no recorded files until its merge (install_mutate()).
+	 */
+	if (g_chains[chain_idx].pending_count == 0) {
+		stallwatch_step("pkg install: link and path-owner gates");
+		if (undeclared_link_gate(e, image, dest_dir, err, err_size) != 0)
+			return -2;
+		/* #553, at the same point and for the same reasons: nothing is
+		 * staged, and the message names both packages and the path. */
+		if (path_owner_gate(e, image, dest_dir, g_chains[chain_idx].fetch_resolved_replaces,
+		                    err, err_size) != 0) {
+			logstore_write("cixd", "error", "pkg install: %s: %s", e->name, err);
+			return -2;
+		}
 	}
 
 	ctx.dest_dir = dest_dir;
 	ctx.e = e;
 	ctx.is_upgrade = g_chains[chain_idx].job_is_upgrade;
 	ctx.keep_privileged = 1;
-	produce_report_path(chain_idx, report_path, sizeof(report_path));
-	/* #654: the merge's own sentence, not "the caller's own mutate step". */
-	if (image_version_fork(image, install_mutate, &ctx, NULL, g_merge_fail_reason, e,
-	                       report_path, out_pid, out_pidfd, err, err_size) != 0)
-		return -1;
+	ctx.chain_idx = chain_idx;
+	ctx.image = image;
+	/* Every member's recorded files come back, pending ones first, in the
+	 * order install_mutate() merged them. */
+	{
+		int k, n = g_chains[chain_idx].pending_count;
+
+		for (k = 0; k < n; k++)
+			members[k] = g_chains[chain_idx].pending[k].e;
+		members[n] = e;
+		produce_report_path(chain_idx, report_path, sizeof(report_path));
+		/* #654: the merge's own sentence, not "the caller's own mutate step". */
+		if (image_version_fork(image, install_mutate, &ctx, NULL, g_merge_fail_reason,
+		                       (const struct pkg_entry *const *)members, n + 1, report_path,
+		                       out_pid, out_pidfd, err, err_size) != 0)
+			return -1;
+	}
 	g_chains[chain_idx].producer = *out_pid;
 	g_chains[chain_idx].produce_waiting = 0;
 	return 0;
@@ -17759,7 +18154,8 @@ static int discard_hostbuild_artifacts(const char *name, char *out_err, size_t e
  * to install_finish(), or -1 when it failed, which it has recorded,
  * releasing the chain.
  */
-static int install_after_produce(int chain_idx, struct pkg_entry *e)
+static int install_after_produce(int chain_idx, struct pkg_entry *e, const char *replaces,
+                                 const char *built_against)
 {
 	char build_tree[PATH_MAX], dest_dir[PATH_MAX];
 
@@ -17817,7 +18213,7 @@ static int install_after_produce(int chain_idx, struct pkg_entry *e)
 	}
 	/* cix#553: paths this package declared it takes over change owner. */
 	transfer_replaced_paths(normalize_image(g_chains[chain_idx].image), e,
-	                        g_chains[chain_idx].fetch_resolved_replaces);
+	                        replaces);
 
 	/*
 	 * #289: the package installed headers -- do they resolve?
@@ -17918,7 +18314,7 @@ static int install_after_produce(int chain_idx, struct pkg_entry *e)
 		/* Issue #129: a fresh build is the only thing worth
 		 * publishing -- a cache/artifact hit's bytes already came
 		 * from somewhere else. */
-		built_against_keep(e->name, e->version, g_chains[chain_idx].built_against);
+		built_against_keep(e->name, e->version, built_against);
 		if (strcmp(e->artifact_format, PKG_ARTIFACT_FORMAT_CIXPKG) == 0)
 			pkg_artifact_push_enqueue(e->name, e->version);
 	}
@@ -17952,6 +18348,88 @@ static int install_after_produce(int chain_idx, struct pkg_entry *e)
  * state is saved, and the chain moves on to its next job. Returns what
  * pkg_build_completed() returns.
  */
+/*
+ * Starts the chain's next member, after the one that just finished:
+ * 1 with its fetch child in *out_pid/*out_pidfd, or 0 when it could not
+ * start, which abandons the chain and releases it. Shared by an
+ * installed member (install_finish()) and, under ADR-0416, a member
+ * set aside to wait for the chain's one production.
+ */
+static int chain_start_next(int chain_idx, pid_t *out_pid, int *out_pidfd)
+{
+	enum pkg_error perr;
+
+	/*
+	 * #531: the unpack flag belongs to the PACKAGE, not to the
+	 * chain slot, and it was only ever cleared when a slot was
+	 * handed out.
+	 *
+	 * The invariant is already written where it is cleared: "a
+	 * slot that came back round would otherwise report the
+	 * previous job's unpack as this one's, and skip the
+	 * extraction this job needs." That is exactly right and it
+	 * was applied one level too coarsely -- the next DEPENDENCY
+	 * in a chain is a different package needing its own
+	 * extraction, just as surely as the next job is.
+	 *
+	 * Left set, pkg_prepare_build_and_start()'s re-entry guard
+	 * takes its "already unpacked" branch for every dependency
+	 * after the first: no reset_build_container_dir(), no
+	 * dest_dir, and no unpack. Each one then merges whatever the
+	 * PREVIOUS package left in the shared container's dest, and
+	 * installs cleanly with the wrong contents.
+	 *
+	 * Measured on 192.168.15.95, 2026-09-26, installing binutils
+	 * into a fresh image: binutils declares zlib and flex at
+	 * runtime, so the chain is zlib, m4, flex, binutils. ONE
+	 * unpack was logged (zlib's), all four reported installed in
+	 * the same second, and all four recorded zlib's seven files.
+	 * The image really did receive only zlib, which is why every
+	 * later build in it failed finalize with "this package
+	 * produced ELF output but the build image has no strip" --
+	 * binutils was installed, and binutils was not there.
+	 *
+	 * Why it stayed latent is worth recording, because it is
+	 * not rarity: 163 of the corpus's 473 CPDL recipes declare
+	 * runtime dependencies. It is that resolve_chain() returns
+	 * early for anything already installed ("already
+	 * satisfied"), so a queue longer than ONE entry only forms
+	 * when the dependencies are genuinely absent -- a fresh
+	 * image, or a dependency a recipe has only just declared.
+	 * Every install into an established image has a
+	 * single-entry queue, never reaches this advance, and is
+	 * correct. That is also why the reproduction needs a new
+	 * image and cannot be seen on a working one.
+	 */
+	g_chains[chain_idx].unpacked = 0;
+
+	g_chains[chain_idx].dep_queue_pos++;
+	perr = start_fetch_for(g_chains[chain_idx].dep_queue[g_chains[chain_idx].dep_queue_pos],
+	                        chain_idx, out_pid, out_pidfd);
+	if (perr == PKG_OK) {
+		*out_chain_idx = chain_idx;
+		return 1;
+	}
+	/*
+	 * Couldn't start the next dependency: the chain is abandoned,
+	 * and it is said here because nothing else will say it. The
+	 * step that failed never got an entry, so GET /pkg shows the
+	 * dependencies that did install and then simply stops -- the
+	 * requested package has no row and no error. Measured on
+	 * 192.168.15.95, 2026-10-02: node into a fresh image stopped
+	 * after its fifth dependency with nothing logged at all,
+	 * because the package table was full.
+	 */
+	logstore_write("cixd", "error",
+	               "pkg %s@%s: install abandoned -- dependency %s could not start: %s (%d)",
+	               g_chains[chain_idx].dep_queue[g_chains[chain_idx].dep_queue_count - 1],
+	               g_chains[chain_idx].image,
+	               g_chains[chain_idx].dep_queue[g_chains[chain_idx].dep_queue_pos],
+	               perr == PKG_ERR_FULL ? "the package table is full" : "pkg_error", (int)perr);
+	chain_release(chain_idx);
+	return 0;
+}
+
 static int install_finish(int chain_idx, struct pkg_entry *e, int is_final, pid_t *out_pid,
                           int *out_pidfd, int *out_chain_idx, char *out_hostbuild_done_name)
 {
@@ -17972,77 +18450,11 @@ static int install_finish(int chain_idx, struct pkg_entry *e, int is_final, pid_
 		snprintf(out_hostbuild_done_name, PKG_NAME_MAX, "%s", e->name);
 
 	if (!is_final) {
-		enum pkg_error perr;
-
-		/*
-		 * #531: the unpack flag belongs to the PACKAGE, not to the
-		 * chain slot, and it was only ever cleared when a slot was
-		 * handed out.
-		 *
-		 * The invariant is already written where it is cleared: "a
-		 * slot that came back round would otherwise report the
-		 * previous job's unpack as this one's, and skip the
-		 * extraction this job needs." That is exactly right and it
-		 * was applied one level too coarsely -- the next DEPENDENCY
-		 * in a chain is a different package needing its own
-		 * extraction, just as surely as the next job is.
-		 *
-		 * Left set, pkg_prepare_build_and_start()'s re-entry guard
-		 * takes its "already unpacked" branch for every dependency
-		 * after the first: no reset_build_container_dir(), no
-		 * dest_dir, and no unpack. Each one then merges whatever the
-		 * PREVIOUS package left in the shared container's dest, and
-		 * installs cleanly with the wrong contents.
-		 *
-		 * Measured on 192.168.15.95, 2026-09-26, installing binutils
-		 * into a fresh image: binutils declares zlib and flex at
-		 * runtime, so the chain is zlib, m4, flex, binutils. ONE
-		 * unpack was logged (zlib's), all four reported installed in
-		 * the same second, and all four recorded zlib's seven files.
-		 * The image really did receive only zlib, which is why every
-		 * later build in it failed finalize with "this package
-		 * produced ELF output but the build image has no strip" --
-		 * binutils was installed, and binutils was not there.
-		 *
-		 * Why it stayed latent is worth recording, because it is
-		 * not rarity: 163 of the corpus's 473 CPDL recipes declare
-		 * runtime dependencies. It is that resolve_chain() returns
-		 * early for anything already installed ("already
-		 * satisfied"), so a queue longer than ONE entry only forms
-		 * when the dependencies are genuinely absent -- a fresh
-		 * image, or a dependency a recipe has only just declared.
-		 * Every install into an established image has a
-		 * single-entry queue, never reaches this advance, and is
-		 * correct. That is also why the reproduction needs a new
-		 * image and cannot be seen on a working one.
-		 */
-		g_chains[chain_idx].unpacked = 0;
-
-		g_chains[chain_idx].dep_queue_pos++;
-		perr = start_fetch_for(g_chains[chain_idx].dep_queue[g_chains[chain_idx].dep_queue_pos],
-		                        chain_idx, out_pid, out_pidfd);
-		if (perr == PKG_OK) {
-			*out_chain_idx = chain_idx;
-			return 1;
-		}
-		/*
-		 * Couldn't start the next dependency: the chain is abandoned,
-		 * and it is said here because nothing else will say it. The
-		 * step that failed never got an entry, so GET /pkg shows the
-		 * dependencies that did install and then simply stops -- the
-		 * requested package has no row and no error. Measured on
-		 * 192.168.15.95, 2026-10-02: node into a fresh image stopped
-		 * after its fifth dependency with nothing logged at all,
-		 * because the package table was full.
-		 */
-		logstore_write("cixd", "error",
-		               "pkg %s@%s: install abandoned -- dependency %s could not start: %s (%d)",
-		               g_chains[chain_idx].dep_queue[g_chains[chain_idx].dep_queue_count - 1],
-		               g_chains[chain_idx].image,
-		               g_chains[chain_idx].dep_queue[g_chains[chain_idx].dep_queue_pos],
-		               perr == PKG_ERR_FULL ? "the package table is full" : "pkg_error", (int)perr);
+		/* 1 registers the next member's fetch under *out_chain_idx,
+		 * which a build completion's caller does not set itself. */
+		*out_chain_idx = chain_idx;
+		return chain_start_next(chain_idx, out_pid, out_pidfd);
 	}
-
 	chain_release(chain_idx);
 	return 0;
 }
@@ -18154,18 +18566,52 @@ int pkg_produce_completed(int chain_idx, int exit_status, pid_t *out_pid, int *o
 	 * whole is a failure that is NOT kept installed (#570): the entry's
 	 * own list no longer describes either version.
 	 */
-	if (produce_files_apply(e, files, files_len, file_count) != 0) {
-		free(files);
-		pkg_fail(e, 0, PIPELINE_INSTALL,
-		         "image \"%s\" has the new version %s, but the producer's list of this "
-		         "package's %d file(s) did not arrive whole",
-		         g_chains[chain_idx].image, version, file_count);
-		chain_release(chain_idx);
-		return 0;
+	{
+		/* ADR-0416: the chain's pending members' lists come first, in
+		 * the order they were merged, then this member's. */
+		int k, n = g_chains[chain_idx].pending_count, applied = 0, got = 0, bad = 0;
+		size_t off = 0;
+
+		for (k = 0; k <= n && !bad; k++) {
+			struct pkg_entry *me = k < n ? g_chains[chain_idx].pending[k].e : e;
+
+			if (files == NULL ||
+			    produce_files_apply(me, files, files_len, &off, &got) != 0)
+				bad = 1;
+			applied += got;
+		}
+		if (bad || applied != file_count) {
+			free(files);
+			pkg_fail(e, 0, PIPELINE_INSTALL,
+			         "image \"%s\" has the new version %s, but the producer's list of the "
+			         "%d file(s) it installed did not arrive whole",
+			         g_chains[chain_idx].image, version, file_count);
+			chain_release(chain_idx);
+			return 0;
+		}
 	}
 	free(files);
 
-	if (install_after_produce(chain_idx, e) != 0)
+	/*
+	 * ADR-0416: every pending member is in the version just recorded, so
+	 * each becomes INSTALLED now, at the one commit, and is finished as
+	 * an installed member is, with its own `replaces` and ABI record.
+	 */
+	{
+		int k;
+
+		for (k = 0; k < g_chains[chain_idx].pending_count; k++) {
+			struct chain_pending *p = &g_chains[chain_idx].pending[k];
+
+			pkg_job_set_state(p->e, PKG_STATE_INSTALLED);
+			if (install_after_produce(chain_idx, p->e, p->replaces, p->built_against) != 0)
+				return 0;
+			pkg_run_close(p->e);
+		}
+	}
+
+	if (install_after_produce(chain_idx, e, g_chains[chain_idx].fetch_resolved_replaces,
+	                          g_chains[chain_idx].built_against) != 0)
 		return 0;
 	return install_finish(chain_idx, e, chain_job_is_final(chain_idx), out_pid, out_pidfd,
 	                      out_chain_idx, out_hostbuild_done_name);
@@ -18512,6 +18958,8 @@ int pkg_build_completed(const char *container_name, int exit_status, pid_t *out_
 		 */
 		if (is_final && g_chains[chain_idx].keep_on_failure) {
 			*out_kept = 1;
+			/* ADR-0416: what the chain built before it stays with it. */
+			g_chains[chain_idx].pending_kept = 1;
 			snprintf(e->kept_build_container, sizeof(e->kept_build_container), "%s",
 			         e->build_container_name);
 			snprintf(e->error + strlen(e->error), sizeof(e->error) - strlen(e->error),
@@ -18807,6 +19255,28 @@ int pkg_build_completed(const char *container_name, int exit_status, pid_t *out_
 		 * The #389 and #553 gates run where production really begins,
 		 * which a second install into the same image waits for.
 		 */
+		/*
+		 * ADR-0416 (#752): a member that is not the chain's last waits,
+		 * set aside, and the chain goes on. Only the last member
+		 * produces, once, with every member, so a chain that fails
+		 * further on leaves its image as it was.
+		 */
+		if (!is_final) {
+			stallwatch_step("pkg install: set the built member aside (ADR-0416)");
+			if (chain_pending_add(chain_idx, e, is_upgrade, prev_version, prev_depends) != 0) {
+				pkg_fail(e, is_upgrade, PIPELINE_INSTALL,
+				         "built, but its build tree could not be set aside for the rest of "
+				         "its install: %s",
+				         strerror(errno));
+				install_keep_prev_version(e, is_upgrade, prev_version, prev_depends);
+				chain_release(chain_idx);
+				return 0;
+			}
+			if (chain_start_next(chain_idx, out_pid, out_pidfd) == 0)
+				return 0;
+			*out_chain_idx = chain_idx;
+			return 1;
+		}
 		g_chains[chain_idx].produce_e = e;
 		snprintf(g_chains[chain_idx].produce_prev_version,
 		         sizeof(g_chains[chain_idx].produce_prev_version), "%s", prev_version);
@@ -19239,7 +19709,7 @@ static int delete_produce_start(int chain_idx, pid_t *out_pid, int *out_pidfd, c
 	ctx.e = g_chains[chain_idx].produce_e;
 	ctx.reason[0] = '\0';
 	produce_report_path(chain_idx, report_path, sizeof(report_path));
-	if (image_version_fork(g_chains[chain_idx].image, delete_mutate, &ctx, NULL, ctx.reason, NULL,
+	if (image_version_fork(g_chains[chain_idx].image, delete_mutate, &ctx, NULL, ctx.reason, NULL, 0,
 	                       report_path, out_pid, out_pidfd, err, err_size) != 0)
 		return -1;
 	g_chains[chain_idx].producer = *out_pid;

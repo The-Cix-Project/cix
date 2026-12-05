@@ -30118,9 +30118,13 @@ static void handle_pkg_resume(int fd, const char *body, size_t body_len)
 	                         &chain_idx, &stdio_write_fd);
 	if (perr != PKG_OK) {
 		json_free(root);
-		/* #763: the step and its errno, when staging failed. */
+		/* #763: the step and its errno, when staging failed. ADR-0416: a
+		 * dependency neither installed nor kept is the box's state, not
+		 * the request's, so a 409 naming it. */
 		if (perr == PKG_ERR_PERSIST_FAILED && pkg_resume_last_error()[0] != '\0')
 			respond_error(fd, 500, "Internal Server Error", pkg_resume_last_error());
+		else if (perr == PKG_ERR_DEP_UNRESOLVABLE && pkg_resume_last_error()[0] != '\0')
+			respond_error(fd, 409, "Conflict", pkg_resume_last_error());
 		else
 			respond_pkg_error(fd, perr);
 		return;
@@ -45795,6 +45799,7 @@ static int cixd_main(int argc, char **argv)
 	 * completed. Before autostart, so this start's own discards are
 	 * not mistaken for them; needs g_epfd for its helper children. */
 	rootfs_discard_sweep(CONTAINER_ROOTFS_DIR);
+	pkg_pending_sweep(); /* ADR-0416: no pending set outlives its process */
 	rootfs_discard_sweep(CONTAINERS_DIR);
 	/* #664: then the bases no definition owns, before autostart, so a
 	 * container this start creates is never one of them. */

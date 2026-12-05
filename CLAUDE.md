@@ -436,6 +436,16 @@ Stated by the owner on 2026-09-26, in these words: *"we should never ever have a
 - **INSTALLED means the image has it.** An ordinary install is marked INSTALLED when its version is recorded, in `pkg_produce_completed()`; until then it stays in flight. An uninstall clears its entry at the same moment and not before. Never move either earlier.
 - **`DELETE /v1/pkg/{name}` waits for its job** (`pkg_delete_ask()`, `PARK_PKGDELETE`), and the rolling drain uninstalls one stray per pass.
 
+## An install becomes one image version, or none
+
+**A chain (an install or upgrade with the dependencies its image lacks) produces its image once, after every member has built; a failure anywhere leaves the image as it was** -- [ADR-0416](docs/adr/0416-an-upgrade-becomes-one-image-version-or-none.md), the owner's choice of 2026-12-05 for #752 (*"Build from pending deps"*).
+
+- **A built member that is not the last is pending:** its whole build tree is renamed aside (`chain_pending_add()`), its row stays at the install stage, and it is not INSTALLED. Never produce a version for one.
+- **A later member may compose its build from its own chain's pending set** (`buildenv_add_tool()`), never from another chain's. A package that builds against the dependencies it adds (dnsmasq@2.90-6) depends on this.
+- **One production merges the set in chain order, then the last member,** each through the link and path-owner gates in the child (`install_mutate()`), and every member becomes INSTALLED at that one commit.
+- **`chain_release()` discards the set,** unless the last member's build was kept for a resume. A daemon start discards every pending tree (`pkg_pending_sweep()`), so a resume missing a dependency is a 409.
+- **Hostbuild chains are unchanged:** their last member is harvested into a root.
+
 ## A device is one record with one state, and every grant asks it
 
 **A physical device is one record in `GET /v1/devices`; one pure function decides its state; every grant asks that function, and the dashboard and cixctl show the same answer.** That is [ADR-0344](docs/adr/0344-a-device-is-one-record-with-one-state-and-every-grant-asks-it.md), accepted by the owner on 2026-10-20 (*"Accepted, no reservation as default but should be a setting"*). Before it, measured on .95, the OS disk was `assignable: true`, one display adapter was two records with opposite answers, and exclusivity was a `strcmp` of ids.

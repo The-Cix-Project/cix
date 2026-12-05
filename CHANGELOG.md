@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### An install becomes one image version, or none (#752, ADR-0416)
+
+- **Before:** an install or upgrade that added dependencies the image lacked produced a new image version for each package in turn. When the package itself then failed to build, the image kept the half that had installed, and containers following it rolled onto it. On the site box (2026-11-26), dnsmasq@2.90-5 added nftables, its build failed, and the cores and a DNS server restarted onto an image with the new dependencies and the old dnsmasq.
+- **Now:** each built package waits, set aside, until the whole install has built; then one image version is produced holding all of them, or, if anything fails, none, and the image keeps the version it had. A later package may build against an earlier one before either is installed, which dnsmasq needs since it builds against what it adds. The link and path-owner gates judge each package against those before it. With `--keep-on-failure` the built packages stay with the kept build for a resume; a resume whose dependency was lost to a restart answers `409` naming it.
+
 ### A full throttle table makes room for a new address (#751 follow-up)
 
 - **Before (0.2.57-755 only):** every clean request kept a throttle entry for its hour of trust, and nothing ever freed one, so once 256 distinct clients had connected, a new failing address was not tracked at all and could never be blocked.

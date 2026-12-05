@@ -24,7 +24,7 @@ A member cannot simply be built before its predecessors are installed, because a
 
 - **Pending members.**
   - A member that builds (or is a cache hit) is set aside whole: its build tree, the btrfs snapshot its build container ran in, is renamed beside the slot's in one step, so its install tree (the extracted artifact the install would merge) travels with it. The slot's next reset finds nothing to discard and takes a fresh snapshot.
-  - Its row stays in flight and says it waits for the rest of its upgrade. It is not INSTALLED and the image is not touched.
+  - Its row stays in flight, at the install stage, and the log says it waits for the rest of its install. It is not INSTALLED and the image is not touched.
   - The build container is then reset for the next member, as today.
 - **A build may compose from its own chain's pending set.**
   - Resolving a declared tool or a tool's runtime dependency asks the installed set first, as today. Only a member of the same chain's pending set at the resolved version also counts.
