@@ -32654,6 +32654,20 @@ static void op_deleteDeployment(const struct api_ctx *ctx)
 
 static void op_applyDeployment(const struct api_ctx *ctx)
 {
+	char version[PKG_VERSION_MAX], msg[256];
+
+	/* #781: applying while this deployment's commit runs would render the
+	 * content stored before it -- measured on the site box, 2026-12-05: a
+	 * container restarted with new secrets and old files, saying nothing.
+	 * Refused until the commit has stored what it commits. */
+	if (pkg_deployment_commit_in_flight(ctx->p[0], version, sizeof(version))) {
+		snprintf(msg, sizeof(msg),
+		         "deployment %s@%s is still being committed; apply once it is stored "
+		         "(GET /v1/pkg/recipe-commit)",
+		         ctx->p[0], version);
+		respond_error_hdrs(ctx->fd, 409, "Conflict", "Retry-After: 2\r\n", msg);
+		return;
+	}
 	handle_deployment_apply(ctx->fd, ctx->p[0], ctx->req->body, ctx->req->body_len);
 }
 

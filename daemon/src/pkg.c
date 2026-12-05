@@ -19769,6 +19769,15 @@ static int deployment_version_ok(const char *v)
  * a source offers, so a lower one would be committed and never used.
  * The caller has already refused a body with an unknown field.
  */
+int pkg_deployment_commit_in_flight(const char *name, char *version, size_t version_size)
+{
+	if (g_recipe_commit.state != RECIPE_COMMIT_RUNNING ||
+	    strcmp(g_recipe_commit.kind, "deployment") != 0 || strcmp(g_recipe_commit.name, name) != 0)
+		return 0;
+	snprintf(version, version_size, "%s", g_recipe_commit.version);
+	return 1;
+}
+
 enum pkg_error pkg_deployment_commit_start(const char *name, const char *version,
                                            const char *content, const char *source, char *err,
                                            size_t err_size)

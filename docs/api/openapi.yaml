@@ -10100,6 +10100,10 @@ paths:
             field only a create reads (restart, restart_delay_seconds,
             depends_on, follow_rolling, follow_rolling_jitter_seconds): remove
             the container and apply again; its secrets are kept (ADR-0392).
+            Also (#781) while a commit of this same deployment is still
+            running (Retry-After): an apply then would render the content
+            stored before the commit. Apply once GET /pkg/recipe-commit shows it
+            done.
             Also a changed definition whose create would answer 409, such
             as an address another container holds (#775).
           content:

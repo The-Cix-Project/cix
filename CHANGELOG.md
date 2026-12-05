@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### An apply waits for its deployment's commit (#781)
+
+- **Before:** applying a deployment while its own commit was still running rendered the content stored before the commit; on the site box a container restarted with the new secrets and the old files, and nothing said so.
+- **Now:** `POST /v1/deployments/{name}/apply` answers `409` with `Retry-After` while a commit of that deployment runs, naming it; once the commit has stored the new version, the apply renders it.
+
 ### An unanswered request names the phase it is stuck in (#755)
 
 - **Before:** an MCP request accepted over TLS and never answered left nothing in the log (twice on the site box, 2026-11-27, for 40 and 180 s), so nothing said where it had stopped.

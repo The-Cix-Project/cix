@@ -1640,6 +1640,10 @@ void pkg_recipe_commit_write_json(struct json_writer *w);
 enum pkg_error pkg_deployment_commit_start(const char *name, const char *version,
                                            const char *content, const char *source, char *err,
                                            size_t err_size);
+/* #781: 1 while a commit of deployment `name` runs, with its version
+ * written; the commit stores the deployment before it stops running, so
+ * an apply refused here and retried renders what was committed. */
+int pkg_deployment_commit_in_flight(const char *name, char *version, size_t version_size);
 
 /*
  * ADR-0323's author stage: writes the next revision of name's newest
