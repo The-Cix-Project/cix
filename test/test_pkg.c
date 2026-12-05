@@ -106,32 +106,6 @@ static int create_image(const struct cix_client *c, const char *name)
 }
 
 /*
- * ADR-0416: an image's current version and how many versions it has
- * produced (the length of its newest-first history), or -1.
- */
-static int image_versions(const struct cix_client *c, const char *name, char *current,
-                          size_t current_size)
-{
-	struct cix_response r;
-	char path[160];
-	const struct json_value *v;
-	int count = -1;
-
-	snprintf(path, sizeof(path), "/v1/images/%s", name);
-	memset(&r, 0, sizeof(r));
-	if (cix_client_request(c, "GET", path, NULL, &r) == 0 && r.status == 200 && r.json != NULL) {
-		const char *cur = json_str_field(r.json, "current_version");
-
-		snprintf(current, current_size, "%s", cur != NULL ? cur : "");
-		v = json_object_get(r.json, "versions");
-		if (v != NULL && v->type == JSON_ARRAY)
-			count = (int)v->u.array.count;
-	}
-	cix_response_free(&r);
-	return count;
-}
-
-/*
  * How long a started daemon gets to answer /v1/health, in 100 ms tries.
  * It was 50 (5 s) at every call site, and the 0.2.57-616 release's
  * selftest on 192.168.15.95 (2026-10-28) failed one of this file's nine
@@ -163,6 +137,32 @@ static int wait_for_daemon(const struct cix_client *c, int max_attempts)
 static const char *json_str_field(const struct json_value *obj, const char *key)
 {
 	return json_as_string(json_object_get(obj, key));
+}
+
+/*
+ * ADR-0416: an image's current version and how many versions it has
+ * produced (the length of its newest-first history), or -1.
+ */
+static int image_versions(const struct cix_client *c, const char *name, char *current,
+                          size_t current_size)
+{
+	struct cix_response r;
+	char path[160];
+	const struct json_value *v;
+	int count = -1;
+
+	snprintf(path, sizeof(path), "/v1/images/%s", name);
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(c, "GET", path, NULL, &r) == 0 && r.status == 200 && r.json != NULL) {
+		const char *cur = json_str_field(r.json, "current_version");
+
+		snprintf(current, current_size, "%s", cur != NULL ? cur : "");
+		v = json_object_get(r.json, "versions");
+		if (v != NULL && v->type == JSON_ARRAY)
+			count = (int)v->u.array.count;
+	}
+	cix_response_free(&r);
+	return count;
 }
 
 /* A fresh Ed25519 private key, PEM, for the catalogue-signing case (ADR-0324). */
