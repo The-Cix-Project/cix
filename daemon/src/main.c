@@ -1739,6 +1739,18 @@ struct conn {
 	time_t out_progress_at;
 	struct conn *out_next;                  /* g_out_pending list linkage */
 	/*
+	 * #755: while CONN_CLIENT, on g_clients, so client_stall_sweep() can
+	 * name the phase of a request that has gone unanswered. accepted_at
+	 * ages a TLS handshake; req_started_at, the first byte of the
+	 * current request, ages everything after it; stall_said makes the
+	 * line once per request.
+	 */
+	struct conn *client_next, *client_prev;
+	int in_client_list;
+	time_t accepted_at;
+	time_t req_started_at;
+	int stall_said;
+	/*
 	 * CONN_EVENTS_WS only (ADR-0339). `ev_pending` is the set of reads
 	 * announced since this stream's last frame -- a SET, not a queue:
 	 * a read that changed ten times is stale once, so it cannot grow
@@ -1947,6 +1959,10 @@ static struct conn g_lo_https_listener_conn;
 #define MAX_PENDING_FREE MAX_EVENTS
 static struct conn *g_pending_free[MAX_PENDING_FREE];
 static int g_pending_free_count;
+
+/* #755: defined with client_stall_sweep(); a client leaves the list when
+ * it stops being CONN_CLIENT. */
+static void client_list_unlink(struct conn *cc);
 
 static void queue_conn_free(struct conn *cc)
 {
@@ -35828,6 +35844,7 @@ static enum console_route_result try_console_upgrade(struct conn *cc, const stru
 	 * return CONSOLE_HANDLED, never CONSOLE_FAILED, since the caller's
 	 * normal cc teardown would now double-free/double-close it. */
 	http_conn_free(&cc->http);
+	client_list_unlink(cc); /* #755: no longer an HTTP request */
 	cc->kind = CONN_CONSOLE_WS;
 	ws_conn_init(&cc->ws);
 	cc->exec_session = sess;
@@ -36112,6 +36129,7 @@ static enum console_route_result try_pkg_build_log_upgrade(struct conn *cc, cons
 	 * PTY/exec-session counterpart needed here, so unlike that route
 	 * this is the ENTIRE repurposing, not just one half of a pair. */
 	http_conn_free(&cc->http);
+	client_list_unlink(cc); /* #755: no longer an HTTP request */
 	cc->kind = CONN_PKG_BUILD_LOG_WS;
 	cc->pkg_chain_idx = chain_idx;
 	ws_conn_init(&cc->ws);
@@ -38206,8 +38224,108 @@ static void kmod_job_done(int exit_status, void *ctx)
 	park_start_waiting(PARK_KMOD);
 }
 
+/* ---------- #755: naming a request that has gone unanswered ---------- */
+
+static struct conn *g_clients;
+
+static void client_list_link(struct conn *cc)
+{
+	cc->client_prev = NULL;
+	cc->client_next = g_clients;
+	if (g_clients != NULL)
+		g_clients->client_prev = cc;
+	g_clients = cc;
+	cc->in_client_list = 1;
+}
+
+/* Called wherever a client connection stops being CONN_CLIENT: its
+ * teardown, and each upgrade to a WebSocket. */
+static void client_list_unlink(struct conn *cc)
+{
+	if (!cc->in_client_list)
+		return;
+	if (cc->client_prev != NULL)
+		cc->client_prev->client_next = cc->client_next;
+	else
+		g_clients = cc->client_next;
+	if (cc->client_next != NULL)
+		cc->client_next->client_prev = cc->client_prev;
+	cc->client_next = cc->client_prev = NULL;
+	cc->in_client_list = 0;
+}
+
+static const char *const g_park_kind_names[PARK_KINDS] = {
+	[PARK_CRED] = "credential check",   [PARK_LOGREAD] = "log read",
+	[PARK_KMOD] = "module load",        [PARK_BACKUP] = "backup",
+	[PARK_UPDATE] = "update",           [PARK_BOOTMGR] = "boot manager",
+	[PARK_VERIFY] = "package verify",   [PARK_PKGDELETE] = "uninstall",
+	[PARK_DATADIR] = "data dir report", [PARK_EVENTSCHECK] = "events check",
+	[PARK_MODESWITCH] = "modeswitch",
+};
+
+#define CLIENT_STALL_SECONDS 10
+
+/*
+ * #755: a request accepted and never answered left nothing in the log
+ * (twice on the site box, 2026-11-27: the MCP client waited 40 and 180 s,
+ * and no audit line or later trace said where it stopped). So once per
+ * request, a client that has been in one phase for CLIENT_STALL_SECONDS
+ * without an answer starting is logged with that phase: the TLS
+ * handshake, the request's headers or body (with the bytes so far), or a
+ * park (with its kind and whether its helper has started). A connection
+ * with nothing received is idle, not stalled, and is not logged; one
+ * whose answer has started belongs to conn_out_sweep().
+ */
+static void client_stall_sweep(void)
+{
+	time_t now = time(NULL);
+	struct conn *cc;
+
+	for (cc = g_clients; cc != NULL; cc = cc->client_next) {
+		char phase[200];
+		time_t since;
+
+		if (cc->stall_said || cc->kind != CONN_CLIENT || cc->out_buf != NULL)
+			continue;
+		if (cc->ssl != NULL && !SSL_is_init_finished(cc->ssl)) {
+			since = cc->accepted_at;
+			snprintf(phase, sizeof(phase), "still in the TLS handshake");
+		} else if (cc->park != NULL) {
+			since = cc->req_started_at;
+			snprintf(phase, sizeof(phase), "parked on a %s (%s) for %s %s",
+			         g_park_kind_names[cc->park->kind] != NULL ? g_park_kind_names[cc->park->kind]
+			                                                   : "park",
+			         cc->park->running ? "its helper is running" : "waiting for a helper",
+			         cc->http.method, cc->http.path);
+		} else if (cc->http.len == 0) {
+			continue;
+		} else if (cc->http.headers_end < 0) {
+			since = cc->req_started_at;
+			snprintf(phase, sizeof(phase), "reading its headers, %zu bytes so far",
+			         cc->http.len);
+		} else if ((long)(cc->http.len - (size_t)cc->http.headers_end) <
+		           cc->http.content_length) {
+			since = cc->req_started_at;
+			snprintf(phase, sizeof(phase), "reading the body of %s %s, %zu of %ld bytes",
+			         cc->http.method, cc->http.path,
+			         cc->http.len - (size_t)cc->http.headers_end, cc->http.content_length);
+		} else {
+			since = cc->req_started_at;
+			snprintf(phase, sizeof(phase),
+			         "received whole (%s %s, %zu bytes) and never answered or parked",
+			         cc->http.method, cc->http.path, cc->http.len);
+		}
+		if (since == 0 || now - since < CLIENT_STALL_SECONDS)
+			continue;
+		logstore_write("cixd", "warn", "a request from %s has had no answer for %lds: %s (#755)",
+		               cc->peer_ip, (long)(now - since), phase);
+		cc->stall_said = 1;
+	}
+}
+
 static void client_conn_teardown(struct conn *cc)
 {
+	client_list_unlink(cc);
 	conn_out_unlink(cc);
 	free(cc->out_buf);
 	cc->out_buf = NULL;
@@ -38781,6 +38899,7 @@ static enum console_route_result try_events_upgrade(struct conn *cc, const struc
 	cc->out_buf = NULL;
 	cc->out_len = 0;
 	cc->out_sent = 0;
+	client_list_unlink(cc); /* #755: no longer an HTTP request */
 	cc->kind = CONN_EVENTS_WS;
 	ws_conn_init(&cc->ws);
 	memset(cc->ev_pending, 0, sizeof(cc->ev_pending));
@@ -40852,6 +40971,11 @@ static void handle_client_event(struct conn *cc)
 			return;
 		}
 
+		/* #755: the request's age starts at its first byte. */
+		if (cc->http.len == 0) {
+			cc->req_started_at = time(NULL);
+			cc->stall_said = 0;
+		}
 		if (http_conn_feed(&cc->http, buf, (size_t)n) != 0) {
 			g_response_conn = cc;
 			respond_error(cc->fd, 400, "Bad Request", "request too large");
@@ -43189,7 +43313,11 @@ static void accept_loop(struct conn *listener)
 			}
 			close(client_fd);
 			free(cc);
+			continue;
 		}
+		/* #755: watched until it answers. */
+		cc->accepted_at = time(NULL);
+		client_list_link(cc);
 	}
 }
 
@@ -45963,6 +46091,7 @@ static int cixd_main(int argc, char **argv)
 		 * stream -- after the batch for the same reason. */
 		events_ws_flush_all();
 		conn_out_sweep();
+		client_stall_sweep(); /* #755 */
 
 		/* ADR-0375: after the pass's output is flushed, never in the
 		 * middle of serving one. */

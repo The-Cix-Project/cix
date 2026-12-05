@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### An unanswered request names the phase it is stuck in (#755)
+
+- **Before:** an MCP request accepted over TLS and never answered left nothing in the log (twice on the site box, 2026-11-27, for 40 and 180 s), so nothing said where it had stopped.
+- **Now:** once per request, a client unanswered for 10 s is logged as a `cixd` warning naming its phase: still in the TLS handshake, reading its headers or body (with the bytes so far), parked (with the park's kind and whether its helper is running), or received whole and never answered. Idle connections with nothing received are not logged. This names the cause of the next occurrence; #755 stays open until it is fixed.
+
 ### A login shell and home have host defaults and container overrides
 
 - **Before:** a directory user's shell and home came only from the user's record; a user with none got glauth's `/bin/bash`, which a Cix image does not carry, and `/home/<name>`.
