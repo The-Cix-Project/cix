@@ -32665,7 +32665,7 @@ static void op_applyDeployment(const struct api_ctx *ctx)
 		         "deployment %s@%s is still being committed; apply once it is stored "
 		         "(GET /v1/pkg/recipe-commit)",
 		         ctx->p[0], version);
-		respond_error_hdrs(ctx->fd, 409, "Conflict", "Retry-After: 2\r\n", msg);
+		respond_error_hdrs(ctx->fd, 409, "Conflict", "Retry-After: 2\r\n", msg, 0);
 		return;
 	}
 	handle_deployment_apply(ctx->fd, ctx->p[0], ctx->req->body, ctx->req->body_len);
