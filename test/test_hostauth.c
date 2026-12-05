@@ -2300,7 +2300,7 @@ int main(void)
 						 * emptying the list restores ADR-0370.
 						 */
 						{
-							char put_named[1024], put_empty[1024];
+							char put_named[1024], put_empty[1024], admin_group[64] = "";
 							int idle = -1;
 							struct json_writer gw;
 							const struct json_value *ag = NULL;
@@ -2315,6 +2315,10 @@ int main(void)
 								idle = (int)json_as_number(
 								    json_object_get(r.json, "idle_timeout_seconds"));
 							}
+							if (ag != NULL && ag->type == JSON_ARRAY && ag->u.array.count > 0 &&
+							    json_as_string(ag->u.array.items[0]) != NULL)
+								snprintf(admin_group, sizeof(admin_group), "%s",
+								         json_as_string(ag->u.array.items[0]));
 							jw_init(&gw);
 							jw_arr_open(&gw);
 							for (k = 0; ag != NULL && ag->type == JSON_ARRAY &&
@@ -2353,6 +2357,76 @@ int main(void)
 								fprintf(stderr, "FAIL: ADR-0410 a named user's app password "
 								                "creates a group, expected 201, got %d\n",
 								        st);
+								ok = 0;
+							}
+							/*
+							 * ADR-0411: still never an account that holds
+							 * identity:write, a group that grants it, or a
+							 * membership of one; an ordinary account is the
+							 * named user's to manage.
+							 */
+							st = basic_request("POST", "/v1/ldap/users/root_admin/app-passwords",
+							                   "root_admin", admin_secret, "{\"name\":\"takeover\"}",
+							                   body, sizeof(body));
+							if (st != 403) {
+								fprintf(stderr, "FAIL: ADR-0411 an app password must not mint "
+								                "one for an admin, expected 403, got %d\n",
+								        st);
+								ok = 0;
+							}
+							st = basic_request("POST", "/v1/ldap/users/plain_user/app-passwords",
+							                   "root_admin", admin_secret, "{\"name\":\"ordinary\"}",
+							                   body, sizeof(body));
+							if (st != 201) {
+								fprintf(stderr, "FAIL: ADR-0411 a named user's app password "
+								                "manages an ordinary account, expected 201, got "
+								                "%d %.200s\n",
+								        st, body);
+								ok = 0;
+							}
+							if (admin_group[0] != '\0') {
+								char gpath[128];
+								int agid = -1;
+
+								snprintf(gpath, sizeof(gpath), "/v1/ldap/groups/%s", admin_group);
+								memset(&r, 0, sizeof(r));
+								if (request_with_token(&client, "GET", gpath, token, NULL, &r) ==
+								        0 &&
+								    r.status == 200 && r.json != NULL)
+									agid = (int)json_as_number(
+									    json_object_get(r.json, "gidnumber"));
+								cix_response_free(&r);
+								if (agid > 0) {
+									char ubody[160];
+
+									snprintf(ubody, sizeof(ubody),
+									         "{\"name\":\"climber\",\"primarygroup\":%d}", agid);
+									st = basic_request("POST", "/v1/ldap/users", "root_admin",
+									                   admin_secret, ubody, body, sizeof(body));
+									if (st != 403) {
+										fprintf(stderr, "FAIL: ADR-0411 an app password must "
+										                "not make an admin, expected 403, got "
+										                "%d\n",
+										        st);
+										ok = 0;
+									}
+									st = basic_request("PUT", gpath, "root_admin", admin_secret,
+									                   "{\"description\":\"x\"}", body,
+									                   sizeof(body));
+									if (st != 403) {
+										fprintf(stderr, "FAIL: ADR-0411 an app password must "
+										                "not change an admin group, expected "
+										                "403, got %d\n",
+										        st);
+										ok = 0;
+									}
+								} else {
+									fprintf(stderr, "FAIL: ADR-0411 admin group %s's gid\n",
+									        admin_group);
+									ok = 0;
+								}
+							} else {
+								fprintf(stderr, "FAIL: ADR-0411 no admin group to test\n");
 								ok = 0;
 							}
 							memset(&r, 0, sizeof(r));

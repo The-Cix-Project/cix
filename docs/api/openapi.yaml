@@ -868,9 +868,12 @@ paths:
                     (users, groups, permissions, app passwords), which
                     ADR-0370 otherwise refuses to every app password. The
                     permission itself still comes from the user's groups.
-                    Optional: absent leaves the list as it is. Since this
-                    operation needs identity:write, an app password can only
-                    change the list if its user is already on it.
+                    Optional: absent leaves the list as it is. Even for a
+                    user on the list, an app password never changes an
+                    account that holds identity:write, a group that grants
+                    it, a membership of one, permissions or this
+                    configuration (ADR-0411, 403), so only a login session
+                    changes the list.
       responses:
         "200":
           description: Updated
@@ -20311,7 +20314,10 @@ components:
             type: string
           description: >
             ADR-0410: users whose app passwords may write identities; empty
-            means none, as ADR-0370 has it.
+            means none, as ADR-0370 has it. Even for them, an app password
+            never changes an account that holds identity:write, a group that
+            grants it, a membership of one, permissions or this
+            configuration (ADR-0411, 403).
         ldap_port:
           type: integer
         ldap_tls:

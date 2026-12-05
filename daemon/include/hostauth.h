@@ -201,6 +201,10 @@ enum hostauth_perm_error hostauth_set_group_permissions(const char *group, const
                                                          size_t detail_size);
 /* Whether username holds permission through any of their groups. */
 int hostauth_user_has_permission(const char *username, const char *permission);
+
+/* 1 when the group's own grants include `permission` (ADR-0411 asks it
+ * for identity:write). */
+int hostauth_group_grants(const char *group, const char *permission);
 /* Whether permission is a word in the contract's vocabulary. */
 int hostauth_permission_is_known(const char *permission);
 /* {"vocabulary": [...], "groups": {"<group>": [...]}} */

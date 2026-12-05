@@ -1497,6 +1497,17 @@ int hostauth_user_has_permission(const char *username, const char *permission)
 	return user_holds_under(g_perm_groups, g_perm_group_count, username, idx);
 }
 
+int hostauth_group_grants(const char *group, const char *permission)
+{
+	int idx = perm_index(permission);
+	int gi;
+
+	if (group == NULL || idx < 0)
+		return 0;
+	gi = perm_group_find(g_perm_groups, g_perm_group_count, group);
+	return gi >= 0 && g_perm_groups[gi].has[idx];
+}
+
 struct holder_query {
 	const struct perm_group *groups;
 	int count;

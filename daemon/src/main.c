@@ -33976,6 +33976,119 @@ static enum hostauth_authz request_authz(const struct http_request *req, const c
  * Returns 1 when the handler may run; otherwise the response has been
  * written.
  */
+/*
+ * ADR-0411: what an app password may do with identity:write, which
+ * ADR-0410 allows to named users. Only the account and group operations,
+ * and never on a protected target: a group whose own grants include
+ * identity:write (every admin group among them), a user who holds
+ * identity:write, or a body that would make anyone a member of such a
+ * group. Without this, an agent could take over the owner's account or
+ * make one for itself that can (the lab session's report, 2026-12-05),
+ * and the owner treats chat messages from his account as approvals.
+ * Permissions, the host-auth configuration, LDAP servers and sessions
+ * stay a login session's. A session is never limited here.
+ *
+ * Asked by dispatch() after authorize_route() and by api_run() for an
+ * MCP tool call, the two ways an operation runs for a caller. 1 when
+ * refused, with why written.
+ */
+static int identity_app_password_refuses(const struct api_route *route,
+                                         char params[][APIROUTE_PARAM_MAX], const char *body,
+                                         size_t body_len, char *why, size_t why_size)
+{
+	static const char *const allowed[] = {
+		"createLdapUser", "updateLdapUser",  "deleteLdapUser",  "createLdapUserAppPassword",
+		"deleteLdapUserAppPassword", "createLdapGroup", "updateLdapGroup", "deleteLdapGroup",
+	};
+	const char *op = route->op_id;
+	int is_user_op, k, ok = 0;
+
+	if (g_req_basic != 1 || route->permission == NULL ||
+	    strcmp(route->permission, "identity:write") != 0)
+		return 0;
+	for (k = 0; k < (int)(sizeof(allowed) / sizeof(allowed[0])); k++)
+		ok = ok || strcmp(op, allowed[k]) == 0;
+	if (!ok) {
+		snprintf(why, why_size,
+		         "%s changes who may do what on this host, which takes a login session, not an "
+		         "app password (ADR-0411)",
+		         op);
+		return 1;
+	}
+	is_user_op = strstr(op, "LdapUser") != NULL;
+	if (strcmp(op, "createLdapUser") != 0 && strcmp(op, "createLdapGroup") != 0) {
+		if (is_user_op && hostauth_user_has_permission(params[0], "identity:write")) {
+			snprintf(why, why_size,
+			         "%s holds identity:write; changing that account, its keys or its app "
+			         "passwords takes a login session (ADR-0411)",
+			         params[0]);
+			return 1;
+		}
+		if (!is_user_op && hostauth_group_grants(params[0], "identity:write")) {
+			snprintf(why, why_size,
+			         "group %s grants identity:write; changing it takes a login session "
+			         "(ADR-0411)",
+			         params[0]);
+			return 1;
+		}
+	}
+	/* A group's proposed name and gid: a rename carries the name's
+	 * permission entry (ADR-0147), so neither may be a protected one. */
+	if (strcmp(op, "createLdapGroup") == 0 || strcmp(op, "updateLdapGroup") == 0) {
+		struct json_value *root = body != NULL ? json_parse(body, body_len) : NULL;
+		const char *nn = root != NULL ? json_as_string(json_object_get(root, "name")) : NULL;
+		const struct json_value *jg = root != NULL ? json_object_get(root, "gidnumber") : NULL;
+		const struct ldap_group *g =
+		    jg != NULL && jg->type == JSON_NUMBER ? ldap_group_find_by_gid((int)json_as_number(jg))
+		                                          : NULL;
+		const char *hit = nn != NULL && hostauth_group_grants(nn, "identity:write") ? nn
+		                  : g != NULL && hostauth_group_grants(g->name, "identity:write")
+		                      ? g->name
+		                      : NULL;
+
+		if (hit != NULL)
+			snprintf(why, why_size,
+			         "group %s grants identity:write; taking its name or gid takes a login "
+			         "session (ADR-0411)",
+			         hit);
+		json_free(root);
+		if (hit != NULL)
+			return 1;
+	}
+	/* A user's groups, as proposed by the body: none may be protected. */
+	if (strcmp(op, "createLdapUser") == 0 || strcmp(op, "updateLdapUser") == 0) {
+		struct json_value *root = body != NULL ? json_parse(body, body_len) : NULL;
+		const struct json_value *jp = root != NULL ? json_object_get(root, "primarygroup") : NULL;
+		const struct json_value *js =
+		    root != NULL ? json_object_get(root, "secondary_groups") : NULL;
+		int gids[1 + LDAP_USER_MAX_SECONDARY_GROUPS], n = 0, refused = 0;
+		size_t i;
+
+		if (jp != NULL && jp->type == JSON_NUMBER)
+			gids[n++] = (int)json_as_number(jp);
+		for (i = 0; js != NULL && js->type == JSON_ARRAY && i < js->u.array.count &&
+		            n < (int)(sizeof(gids) / sizeof(gids[0]));
+		     i++)
+			if (js->u.array.items[i]->type == JSON_NUMBER)
+				gids[n++] = (int)json_as_number(js->u.array.items[i]);
+		for (k = 0; k < n && !refused; k++) {
+			const struct ldap_group *g = ldap_group_find_by_gid(gids[k]);
+
+			if (g != NULL && hostauth_group_grants(g->name, "identity:write")) {
+				snprintf(why, why_size,
+				         "group %s grants identity:write; making a member of it takes a login "
+				         "session (ADR-0411)",
+				         g->name);
+				refused = 1;
+			}
+		}
+		json_free(root);
+		if (refused)
+			return 1;
+	}
+	return 0;
+}
+
 static int authorize_route(int fd, const struct http_request *req, const struct api_route *route,
                            int is_head)
 {
@@ -34251,6 +34364,17 @@ static void dispatch(int fd, const struct http_request *req)
 
 			if (!authorize_route(fd, req, &g_api_routes[idx], is_head))
 				return;
+			{
+				char why[256];
+
+				if (identity_app_password_refuses(&g_api_routes[idx], params, req->body,
+				                                  req->body_len, why, sizeof(why))) {
+					logstore_write("audit", "warn", "%s %s %s REFUSED (%s)", audit_who(),
+					               req->method, req->path, why);
+					respond_error(fd, 403, "Forbidden", why);
+					return;
+				}
+			}
 
 			/*
 			 * The route is known, so its declared parameters are
@@ -38416,6 +38540,31 @@ static int api_run(const char *method, const char *path, const char *body_in, si
 		if (out_type_size > 0)
 			snprintf(out_type, out_type_size, "application/json");
 		return 0;
+	}
+	/* ADR-0411: an MCP tool call is the caller's own request, so the
+	 * app-password identity guard dispatch() asks applies here too. */
+	{
+		char why[256];
+
+		if (identity_app_password_refuses(&g_api_routes[idx], params, body_in, body_in_len, why,
+		                                  sizeof(why))) {
+			struct json_writer w;
+
+			logstore_write("audit", "warn", "%s %s %s REFUSED (%s)", audit_who(), method, path,
+			               why);
+			jw_init(&w);
+			jw_obj_open(&w);
+			jw_key(&w, "error");
+			jw_str(&w, why);
+			jw_obj_close(&w);
+			*out_body = w.buf != NULL ? strndup(w.buf, w.len) : NULL;
+			*out_len = *out_body != NULL ? strlen(*out_body) : 0;
+			jw_free(&w);
+			*out_status = 403;
+			if (out_type_size > 0)
+				snprintf(out_type, out_type_size, "application/json");
+			return 0;
+		}
 	}
 	if (body_in != NULL && body_in_len > 0) {
 		req_body = malloc(body_in_len + 1);

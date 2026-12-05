@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted on 2026-12-04 by the owner, answering directly in the platform session (*"Lift the rule for lab"*), over keeping ADR-0370's rule unchanged and over a narrower agent-only permission. It amends [ADR-0370](0370-an-app-password-never-writes-identities.md): the rule stands for every other user.
+Accepted on 2026-12-04 by the owner, answering directly in the platform session (*"Lift the rule for lab"*), over keeping ADR-0370's rule unchanged and over a narrower agent-only permission. It amends [ADR-0370](0370-an-app-password-never-writes-identities.md): the rule stands for every other user. Narrowed on 2026-12-05 by [ADR-0411](0411-an-app-password-never-writes-an-identity-that-can-write-identities.md): even for a named user, an app password writes only ordinary identities.
 
 ## Context
 
