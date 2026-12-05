@@ -2462,6 +2462,44 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 66 build tar
 - **#689 live:** 687 ran its first drain at 11:02:26 (`image gc: set aside 3 version(s)`). At 11:10 `cixctl process ls` showed no cixd child but procfuse and the watchdog. A look logs nothing when it finds the drops settled or still pending, so that absence alone cannot tell a working check from one that never ran. Nor does the gap between staging and switching prove it: 9 s at 687 → 688, but 5 s at 686 → 687, on the old code, so a short gap shows only that no check was pending then. What holds the change is `test_blocking_waits` and the code. A `deleted subvolumes were still being freed after 7200 s` line would show the looks ran for two hours without holding anything, and that drops are not settling on .95.
 - **#690 shown live at the next switch.** It acts in the process that *writes* the handover, and 686 wrote this one, so the kernel log again took 2,180 lines at 11:02:26. At the 687 → 688 switch (12:22:12, 687 writing), the kernel log has no line at all from two seconds before to five seconds after.
 
+## Part 388: sources, kept builds, volumes, IPC and disks that move (ADR-0404 to ADR-0409, #745, 0.2.57-738 to -746)
+
+Recorded after the fact, on 2026-12-05; these releases shipped between 2026-11-29 and 2026-12-04 without a part of their own.
+
+**What shipped.**
+- **Sources (738, 739):**
+  - A fetch reports every wrong checksum before it fails, so a recipe's unknown hashes cost one fetch, not one per source (#777).
+  - A recipe may declare up to 8192 sources (ADR-0404), for Grafana's Go workspace.
+  - #778's follow-ups: a certificate's name-count refusal needs `pki_names`, and a reissue never stages a mismatched key and certificate.
+- **Kept builds (740):**
+  - A kept build container is not a free slot, and a retry keeps the name of one that still exists (#770, which also fixed #761).
+  - Finalize leaves a recipe's `verbatim` files as built (cbs#323), which made the `claude` image work.
+  - A package build has no address-space limit beneath its cgroup (cbs#324).
+- **Volumes and keys (741):** `nocow: true` creates a volume without copy-on-write (ADR-0405), and `pki_key_gid` stages a container's TLS key readable by one group (ADR-0406). The kernel config gains KVM and vhost.
+- **IPC (742):** every container, build containers included, has its own IPC namespace, and the kernel gains System V IPC and POSIX message queues (ADR-0407), so PostgreSQL can create its shared-memory segment.
+- **Six fixes (744):**
+  - Build ISO creates its `iso-builder` image itself (ADR-0408, #780).
+  - A container read never returns a value rendered from a deployment secret (#748).
+  - Every container resolves `localhost` without a DNS server (#772).
+  - A converge logs an entry it cannot start once, not on every pass (#767).
+  - A second recipe sync is refused until the first one's merge ends (#741).
+  - The dashboard no longer offers to change an adopted volume's owner (#746).
+- **Disks that move (743, 745, 746, #745, ADR-0409):**
+  - A storage role follows its disk's filesystem to whatever name the kernel gives it, and mounts it when it appears.
+  - One disk has one role, and a disk that leaves gives its name back.
+  - A volume on an absent disk has no path, and its containers wait for the disk.
+
+**How it was verified.**
+- **Compile probes:** each tag is the commit of its compile probe or an ancestor of it:
+  - 846 (738), 847 (739), 850 (740), 853 (741), 854 (742), 855 (743), 856 (744), 858 (745), 859 (746).
+  - Their build logs are no longer retained on the box, so their results are not re-readable now.
+- **Measured on the box before each fix, as the CHANGELOG entries record:**
+  - PostgreSQL's `shmget` answered "Function not implemented" (742).
+  - The forge's push hook failed when the site DNS's upstream answered `localhost` (744).
+  - A converge logged the same refusal on every loop turn (744).
+  - Both role disks replugged at once came back under each other's names (745, 746).
+- **Live:** each release since has switched in place, and 0.2.57-755 runs now (switched 21:51 UTC, 2026-12-05). #745 stays open until a live replug of both drives on a current release.
+
 ## Part 387: login shells and homes, unanswered requests named, an apply that waits for its commit (ADR-0415, #755, #781, 0.2.57-752 to -754)
 
 **What shipped.**
