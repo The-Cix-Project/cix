@@ -2462,6 +2462,18 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 66 build tar
 - **#689 live:** 687 ran its first drain at 11:02:26 (`image gc: set aside 3 version(s)`). At 11:10 `cixctl process ls` showed no cixd child but procfuse and the watchdog. A look logs nothing when it finds the drops settled or still pending, so that absence alone cannot tell a working check from one that never ran. Nor does the gap between staging and switching prove it: 9 s at 687 → 688, but 5 s at 686 → 687, on the old code, so a short gap shows only that no check was pending then. What holds the change is `test_blocking_waits` and the code. A `deleted subvolumes were still being freed after 7200 s` line would show the looks ran for two hours without holding anything, and that drops are not settling on .95.
 - **#690 shown live at the next switch.** It acts in the process that *writes* the handover, and 686 wrote this one, so the kernel log again took 2,180 lines at 11:02:26. At the 687 → 688 switch (12:22:12, 687 writing), the kernel log has no line at all from two seconds before to five seconds after.
 
+## Part 387: login shells and homes, unanswered requests named, an apply that waits for its commit (ADR-0415, #755, #781, 0.2.57-752 to -754)
+
+**What shipped.**
+- **0.2.57-752, ADR-0415:** a login shell and home are chosen in the owner's order: the container's own `ldap_login_shell` / `ldap_login_home`, else the user's record, else the directory default `login_shell` / `login_home`. cixd writes the default into glauth's config for users with none, because glauth itself answers `/bin/bash`, which does not exist on Cix (read in glauth v2.4.0's `config.go`).
+- **0.2.57-753, #755:** a request with no answer after 10 s is logged once as a warning naming its phase: the TLS handshake, reading headers or body, parked on a named kind of work, or received whole and never answered. It is a diagnostic; #755 stays open until a stall names its cause.
+- **0.2.57-754, #781:** `POST /v1/deployments/{name}/apply` answers 409 with `Retry-After` while a commit of the same deployment runs. On the site box an apply sent in the same second as its commit had restarted a container with new secrets and old files.
+
+**How it was verified.**
+- **Compile probes:** 868 (752), 869 (753) and 871 (754) each passed the full selftest before tagging. 870 failed to compile the first #781 build, a call missing its last argument; 871 carried the fix. `test_daemon` covers ADR-0415's order and the path checks.
+- **Before building ADR-0415, measured on the box:** nslcd 0.9.13 takes `map passwd loginShell|homeDirectory` with a `${attr:-default}` expression (probe-nslcdmap), and glauth v2.4.0 always returns a shell and a home (probe-glauthshell). That is why the directory default is written into glauth, not into nslcd.
+- **Live:** each release switched in place on the site box (752 at 19:38, 753 at 20:21, 754 at 21:06 UTC, 2026-12-05). vpn-1 and vpn-2 kept their pids through all three and had dial tone afterwards.
+
 ## Part 386: who may change identities and owner-only services, and who may log in (ADR-0410 to ADR-0414, 0.2.57-747 to -751)
 
 **What shipped.**
