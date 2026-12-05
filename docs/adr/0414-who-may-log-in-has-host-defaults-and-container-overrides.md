@@ -35,7 +35,7 @@ A site keeping a class of accounts (for example automated agents' accounts) off 
 - One host setting keeps a class of accounts off every directory-login container, from each container's next start; a container that needs them in says so in its own list.
 - An operator sees per container whether the rule is in force (`applied`) and decides when to restart.
 - **A deny is only as strong as control of the group it names.** A user who can put accounts into or out of that group decides who it holds. Where that matters, an allow list naming a group that ADR-0413 protects is the enforceable form.
-- **Not yet measured live: that glauth evaluates the `(!...)` clause.** The filter is standard LDAP. Before a default deny is relied on, it is checked on the box against accounts denied through a primary group, through a secondary group, and not denied.
+- **Measured live on 2026-12-05: glauth evaluates the `(!...)` clause.** The deny filter returned no entry for an account denied through its primary group and one denied through a secondary group, and returned the account in neither; the same filter without the clause returned all three. Run by the lab agent on throwaway accounts with the owner's go, then undone.
 
 ## Alternatives
 

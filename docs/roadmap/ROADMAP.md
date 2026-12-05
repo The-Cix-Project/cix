@@ -2488,7 +2488,7 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 66 build tar
   - The owner set `owner_users` and `owner_only` from his own login (audit log: two `osakka PUT /v1/system/hostauth-config`).
   - With a non-owner login, reading `chat`'s files answered 403 and its status 200.
   - vpn-1 and vpn-2 had dial tone after every switch.
-- **Not yet measured live:** that glauth evaluates ADR-0414's `(!...)` clause. It is checked against denied and allowed accounts before a default deny is relied on.
+- **The deny, measured live (2026-12-05):** an ldapsearch with ADR-0414's deny filter returned nothing for an account in the denied group as its primary and as a secondary group, and the account in neither; without the deny clause it returned all three. Run on throwaway accounts by the lab agent with the owner's go, then undone.
 
 ## Part 385: a container's certificate may carry extra names (#778, 0.2.57-737)
 
