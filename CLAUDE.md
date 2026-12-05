@@ -577,6 +577,15 @@ Stated by the owner on 2026-09-26, in these words: *"we should never ever have a
 - **A sync never deletes a deployment**, so a source dropping a file forgets nothing; only `DELETE /v1/deployments/{name}` does, kept secrets included.
 - **With two writable sources a new name needs `--source` named**: a new package `--source=cix-recipes`, a new deployment `--source=gibsson-1`. On the box the site source is writable since 0.2.57-727 (2026-11-26); its first push-back was `dav@2.0.1`, committed by cixd and stored at that version.
 
+## Who may log in has host defaults and container overrides
+
+**Who may log in to an `ldap_client` container is one decision, `ldap_login_authz_line()`: the host's `login_allow_groups` / `login_deny_groups` (LDAP config), replaced per container by `ldap_allow_groups` / `ldap_deny_groups` when it declares them; deny wins** -- [ADR-0414](docs/adr/0414-who-may-log-in-has-host-defaults-and-container-overrides.md), the owner on 2026-12-05 (*"I want full control to be in place ... settable defaults with overrides"*).
+
+- **Never render nslcd.conf anywhere but `ldap_client_nslcd_render()`, and only at a container's start.** A default change reaches a running container at its next start; `ldap_login.applied` in its read says whether it has. Never write nslcd.conf into a running container or restart its nslcd: a deployment that hard-links nslcd's socket into sshd's chroot loses logins (measured, ADR-0414).
+- **Owner-only containers take no host default** (ADR-0412); never let a default reach them.
+- **A group a login list names is not renamed or deleted** (409); a rename or delete would silently lift a deny.
+- **Never put a login restriction in an image's `sshd_config` instead**; it is invisible to the platform and SSH-only.
+
 ## A container's LDAP account is staged before it starts
 
 **`ldap_provision` makes the container's own search-only account, and stages its secret, before `clone3()`; a file in `files[]` names it as `{{LDAP:PROVISIONED_DN}}` / `{{LDAP:PROVISIONED_SECRET}}`** -- [ADR-0389](docs/adr/0389-a-containers-ldap-account-is-staged-before-it-starts.md), the owner's go-ahead of 2026-11-22 for #733.

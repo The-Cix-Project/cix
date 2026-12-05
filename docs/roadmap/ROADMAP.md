@@ -2462,6 +2462,34 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 66 build tar
 - **#689 live:** 687 ran its first drain at 11:02:26 (`image gc: set aside 3 version(s)`). At 11:10 `cixctl process ls` showed no cixd child but procfuse and the watchdog. A look logs nothing when it finds the drops settled or still pending, so that absence alone cannot tell a working check from one that never ran. Nor does the gap between staging and switching prove it: 9 s at 687 → 688, but 5 s at 686 → 687, on the old code, so a short gap shows only that no check was pending then. What holds the change is `test_blocking_waits` and the code. A `deleted subvolumes were still being freed after 7200 s` line would show the looks ran for two hours without holding anything, and that drops are not settling on .95.
 - **#690 shown live at the next switch.** It acts in the process that *writes* the handover, and 686 wrote this one, so the kernel log again took 2,180 lines at 11:02:26. At the 687 → 688 switch (12:22:12, 687 writing), the kernel log has no line at all from two seconds before to five seconds after.
 
+## Part 386: who may change identities and owner-only services, and who may log in (ADR-0410 to ADR-0414, 0.2.57-747 to -751)
+
+**What shipped.**
+- **0.2.57-747, ADR-0410:** `app_password_identity_writers` names users whose app passwords may write identities, decided by their groups; empty by default.
+- **0.2.57-748, ADR-0411:** even then, an app password never changes an account or group holding identity, system or config write, a membership of one, permissions or the host-auth configuration. One decision, `identity_app_password_refuses()`, asked for REST and MCP alike.
+- **0.2.57-749, ADR-0412:** `owner_users` and `owner_only`. A marked deployment, its container and its volumes change only from an owner's login session; everyone else gets status reads. Once there is an owner, the host-auth configuration and owners' accounts are owner-only too. The three host-auth name lists share one implementation.
+- **0.2.57-750, ADR-0413:** `protected_groups`, set by the owner, extends ADR-0411's protection to listed groups and their members.
+- **0.2.57-751, ADR-0414:**
+  - Host defaults `login_allow_groups` / `login_deny_groups`, overridden per container by `ldap_allow_groups` / `ldap_deny_groups`; deny wins, and owner-only containers take no default.
+  - A default reaches a container at its next start; the read's `ldap_login.applied` says whether it has.
+  - A group a login list names cannot be renamed or deleted.
+  - cixctl flags for every list.
+
+**How it was verified.**
+- **Compile probes:** each release's `probe-cix-compile` passed the full selftest before tagging (861, 862, 864, 865). `test_hostauth` covers ADR-0410 to ADR-0413:
+  - named and emptied writers;
+  - an app password refused for an admin's app passwords, for making a member of an admin group, for renaming or re-gidding onto one, for the host-auth PUT, and through an MCP tool call;
+  - a second admin's session refused for the owner lists, the owner's account and a marked deployment;
+  - status reads open;
+  - joining and deleting a protected group refused.
+  `test_daemon` covers ADR-0414's defaults, combination, overrides, `applied` and the delete refusal.
+- **Live:**
+  - 747 to 750 each switched in place, with the host-auth configuration read back unchanged after every switch.
+  - The owner set `owner_users` and `owner_only` from his own login (audit log: two `osakka PUT /v1/system/hostauth-config`).
+  - With a non-owner login, reading `chat`'s files answered 403 and its status 200.
+  - vpn-1 and vpn-2 had dial tone after every switch.
+- **Not yet measured live:** that glauth evaluates ADR-0414's `(!...)` clause. It is checked against denied and allowed accounts before a default deny is relied on.
+
 ## Part 385: a container's certificate may carry extra names (#778, 0.2.57-737)
 
 **What shipped.**

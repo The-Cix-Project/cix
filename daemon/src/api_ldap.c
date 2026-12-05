@@ -213,6 +213,56 @@ void handle_ldap_config_put(int fd, const char *body, size_t body_len)
 		const struct json_value *jsplainport = json_object_get(root, "server_plaintext_port");
 		const struct json_value *jstls = json_object_get(root, "server_tls");
 		const struct json_value *jstlsport = json_object_get(root, "server_tls_port");
+		const struct json_value *jla = json_object_get(root, "login_allow_groups");
+		const struct json_value *jld = json_object_get(root, "login_deny_groups");
+
+		/*
+		 * ADR-0414: the host's default login groups, a fourth
+		 * independent group with the same absent-means-unchanged rule.
+		 * Checked whole by the setter before anything is written.
+		 */
+		if (jla != NULL || jld != NULL) {
+			const char *allow[LDAP_LOGIN_GROUPS_MAX], *deny[LDAP_LOGIN_GROUPS_MAX];
+			int an = -1, dn = -1;
+			size_t i;
+
+			if ((jla != NULL && (jla->type != JSON_ARRAY ||
+			                     jla->u.array.count > LDAP_LOGIN_GROUPS_MAX)) ||
+			    (jld != NULL && (jld->type != JSON_ARRAY ||
+			                     jld->u.array.count > LDAP_LOGIN_GROUPS_MAX))) {
+				json_free(root);
+				respond_error(fd, 400, "Bad Request",
+				              "login_allow_groups and login_deny_groups must be arrays of at "
+				              "most 16 group names");
+				return;
+			}
+			if (jla != NULL) {
+				for (i = 0; i < jla->u.array.count; i++)
+					allow[i] = json_as_string(jla->u.array.items[i]);
+				an = (int)jla->u.array.count;
+			}
+			if (jld != NULL) {
+				for (i = 0; i < jld->u.array.count; i++)
+					deny[i] = json_as_string(jld->u.array.items[i]);
+				dn = (int)jld->u.array.count;
+			}
+			rerr = ldap_config_set_login_groups(allow, an, deny, dn);
+			if (rerr != LDAP_RECORD_OK) {
+				json_free(root);
+				if (rerr == LDAP_RECORD_ERR_GROUP_NOT_FOUND)
+					respond_error(fd, 400, "Bad Request",
+					              "a login_allow_groups or login_deny_groups entry names a "
+					              "group that does not exist -- create it first");
+				else if (rerr == LDAP_RECORD_ERR_INVALID_FIELD)
+					respond_error(fd, 400, "Bad Request",
+					              "login group entries must be plain group names, and the "
+					              "filter they make must fit 1024 bytes");
+				else
+					respond_error(fd, 500, "Internal Server Error",
+					              "failed to persist LDAP config");
+				return;
+			}
+		}
 
 		if (juid != NULL || jgid != NULL) {
 			/* One floor without the other keeps the other (#592): the

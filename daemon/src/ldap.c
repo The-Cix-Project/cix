@@ -1,4 +1,5 @@
 #include "ldap.h"
+#include "namecheck.h"
 #include "containerpath.h"
 #include "logstore.h"
 #include "subid.h"
@@ -596,6 +597,9 @@ int ldap_config_init(const char *state_path)
 
 	g_config.start_uid = LDAP_CONFIG_DEFAULT_START_UID;
 	g_config.start_gid = LDAP_CONFIG_DEFAULT_START_GID;
+	/* ADR-0414: a second init must not append to the lists. */
+	g_config.login_allow_group_count = 0;
+	g_config.login_deny_group_count = 0;
 
 	if (persist_read_file(g_config_state_path, &buf, &len) != 0)
 		return -1;
@@ -665,6 +669,31 @@ int ldap_config_init(const char *state_path)
 		if (jv != NULL && jv->type == JSON_NUMBER)
 			g_config.server_tls_port = (int)jv->u.number;
 	}
+	/* ADR-0414: absent in state written before it, which is no default. */
+	{
+		const struct json_value *ja = json_object_get(root, "login_allow_groups");
+		const struct json_value *jd = json_object_get(root, "login_deny_groups");
+		size_t i;
+
+		for (i = 0; ja != NULL && ja->type == JSON_ARRAY && i < ja->u.array.count &&
+		            g_config.login_allow_group_count < LDAP_LOGIN_GROUPS_MAX;
+		     i++) {
+			const char *g = json_as_string(ja->u.array.items[i]);
+
+			if (g != NULL && g[0] != '\0')
+				snprintf(g_config.login_allow_groups[g_config.login_allow_group_count++],
+				         LDAP_GROUP_NAME_MAX, "%s", g);
+		}
+		for (i = 0; jd != NULL && jd->type == JSON_ARRAY && i < jd->u.array.count &&
+		            g_config.login_deny_group_count < LDAP_LOGIN_GROUPS_MAX;
+		     i++) {
+			const char *g = json_as_string(jd->u.array.items[i]);
+
+			if (g != NULL && g[0] != '\0')
+				snprintf(g_config.login_deny_groups[g_config.login_deny_group_count++],
+				         LDAP_GROUP_NAME_MAX, "%s", g);
+		}
+	}
 	json_free(root);
 	return 0;
 }
@@ -688,6 +717,24 @@ const struct ldap_config *ldap_config_get(void)
 	if (canonical[0] != '\0')
 		snprintf(g_config.base_dn, sizeof(g_config.base_dn), "%s", canonical);
 	return &g_config;
+}
+
+/* ADR-0414: the two default login lists, as written to the state file
+ * and to GET /ldap/config alike. */
+static void login_groups_write_json(struct json_writer *w)
+{
+	int i;
+
+	jw_key(w, "login_allow_groups");
+	jw_arr_open(w);
+	for (i = 0; i < g_config.login_allow_group_count; i++)
+		jw_str(w, g_config.login_allow_groups[i]);
+	jw_arr_close(w);
+	jw_key(w, "login_deny_groups");
+	jw_arr_open(w);
+	for (i = 0; i < g_config.login_deny_group_count; i++)
+		jw_str(w, g_config.login_deny_groups[i]);
+	jw_arr_close(w);
 }
 
 /* Serializes the WHOLE config (allocation floors + issue #66's client
@@ -726,6 +773,7 @@ static enum ldap_record_error ldap_config_persist(void)
 	jw_bool(&w, g_config.server_tls);
 	jw_key(&w, "server_tls_port");
 	jw_int(&w, g_config.server_tls_port);
+	login_groups_write_json(&w);
 	jw_obj_close(&w);
 	rc = persist_atomic_write(g_config_state_path, w.buf, w.len);
 	jw_free(&w);
@@ -885,6 +933,230 @@ enum ldap_record_error ldap_config_set_client(const char *client_uri, const char
 	return rc;
 }
 
+static enum ldap_record_error login_list_check(const char *const *names, int count)
+{
+	int i;
+
+	if (count > LDAP_LOGIN_GROUPS_MAX)
+		return LDAP_RECORD_ERR_INVALID_FIELD;
+	for (i = 0; i < count; i++) {
+		if (names[i] == NULL || !simple_name_is_valid(names[i], LDAP_GROUP_NAME_MAX))
+			return LDAP_RECORD_ERR_INVALID_FIELD;
+		if (ldap_group_find(names[i]) == NULL)
+			return LDAP_RECORD_ERR_GROUP_NOT_FOUND;
+	}
+	return LDAP_RECORD_OK;
+}
+
+enum ldap_record_error ldap_config_set_login_groups(const char *const *allow, int allow_count,
+                                                     const char *const *deny, int deny_count)
+{
+	struct ldap_config saved = g_config;
+	enum ldap_record_error rc;
+	int i;
+
+	if ((allow_count >= 0 && (rc = login_list_check(allow, allow_count)) != LDAP_RECORD_OK) ||
+	    (deny_count >= 0 && (rc = login_list_check(deny, deny_count)) != LDAP_RECORD_OK))
+		return rc;
+	if (allow_count >= 0) {
+		memset(g_config.login_allow_groups, 0, sizeof(g_config.login_allow_groups));
+		for (i = 0; i < allow_count; i++)
+			snprintf(g_config.login_allow_groups[i], LDAP_GROUP_NAME_MAX, "%s", allow[i]);
+		g_config.login_allow_group_count = allow_count;
+	}
+	if (deny_count >= 0) {
+		memset(g_config.login_deny_groups, 0, sizeof(g_config.login_deny_groups));
+		for (i = 0; i < deny_count; i++)
+			snprintf(g_config.login_deny_groups[i], LDAP_GROUP_NAME_MAX, "%s", deny[i]);
+		g_config.login_deny_group_count = deny_count;
+	}
+	{
+		/* Refused, not cut short, when the defaults' filter does not
+		 * fit (LDAP_LOGIN_AUTHZ_MAX). */
+		char line[LDAP_LOGIN_AUTHZ_MAX], err[128];
+
+		if (ldap_login_authz_line(NULL, NULL, 1, line, sizeof(line), err, sizeof(err)) != 0) {
+			g_config = saved;
+			return LDAP_RECORD_ERR_INVALID_FIELD;
+		}
+	}
+	rc = ldap_config_persist();
+	if (rc != LDAP_RECORD_OK) {
+		g_config = saved;
+		return rc;
+	}
+	logstore_write("audit", "info",
+	               "ldap: login defaults now allow %d group(s), deny %d group(s) (ADR-0414)",
+	               g_config.login_allow_group_count, g_config.login_deny_group_count);
+	return LDAP_RECORD_OK;
+}
+
+/* ADR-0414: appends "(memberOf=ou=<g>,ou=groups,<base>)" for each name,
+ * either from a container's JSON array (checked) or a host default list
+ * (as stored). Returns the new offset, or (size_t)-1 with err written. */
+static size_t login_members_append(char *out, size_t off, size_t out_size,
+                                   const struct json_value *jlist,
+                                   char defaults[][LDAP_GROUP_NAME_MAX], int default_count,
+                                   const char *field, const char *base_dn, char *err,
+                                   size_t err_size)
+{
+	int n = jlist != NULL ? (int)jlist->u.array.count : default_count, i;
+
+	for (i = 0; i < n; i++) {
+		const char *g = jlist != NULL ? json_as_string(jlist->u.array.items[i]) : defaults[i];
+
+		if (jlist != NULL) {
+			if (g == NULL || !simple_name_is_valid(g, LDAP_GROUP_NAME_MAX)) {
+				snprintf(err, err_size, "%s entries must be plain group names", field);
+				return (size_t)-1;
+			}
+			if (ldap_group_find(g) == NULL) {
+				snprintf(err, err_size,
+				         "%s names group \"%s\", which does not exist -- create it first, so "
+				         "a typo cannot silently lock everyone out",
+				         field, g);
+				return (size_t)-1;
+			}
+		}
+		off += (size_t)snprintf(out + off, out_size > off ? out_size - off : 0,
+		                         "(memberOf=ou=%s,ou=groups,%s)", g, base_dn);
+		if (off >= out_size) {
+			snprintf(err, err_size, "too many login groups for one nslcd filter");
+			return (size_t)-1;
+		}
+	}
+	return off;
+}
+
+/* One effective list: the container's own when it declares one, else
+ * the host default, and which it was -- "owner_only" when the container
+ * declares none and is owner-only, so no default applies (ADR-0412). */
+static void login_list_write_json(struct json_writer *w, const char *key, const char *from_key,
+                                  const struct json_value *jlist,
+                                  char defaults[][LDAP_GROUP_NAME_MAX], int default_count,
+                                  int use_defaults)
+{
+	int own = jlist != NULL && jlist->type == JSON_ARRAY;
+	int n = own ? (int)jlist->u.array.count : use_defaults ? default_count : 0, i;
+
+	jw_key(w, key);
+	jw_arr_open(w);
+	for (i = 0; i < n; i++) {
+		const char *g = own ? json_as_string(jlist->u.array.items[i]) : defaults[i];
+
+		if (g != NULL)
+			jw_str(w, g);
+	}
+	jw_arr_close(w);
+	jw_key(w, from_key);
+	jw_str(w, own ? "container" : use_defaults ? "host" : "owner_only");
+}
+
+void ldap_login_effective_write_json(const struct json_value *jallow,
+                                     const struct json_value *jdeny, int use_defaults,
+                                     struct json_writer *w)
+{
+	login_list_write_json(w, "allow", "allow_from", jallow, g_config.login_allow_groups,
+	                      g_config.login_allow_group_count, use_defaults);
+	login_list_write_json(w, "deny", "deny_from", jdeny, g_config.login_deny_groups,
+	                      g_config.login_deny_group_count, use_defaults);
+}
+
+void ldap_login_container_write_json(const struct json_value *body_root, const char *name,
+                                     int running, struct json_writer *w)
+{
+	const struct json_value *jl =
+	    body_root != NULL ? json_object_get(body_root, "ldap_client") : NULL;
+	const struct json_value *ja, *jd;
+	int use_defaults;
+
+	jw_key(w, "ldap_login");
+	if (jl == NULL || jl->type != JSON_BOOL || !jl->u.boolean) {
+		jw_null(w);
+		return;
+	}
+	ja = json_object_get(body_root, "ldap_allow_groups");
+	jd = json_object_get(body_root, "ldap_deny_groups");
+	use_defaults = !hostauth_list_contains(HOSTAUTH_LIST_OWNER_ONLY, name);
+	jw_obj_open(w);
+	ldap_login_effective_write_json(ja, jd, use_defaults, w);
+	jw_key(w, "applied");
+	if (!running) {
+		jw_null(w);
+	} else {
+		char want[LDAP_LOGIN_AUTHZ_MAX], err[128], path[PATH_MAX];
+		char *have = NULL;
+		size_t have_len = 0;
+		int applied = 0;
+
+		container_file_host_path(name, "/etc/nslcd.conf", path, sizeof(path));
+		if (ldap_login_authz_line(ja, jd, use_defaults, want, sizeof(want), err, sizeof(err)) ==
+		        0 &&
+		    persist_read_file(path, &have, &have_len) == 0 && have != NULL) {
+			const char *line = strstr(have, "pam_authz_search ");
+			const char *end = line != NULL ? strchr(line, '\n') : NULL;
+
+			if (line != NULL && (line == have || line[-1] == '\n') && end != NULL)
+				applied = (size_t)(end + 1 - line) == strlen(want) &&
+				          memcmp(line, want, strlen(want)) == 0;
+			else
+				applied = line == NULL && want[0] == '\0';
+		}
+		free(have);
+		jw_bool(w, applied);
+	}
+	jw_obj_close(w);
+}
+
+int ldap_login_authz_line(const struct json_value *jallow, const struct json_value *jdeny,
+                          int use_defaults,
+                          char *out, size_t out_size, char *err, size_t err_size)
+{
+	const struct ldap_config *lc = ldap_config_get();
+	int allow_n, deny_n, dallow, ddeny;
+	size_t off = 0;
+
+	out[0] = '\0';
+	if ((jallow != NULL && jallow->type != JSON_ARRAY) ||
+	    (jdeny != NULL && jdeny->type != JSON_ARRAY)) {
+		snprintf(err, err_size, "ldap_allow_groups and ldap_deny_groups must be arrays of "
+		                        "group names");
+		return -1;
+	}
+	dallow = use_defaults ? lc->login_allow_group_count : 0;
+	ddeny = use_defaults ? lc->login_deny_group_count : 0;
+	allow_n = jallow != NULL ? (int)jallow->u.array.count : dallow;
+	deny_n = jdeny != NULL ? (int)jdeny->u.array.count : ddeny;
+	if (allow_n == 0 && deny_n == 0)
+		return 0;
+	off += (size_t)snprintf(out, out_size,
+	                         "pam_authz_search (&(objectClass=posixAccount)(uid=$username)");
+	if (allow_n > 0) {
+		off += (size_t)snprintf(out + off, out_size > off ? out_size - off : 0, "(|");
+		off = login_members_append(out, off, out_size, jallow, g_config.login_allow_groups,
+		                           dallow, "ldap_allow_groups",
+		                           lc->base_dn, err, err_size);
+		if (off == (size_t)-1)
+			return -1;
+		off += (size_t)snprintf(out + off, out_size > off ? out_size - off : 0, ")");
+	}
+	if (deny_n > 0) {
+		off += (size_t)snprintf(out + off, out_size > off ? out_size - off : 0, "(!(|");
+		off = login_members_append(out, off, out_size, jdeny, g_config.login_deny_groups,
+		                           ddeny, "ldap_deny_groups",
+		                           lc->base_dn, err, err_size);
+		if (off == (size_t)-1)
+			return -1;
+		off += (size_t)snprintf(out + off, out_size > off ? out_size - off : 0, "))");
+	}
+	off += (size_t)snprintf(out + off, out_size > off ? out_size - off : 0, ")\n");
+	if (off >= out_size) {
+		snprintf(err, err_size, "too many login groups for one nslcd filter");
+		return -1;
+	}
+	return 0;
+}
+
 /*
  * The open half: object opened, every stored field written, NOT closed
  * -- so a caller can append a field of its own before closing. The one
@@ -940,6 +1212,7 @@ void ldap_config_write_json_open(struct json_writer *w)
 	jw_int(w, g_config.server_tls_port);
 	jw_key(w, "bind_password_set");
 	jw_bool(w, g_config.bind_password[0] != '\0');
+	login_groups_write_json(w);
 }
 
 void ldap_config_write_json(struct json_writer *w)

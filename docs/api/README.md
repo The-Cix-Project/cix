@@ -2677,6 +2677,21 @@ Omitting the field stages no `pam_authz_search` at all, which is the pre-existin
 
 `cixctl container run ... --ldap-client --ldap-allow-group=jumpusers --ldap-allow-group=admins` is the CLI form; the web dashboard's New Container form carries it as a comma-separated field beside the LDAP login checkbox, in its LDAP section.
 
+### Host defaults and a deny list (ADR-0414)
+
+[ADR-0414](../adr/0414-who-may-log-in-has-host-defaults-and-container-overrides.md) adds two things to the allow list above:
+
+- **`ldap_deny_groups`** on a container: members of these groups may not log in, whatever the allow list says. Deny wins.
+- **Host defaults** `login_allow_groups` and `login_deny_groups` in `PUT /v1/ldap/config`, for every `ldap_client` container that does not declare its own list. A container's own list replaces the default; an empty one (`"ldap_deny_groups": []`) opts that container out. An owner-only container ([ADR-0412](../adr/0412-an-owner-only-deployment-changes-only-from-an-owners-session.md)) takes no default.
+
+The rendered filter adds a `(!(|...))` clause for the deny list:
+
+```
+pam_authz_search (&(objectClass=posixAccount)(uid=$username)(|(memberOf=ou=people,ou=groups,dc=cix,dc=internal))(!(|(memberOf=ou=robots,ou=groups,dc=cix,dc=internal))))
+```
+
+With nothing set anywhere the file carries no `pam_authz_search`, as before. A container's `nslcd.conf` is rendered when it starts, so a change to the defaults reaches a running container at its next start. `GET /v1/containers/{name}` carries `ldap_login`: the effective `allow` and `deny` lists, `allow_from` / `deny_from` (`container`, `host` or `owner_only`), and `applied`, which is false while a running container still holds an older rule. A group a login list names cannot be renamed or deleted (`409`), since that would change who may log in. `cixctl ldap config set --login-deny-group=robots` sets a default, and `cixctl container run ... --ldap-deny-group=NAME` a container's own.
+
 ### Automatic provisioning: `ldap_provision`
 
 Mirrors `dns_register`/`pki_issue`'s own container-creation-hook shape closely, but provisions a **service/bind account for the container itself** — not a human login account, those stay entirely in the CRUD endpoints above:

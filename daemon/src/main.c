@@ -15644,7 +15644,7 @@ static const char *container_body_unknown_key(const struct json_value *root)
 		/* ADR-0399: where the container is shown; changes nothing that runs. */
 		"category",
 		"cpu_max", "pids_max", "cpuset_cpus", "disk_quota_bytes", "ldap_client",
-		"ldap_allow_groups",
+		"ldap_allow_groups", "ldap_deny_groups",
 		"userns",
 		/* ADR-0262/#336: decline the virtualised /proc. */
 		"procfuse",
@@ -16877,6 +16877,55 @@ static int default_dns_servers_for(const struct registry_network_attachment *net
 }
 
 /*
+ * An ldap_client container's /etc/nslcd.conf (issue #66), rendered from
+ * the platform's LDAP client settings and who may log in (ADR-0414's
+ * ldap_login_authz_line()). name is the container's: an owner-only one
+ * (ADR-0412) takes no host default. jallow and jdeny are its own lists,
+ * NULL when it declares none. A change to the host's defaults reaches a
+ * running container at its next start, which renders again; the read's
+ * ldap_login.applied says whether it has.
+ *
+ * #76: who may log in is enforced by nslcd itself, which runs the
+ * pam_authz_search after authenticating and refuses a login it does not
+ * match, for every PAM login, SSH keys included (sshd runs the PAM
+ * account stage for them). Membership is memberOf, measured on the box
+ * for primary and secondary groups alike. With no list anywhere the
+ * file carries no pam_authz_search, as it always has.
+ *
+ * #414: with TLS on, nslcd needs a trust anchor; it runs tls_reqcert
+ * demand, so without a CA file it refuses every connection. The bundle
+ * is the one every container is given (ADR-0051). Emitted only when TLS
+ * is on, so a plaintext deployment's file is byte-identical to before.
+ * `pam_authc_ppolicy no` matches glauth, which does not implement the
+ * ppolicy control nslcd probes for by default.
+ *
+ * -1 with err written when a list is refused or the file does not fit.
+ */
+static int ldap_client_nslcd_render(const char *name, const struct json_value *jallow,
+                                    const struct json_value *jdeny, char *out, size_t out_size,
+                                    char *err, size_t err_size)
+{
+	const struct ldap_config *lc = ldap_config_get();
+	char effective_uri[600];
+	char authz[LDAP_LOGIN_AUTHZ_MAX];
+
+	ldap_effective_client_uri(effective_uri, sizeof(effective_uri));
+	if (ldap_login_authz_line(jallow, jdeny,
+	                          !hostauth_list_contains(HOSTAUTH_LIST_OWNER_ONLY, name), authz,
+	                          sizeof(authz), err, err_size) != 0)
+		return -1;
+	if (snprintf(out, out_size,
+	             "uri %s\nbase %s\nbinddn %s\nbindpw %s\npam_authc_ppolicy no\n%s%s",
+	             effective_uri, lc->base_dn, lc->bind_dn, lc->bind_password,
+	             lc->client_tls ? "tls_cacertfile " PKG_IMAGE_CA_BUNDLE_PATH "\n" : "",
+	             authz) >= (int)out_size) {
+		snprintf(err, err_size, "this container's nslcd.conf does not fit");
+		return -1;
+	}
+	return 0;
+}
+
+/*
  * ADR-0346: the references a create body makes that can stop existing
  * after the body was first accepted -- a volume, and an LDAP group the
  * container admits -- asked before the create writes anything. Every
@@ -16914,17 +16963,27 @@ static int body_reference_gone(const struct json_value *root, int ldap_client,
 			}
 		}
 	}
-	if (ldap_client && jallow_groups != NULL && jallow_groups->type == JSON_ARRAY) {
-		for (i = 0; i < jallow_groups->u.array.count; i++) {
-			const char *g = json_as_string(jallow_groups->u.array.items[i]);
+	{
+		/* ADR-0414: the deny list is checked as the allow list is. */
+		const struct json_value *lists[2] = {jallow_groups,
+		                                     json_object_get(root, "ldap_deny_groups")};
+		static const char *const fields[2] = {"ldap_allow_groups", "ldap_deny_groups"};
+		int l;
 
-			if (g != NULL && simple_name_is_valid(g, LDAP_GROUP_NAME_MAX) &&
-			    ldap_group_find(g) == NULL) {
-				snprintf(err, err_size,
-				         "ldap_allow_groups names group \"%s\", which does not exist -- create "
-				         "it first, so a typo cannot silently lock everyone out",
-				         g);
-				return 400;
+		for (l = 0; l < 2 && ldap_client; l++) {
+			if (lists[l] == NULL || lists[l]->type != JSON_ARRAY)
+				continue;
+			for (i = 0; i < lists[l]->u.array.count; i++) {
+				const char *g = json_as_string(lists[l]->u.array.items[i]);
+
+				if (g != NULL && simple_name_is_valid(g, LDAP_GROUP_NAME_MAX) &&
+				    ldap_group_find(g) == NULL) {
+					snprintf(err, err_size,
+					         "%s names group \"%s\", which does not exist -- create it "
+					         "first, so a typo cannot silently lock everyone out",
+					         fields[l], g);
+					return 400;
+				}
 			}
 		}
 	}
@@ -17473,6 +17532,7 @@ static int create_or_check_container(const char *body, size_t body_len,
 	 * than by anything this daemon has to be running to check.
 	 */
 	const struct json_value *jallow_groups = NULL;
+	const struct json_value *jdeny_groups = NULL; /* ADR-0414 */
 	int output_pipe[2] = { -1, -1 };
 	int stdio_write_fd = -1;
 	struct route_spec route_specs[CONTAINER_MAX_ROUTES];
@@ -17608,6 +17668,7 @@ static int create_or_check_container(const char *body, size_t body_len,
 		ldap_client = (jll != NULL && jll->type == JSON_BOOL && jll->u.boolean);
 	}
 	jallow_groups = json_object_get(root, "ldap_allow_groups");
+	jdeny_groups = json_object_get(root, "ldap_deny_groups");
 	jpki_issue = json_object_get(root, "pki_issue");
 	jpki_cert_dir = json_object_get(root, "pki_cert_dir");
 	jpki_days = json_object_get(root, "pki_days");
@@ -18097,6 +18158,18 @@ static int create_or_check_container(const char *body, size_t body_len,
 	if (jallow_groups != NULL && jallow_groups->type != JSON_ARRAY) {
 		json_free(root);
 		snprintf(err_msg, err_msg_size, "ldap_allow_groups must be an array of group names");
+		return 400;
+	}
+	/* ADR-0414: a deny list, on the same terms. */
+	if (jdeny_groups != NULL && !ldap_client) {
+		json_free(root);
+		snprintf(err_msg, err_msg_size,
+		         "ldap_deny_groups requires ldap_client -- there is nothing to restrict without it");
+		return 400;
+	}
+	if (jdeny_groups != NULL && jdeny_groups->type != JSON_ARRAY) {
+		json_free(root);
+		snprintf(err_msg, err_msg_size, "ldap_deny_groups must be an array of group names");
 		return 400;
 	}
 	if (jroutes != NULL) {
@@ -19235,9 +19308,7 @@ static int create_or_check_container(const char *body, size_t body_len,
 		 * very default ADR-0111 wrote the file to stop depending on. `pam_authc_ppolicy no` matches this project's own
 		 * glauth deployment (jump's own working recipe), which doesn't
 		 * implement the ppolicy control nslcd probes for by default. */
-		const struct ldap_config *lc;
-		char nslcd[1024];
-		char effective_uri[600];
+		char nslcd[6144];
 
 		/*
 		 * Issue #80: make sure the nslcd service/bind account this
@@ -19248,9 +19319,6 @@ static int create_or_check_container(const char *body, size_t body_len,
 		 * the registered glauth servers are up to receive the account.
 		 */
 		ldap_ensure_service_bind_account();
-		lc = ldap_config_get();
-
-		ldap_effective_client_uri(effective_uri, sizeof(effective_uri));
 
 		if (stage_container_file(stage_dir, "/etc/nsswitch.conf",
 		                          nsswitch_ldap_client_content(), 0644, (uid_t)-1,
@@ -19264,101 +19332,14 @@ static int create_or_check_container(const char *body, size_t body_len,
 		file_count++;
 
 		{
-			/*
-			 * Issue #76: host-scoped authorisation.
-			 *
-			 * Without ldap_allow_groups this file carries no
-			 * pam_authz_search at all and any valid account in the
-			 * directory may log in -- what an ldap_client container has
-			 * always done. With it, nslcd runs the search below after
-			 * authenticating and refuses the login if it matches
-			 * nothing, so "which users" is enforced by the same daemon
-			 * that resolves them rather than by anything of ours that
-			 * has to still be running.
-			 *
-			 * Group membership is the mechanism, and it is what this
-			 * directory actually supports: verified live against the
-			 * deployed glauth that a user entry carries memberOf DNs of
-			 * the form "ou=<group>,ou=groups,<base>" for BOTH its
-			 * primary and its secondary groups, that filtering on them
-			 * matches a member and returns nothing for a non-member.
-			 * (The `host` attribute this issue originally suggested
-			 * would need custom-attribute support this glauth's config
-			 * backend does not expose; groups are a first-class concept
-			 * here already, and a user can be in many, which is exactly
-			 * what "may log into several hosts" needs.)
-			 */
-			char authz[512] = "";
+			char render_err[256];
 
-			if (jallow_groups != NULL && jallow_groups->type == JSON_ARRAY &&
-			    jallow_groups->u.array.count > 0) {
-				size_t gi;
-				size_t off = 0;
-
-				off += (size_t)snprintf(authz + off, sizeof(authz) - off,
-				                         "pam_authz_search "
-				                         "(&(objectClass=posixAccount)(uid=$username)(|");
-				for (gi = 0; gi < jallow_groups->u.array.count; gi++) {
-					const char *g = json_as_string(jallow_groups->u.array.items[gi]);
-
-					/*
-					 * Refused, never escaped: this string is written
-					 * into a file nslcd parses as an LDAP filter, and a
-					 * group name is already constrained to a safe set
-					 * elsewhere in this daemon -- anything outside it is
-					 * a mistake worth reporting, not something to encode
-					 * around.
-					 */
-					if (g == NULL || !simple_name_is_valid(g, LDAP_GROUP_NAME_MAX)) {
-						json_free(root);
-						snprintf(err_msg, err_msg_size,
-						         "ldap_allow_groups entries must be plain group names");
-						return 400;
-					}
-					if (ldap_group_find(g) == NULL) {
-						/*
-						 * The message is built BEFORE the tree is freed:
-						 * g points into it.
-						 */
-						snprintf(err_msg, err_msg_size,
-						         "ldap_allow_groups names group \"%s\", which does not exist -- "
-						         "create it first, so a typo cannot silently lock everyone out",
-						         g);
-						json_free(root);
-						return 400;
-					}
-					off += (size_t)snprintf(authz + off, sizeof(authz) - off,
-					                         "(memberOf=ou=%s,ou=groups,%s)", g, lc->base_dn);
-					if (off >= sizeof(authz)) {
-						json_free(root);
-						snprintf(err_msg, err_msg_size, "too many ldap_allow_groups entries");
-						return 400;
-					}
-				}
-				snprintf(authz + off, sizeof(authz) - off, "))\n");
+			if (ldap_client_nslcd_render(name, jallow_groups, jdeny_groups, nslcd, sizeof(nslcd),
+			                             render_err, sizeof(render_err)) != 0) {
+				json_free(root);
+				snprintf(err_msg, err_msg_size, "%s", render_err);
+				return 400;
 			}
-
-			/*
-			 * #414: with TLS on, nslcd needs a trust anchor. It
-			 * already runs tls_reqcert demand (nslcd's own default,
-			 * visible in its debug output), so without a CA file it
-			 * refuses every connection rather than falling back --
-			 * the safe failure, and an opaque one.
-			 *
-			 * The path is the bundle this container is given
-			 * (ADR-0051), not something it has to carry in its image.
-			 * stage_container_platform_files() writes it for every
-			 * container -- including this one, a few lines below --
-			 * where it used to come from the image baseline until
-			 * ADR-0333 removed that. Emitted only when TLS
-			 * is on, so a plaintext deployment's nslcd.conf is
-			 * byte-identical to what it was.
-			 */
-			snprintf(nslcd, sizeof(nslcd),
-			         "uri %s\nbase %s\nbinddn %s\nbindpw %s\npam_authc_ppolicy no\n%s%s",
-			         effective_uri, lc->base_dn, lc->bind_dn, lc->bind_password,
-			         lc->client_tls ? "tls_cacertfile " PKG_IMAGE_CA_BUNDLE_PATH "\n" : "",
-			         authz);
 		}
 		if (stage_container_file(stage_dir, "/etc/nslcd.conf", nslcd, 0600, (uid_t)-1,
 		                          (gid_t)-1, stage_id_offset) != 0) {
@@ -33121,13 +33102,90 @@ static void op_getLdapGroup(const struct api_ctx *ctx)
 	handle_ldap_group_get_one(ctx->fd, ctx->p[0]);
 }
 
+/*
+ * ADR-0414: whether a login list names `group` -- a host default, or a
+ * container definition's ldap_allow_groups / ldap_deny_groups. A login
+ * rule matches memberOf, which follows the group, so renaming or
+ * deleting a named group would silently lift a deny (and empty an
+ * allow). Writes who names it.
+ */
+static int login_group_named(const char *group, char *who, size_t who_size)
+{
+	static char names[CONTAINERDEF_MAX][REGISTRY_NAME_MAX];
+	const struct ldap_config *lc = ldap_config_get();
+	int i, n;
+
+	for (i = 0; i < lc->login_allow_group_count; i++)
+		if (strcmp(lc->login_allow_groups[i], group) == 0) {
+			snprintf(who, who_size, "the host's login_allow_groups");
+			return 1;
+		}
+	for (i = 0; i < lc->login_deny_group_count; i++)
+		if (strcmp(lc->login_deny_groups[i], group) == 0) {
+			snprintf(who, who_size, "the host's login_deny_groups");
+			return 1;
+		}
+	n = containerdef_list_names(names, CONTAINERDEF_MAX);
+	for (i = 0; i < n; i++) {
+		const struct container_def *def = containerdef_find(names[i]);
+		struct json_value *root = def != NULL ? json_parse(def->body, def->body_len) : NULL;
+		static const char *const keys[2] = {"ldap_allow_groups", "ldap_deny_groups"};
+		int k, hit = 0;
+		size_t j;
+
+		for (k = 0; k < 2 && !hit; k++) {
+			const struct json_value *jl = root != NULL ? json_object_get(root, keys[k]) : NULL;
+
+			for (j = 0; jl != NULL && jl->type == JSON_ARRAY && j < jl->u.array.count && !hit;
+			     j++) {
+				const char *g = json_as_string(jl->u.array.items[j]);
+
+				if (g != NULL && strcmp(g, group) == 0) {
+					snprintf(who, who_size, "container %s's %s", names[i], keys[k]);
+					hit = 1;
+				}
+			}
+		}
+		json_free(root);
+		if (hit)
+			return 1;
+	}
+	return 0;
+}
+
 static void op_updateLdapGroup(const struct api_ctx *ctx)
 {
+	struct json_value *root = json_parse(ctx->req->body, ctx->req->body_len);
+	const char *nn = root != NULL ? json_as_string(json_object_get(root, "name")) : NULL;
+	char who[128], msg[256];
+
+	/* ADR-0414: a rename moves memberOf away from a login rule. */
+	if (nn != NULL && strcmp(nn, ctx->p[0]) != 0 && login_group_named(ctx->p[0], who, sizeof(who))) {
+		json_free(root);
+		snprintf(msg, sizeof(msg),
+		         "group %s is named by %s, so renaming it would change who may log in -- "
+		         "remove it there first (ADR-0414)",
+		         ctx->p[0], who);
+		respond_error(ctx->fd, 409, "Conflict", msg);
+		return;
+	}
+	json_free(root);
 	handle_ldap_group_update(ctx->fd, ctx->p[0], ctx->req->body, ctx->req->body_len);
 }
 
 static void op_deleteLdapGroup(const struct api_ctx *ctx)
 {
+	char who[128], msg[256];
+
+	/* ADR-0414: deleting a named group would lift a deny, or empty an allow. */
+	if (login_group_named(ctx->p[0], who, sizeof(who))) {
+		snprintf(msg, sizeof(msg),
+		         "group %s is named by %s, so deleting it would change who may log in -- "
+		         "remove it there first (ADR-0414)",
+		         ctx->p[0], who);
+		respond_error(ctx->fd, 409, "Conflict", msg);
+		return;
+	}
 	handle_ldap_group_delete(ctx->fd, ctx->p[0]);
 }
 

@@ -1,6 +1,7 @@
 #include "containerdef.h"
 #include "diskrole.h"
 #include "events.h"
+#include "ldap.h"
 #include "json.h"
 #include "persist.h"
 
@@ -589,6 +590,8 @@ static void write_stopped_def_json_one(struct container_def *d, struct json_writ
 	jw_arr_close(w);
 	containerdef_write_json_volumes(root, w);
 	containerdef_write_json_labels(root, w);
+	/* ADR-0414: a stopped container has no running nslcd, so applied is null. */
+	ldap_login_container_write_json(root, d->name, 0, w);
 	jw_key(w, "restart");
 	jw_str(w, d->restart_policy);
 	jw_key(w, "restart_delay_seconds");

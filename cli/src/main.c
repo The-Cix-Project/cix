@@ -116,6 +116,8 @@ static const char USAGE_TEXT[] =
 	        "      [--ip-forward] [--ksm] [--dns-register] [--userns] [--ldap-client] [--capture-output]\n"
 	        "      [--ldap-allow-group=NAME ...]  -- with --ldap-client, restricts login to\n"
 	        "                                        members of these LDAP groups\n"
+	        "      [--ldap-deny-group=NAME ...]   -- with --ldap-client, refuses members of\n"
+	        "                                        these groups; deny wins (ADR-0414)\n"
 	        "      [--pki-issue | --pki-cert=NAME] [--pki-cert-dir=PATH]\n"
 	        "      [--pki-days=N] [--ldap-provision] [--ldap-user=NAME] [--ldap-group=NAME]\n"
 	        "      [--ldap-uid=N] [--ldap-secret-dir=PATH]\n"
@@ -305,6 +307,9 @@ static const char USAGE_TEXT[] =
 	        "      [--client-tls | --no-client-tls]\n"
 	        "      [--server-plaintext | --no-server-plaintext] [--server-plaintext-port=N]\n"
 	        "      [--server-tls | --no-server-tls] [--server-tls-port=N]\n"
+	        "      [--login-allow-group=NAME ... | --no-login-allow-groups]\n"
+	        "      [--login-deny-group=NAME ... | --no-login-deny-groups]  -- the default\n"
+	        "               for who may log in to an ldap_client container (ADR-0414)\n"
 	        "      [--restart-servers]\n"
 	        "               -- only the flags given change. The --server-* flags (#419) are\n"
 	        "               rendered into every registered server's own glauth config, and\n"
@@ -430,6 +435,10 @@ static const char USAGE_TEXT[] =
 	        "               [--ldap-enable | --ldap-disable] [--ldap-server=HOST ...]\n"
 	        "               [--ldap-port=N] [--ldap-tls | --no-ldap-tls]\n"
 	        "               [--ldap-base-dn=NAME]\n"
+	        "               [--app-password-identity-writer=USER ... | --no-app-password-identity-writers]\n"
+	        "               [--owner-user=USER ... | --no-owner-users]\n"
+	        "               [--owner-only=DEPLOYMENT ... | --no-owner-only]\n"
+	        "               [--protected-group=GROUP ... | --no-protected-groups]\n"
 	        "               -- read-modify-write; only the flags given are changed, everything\n"
 	        "               else keeps its current value. Write-gating activates the instant\n"
 	        "               a real user is a member of one of admin_groups.\n"
@@ -1909,6 +1918,28 @@ static void fmt_ldap_config_line(const struct json_value *v)
 		       (stls != NULL && stls->type == JSON_BOOL && stls->u.boolean) ? "on" : "off",
 		       (long)json_as_number(json_object_get(v, "server_tls_port")),
 		       (ctls != NULL && ctls->type == JSON_BOOL && ctls->u.boolean) ? "ldaps" : "ldap");
+	}
+	/* ADR-0414: the default for who may log in to an ldap_client
+	 * container; "any" when no allow group is set. */
+	{
+		static const char *const keys[2] = {"login_allow_groups", "login_deny_groups"};
+		static const char *const labels[2] = {"login_allow", "login_deny"};
+		int l;
+
+		for (l = 0; l < 2; l++) {
+			const struct json_value *ja = json_object_get(v, keys[l]);
+			size_t i;
+
+			printf("%s=", labels[l]);
+			if (ja == NULL || ja->type != JSON_ARRAY || ja->u.array.count == 0)
+				printf("%s", l == 0 ? "(any)" : "(none)");
+			for (i = 0; ja != NULL && ja->type == JSON_ARRAY && i < ja->u.array.count; i++)
+				printf("%s%s", i > 0 ? "," : "",
+				       json_as_string(ja->u.array.items[i]) != NULL
+				           ? json_as_string(ja->u.array.items[i])
+				           : "?");
+			printf("\n");
+		}
 	}
 }
 
@@ -10362,6 +10393,26 @@ static void fmt_hostauth_config(const struct json_value *v)
 	       (jldap_tls != NULL && jldap_tls->type == JSON_BOOL && jldap_tls->u.boolean) ? "true"
 	                                                                                   : "false",
 	       base_dn != NULL && base_dn[0] != '\0' ? base_dn : "-");
+	/* The name lists (ADR-0410, ADR-0412, ADR-0413), one per line. */
+	{
+		static const char *const keys[] = {"app_password_identity_writers", "owner_users",
+		                                   "owner_only", "protected_groups"};
+		size_t k, j;
+
+		for (k = 0; k < sizeof(keys) / sizeof(keys[0]); k++) {
+			const struct json_value *ja = json_object_get(v, keys[k]);
+
+			printf("%s=", keys[k]);
+			for (j = 0; ja != NULL && ja->type == JSON_ARRAY && j < ja->u.array.count; j++)
+				printf("%s%s", j > 0 ? "," : "",
+				       json_as_string(ja->u.array.items[j]) != NULL
+				           ? json_as_string(ja->u.array.items[j])
+				           : "?");
+			if (ja == NULL || ja->type != JSON_ARRAY || ja->u.array.count == 0)
+				printf("-");
+			printf("\n");
+		}
+	}
 }
 
 static int cmd_hostauth_config_show(const struct cix_client *c, int json_mode)
@@ -10375,6 +10426,21 @@ static int cmd_hostauth_config_show(const struct cix_client *c, int json_mode)
 	return emit(&r, json_mode, fmt_hostauth_config);
 }
 
+/* The host-auth configuration's name lists and their flags: --FLAG=NAME
+ * adds one, --CLEAR sends an empty list. */
+#define HOSTAUTH_CLI_LISTS 4
+static const struct {
+	const char *flag;  /* --FLAG=NAME adds one */
+	const char *clear; /* --CLEAR sends an empty list */
+	const char *key;
+} g_hostauth_cli_lists[HOSTAUTH_CLI_LISTS] = {
+	{"app-password-identity-writer", "no-app-password-identity-writers",
+	 "app_password_identity_writers"},                             /* ADR-0410 */
+	{"owner-user", "no-owner-users", "owner_users"},               /* ADR-0412 */
+	{"owner-only", "no-owner-only", "owner_only"},                 /* ADR-0412 */
+	{"protected-group", "no-protected-groups", "protected_groups"}, /* ADR-0413 */
+};
+
 static int cmd_hostauth_config_set(const struct cix_client *c, int json_mode, int argc, char **argv)
 {
 	const char *admin_groups[8];
@@ -10386,6 +10452,8 @@ static int cmd_hostauth_config_set(const struct cix_client *c, int json_mode, in
 	int ldap_server_count = -1;
 	const char *ldap_port = NULL;
 	const char *ldap_base_dn = NULL;
+	const char *list_names[HOSTAUTH_CLI_LISTS][8];
+	int list_counts[HOSTAUTH_CLI_LISTS] = {-1, -1, -1, -1}; /* -1: not given, keep */
 	int i;
 	struct json_value *current;
 	struct cix_response r;
@@ -10421,23 +10489,59 @@ static int cmd_hostauth_config_set(const struct cix_client *c, int json_mode, in
 		} else if (strncmp(argv[i], "--ldap-base-dn=", 15) == 0) {
 			ldap_base_dn = argv[i] + 15;
 		} else {
-			fprintf(stderr, "cixctl: unknown hostauth-config set option '%s'\n", argv[i]);
-			return 2;
+			/* The name lists: --FLAG=NAME repeats, --CLEAR empties. */
+			int l, matched = 0;
+
+			for (l = 0; l < HOSTAUTH_CLI_LISTS && !matched; l++) {
+				const char *flag = g_hostauth_cli_lists[l].flag;
+				size_t fl = strlen(flag);
+
+				if (strncmp(argv[i], "--", 2) == 0 && strncmp(argv[i] + 2, flag, fl) == 0 &&
+				    argv[i][2 + fl] == '=') {
+					if (list_counts[l] < 0)
+						list_counts[l] = 0;
+					if (list_counts[l] >= 8) {
+						fprintf(stderr, "cixctl: too many --%s= flags (max 8)\n", flag);
+						return 2;
+					}
+					list_names[l][list_counts[l]++] = argv[i] + 3 + fl;
+					matched = 1;
+				} else if (strncmp(argv[i], "--", 2) == 0 &&
+				           strcmp(argv[i] + 2, g_hostauth_cli_lists[l].clear) == 0) {
+					list_counts[l] = 0;
+					matched = 1;
+				}
+			}
+			if (!matched) {
+				fprintf(stderr, "cixctl: unknown hostauth-config set option '%s'\n", argv[i]);
+				return 2;
+			}
 		}
 	}
 	if (admin_group_count == 0)
 		admin_group_count = -1;
 	if (ldap_server_count == 0)
 		ldap_server_count = -1;
-	if (admin_group_count == -1 && idle_timeout == NULL && want_ldap_enabled == -1 &&
-	    ldap_server_count == -1 && ldap_port == NULL && want_ldap_tls == -1 &&
-	    ldap_base_dn == NULL) {
-		fprintf(stderr,
-		        "usage: cixctl hostauth-config set [--admin-group=NAME ...] "
-		        "[--idle-timeout-seconds=N] [--ldap-enable | --ldap-disable] "
-		        "[--ldap-server=HOST ...] [--ldap-port=N] "
-		        "[--ldap-tls | --no-ldap-tls] [--ldap-base-dn=NAME]\n");
-		return 2;
+	{
+		int any_list = 0;
+
+		for (i = 0; i < HOSTAUTH_CLI_LISTS; i++)
+			any_list = any_list || list_counts[i] >= 0;
+		if (admin_group_count == -1 && idle_timeout == NULL && want_ldap_enabled == -1 &&
+		    ldap_server_count == -1 && ldap_port == NULL && want_ldap_tls == -1 &&
+		    ldap_base_dn == NULL && !any_list) {
+			fprintf(stderr,
+			        "usage: cixctl hostauth-config set [--admin-group=NAME ...] "
+			        "[--idle-timeout-seconds=N] [--ldap-enable | --ldap-disable] "
+			        "[--ldap-server=HOST ...] [--ldap-port=N] "
+			        "[--ldap-tls | --no-ldap-tls] [--ldap-base-dn=NAME]\n"
+			        "       [--app-password-identity-writer=USER ... | "
+			        "--no-app-password-identity-writers]\n"
+			        "       [--owner-user=USER ... | --no-owner-users]\n"
+			        "       [--owner-only=DEPLOYMENT ... | --no-owner-only]\n"
+			        "       [--protected-group=GROUP ... | --no-protected-groups]\n");
+			return 2;
+		}
 	}
 
 	/* Read-modify-write: fetch the current config so any flag NOT
@@ -10511,6 +10615,19 @@ static int cmd_hostauth_config_set(const struct cix_client *c, int json_mode, in
 
 		jw_key(&w, "ldap_base_dn");
 		jw_str(&w, ldap_base_dn != NULL ? ldap_base_dn : (cur_base_dn != NULL ? cur_base_dn : ""));
+	}
+	/* The name lists are optional on the PUT, so only a list given here
+	 * is sent (ADR-0410, ADR-0412, ADR-0413). */
+	for (i = 0; i < HOSTAUTH_CLI_LISTS; i++) {
+		int k;
+
+		if (list_counts[i] < 0)
+			continue;
+		jw_key(&w, g_hostauth_cli_lists[i].key);
+		jw_arr_open(&w);
+		for (k = 0; k < list_counts[i]; k++)
+			jw_str(&w, list_names[i][k]);
+		jw_arr_close(&w);
 	}
 	jw_obj_close(&w);
 	w.buf[w.len] = '\0';
@@ -10972,6 +11089,8 @@ static int cmd_run(const struct cix_client *c, int json_mode, int argc, char **a
 	const char *cap_add[CLI_MAX_CAP_ADD];
 	int cap_add_count = 0;
 	const char *ldap_allow_groups[CLI_MAX_LDAP_ALLOW_GROUPS];
+	const char *ldap_deny_groups[CLI_MAX_LDAP_ALLOW_GROUPS]; /* ADR-0414 */
+	int ldap_deny_group_count = 0;
 	int ldap_allow_group_count = 0;
 	const char *restart = NULL;
 	long restart_delay = -1;
@@ -11190,6 +11309,13 @@ static int cmd_run(const struct cix_client *c, int json_mode, int argc, char **a
 				return 2;
 			}
 			ldap_allow_groups[ldap_allow_group_count++] = argv[i] + 19;
+		} else if (strncmp(argv[i], "--ldap-deny-group=", 18) == 0) {
+			if (ldap_deny_group_count >= CLI_MAX_LDAP_ALLOW_GROUPS) {
+				fprintf(stderr, "cixctl: too many --ldap-deny-group= flags (max %d)\n",
+				        CLI_MAX_LDAP_ALLOW_GROUPS);
+				return 2;
+			}
+			ldap_deny_groups[ldap_deny_group_count++] = argv[i] + 18;
 		} else if (strcmp(argv[i], "--capture-output") == 0) {
 			capture_output = 1;
 		} else if (strcmp(argv[i], "--pki-issue") == 0) {
@@ -11555,6 +11681,13 @@ static int cmd_run(const struct cix_client *c, int json_mode, int argc, char **a
 		jw_arr_open(&w);
 		for (i = 0; i < ldap_allow_group_count; i++)
 			jw_str(&w, ldap_allow_groups[i]);
+		jw_arr_close(&w);
+	}
+	if (ldap_deny_group_count > 0) {
+		jw_key(&w, "ldap_deny_groups");
+		jw_arr_open(&w);
+		for (i = 0; i < ldap_deny_group_count; i++)
+			jw_str(&w, ldap_deny_groups[i]);
 		jw_arr_close(&w);
 	}
 	if (restart != NULL) {
@@ -14760,6 +14893,9 @@ static int cmd_ldap_config_set(const struct cix_client *c, int json_mode, int ar
 	int server_plaintext = -1, server_tls = -1;
 	long server_plaintext_port = -1, server_tls_port = -1;
 	int restart_servers = 0;
+	/* ADR-0414: -1 leaves a list unchanged; 0 or more sends it. */
+	const char *login_allow[CLI_MAX_LDAP_ALLOW_GROUPS], *login_deny[CLI_MAX_LDAP_ALLOW_GROUPS];
+	int login_allow_count = -1, login_deny_count = -1;
 	int i;
 	struct json_writer w;
 	struct cix_response r;
@@ -14795,6 +14931,30 @@ static int cmd_ldap_config_set(const struct cix_client *c, int json_mode, int ar
 			server_tls_port = strtol(argv[i] + 18, NULL, 10);
 		else if (strcmp(argv[i], "--restart-servers") == 0)
 			restart_servers = 1;
+		/* ADR-0414: the host's default login groups. A flag names one
+		 * group and may repeat; --no-* sends an empty list. */
+		else if (strncmp(argv[i], "--login-allow-group=", 20) == 0) {
+			if (login_allow_count < 0)
+				login_allow_count = 0;
+			if (login_allow_count >= CLI_MAX_LDAP_ALLOW_GROUPS) {
+				fprintf(stderr, "cixctl: too many --login-allow-group= flags (max %d)\n",
+				        CLI_MAX_LDAP_ALLOW_GROUPS);
+				return 2;
+			}
+			login_allow[login_allow_count++] = argv[i] + 20;
+		} else if (strncmp(argv[i], "--login-deny-group=", 19) == 0) {
+			if (login_deny_count < 0)
+				login_deny_count = 0;
+			if (login_deny_count >= CLI_MAX_LDAP_ALLOW_GROUPS) {
+				fprintf(stderr, "cixctl: too many --login-deny-group= flags (max %d)\n",
+				        CLI_MAX_LDAP_ALLOW_GROUPS);
+				return 2;
+			}
+			login_deny[login_deny_count++] = argv[i] + 19;
+		} else if (strcmp(argv[i], "--no-login-allow-groups") == 0)
+			login_allow_count = 0;
+		else if (strcmp(argv[i], "--no-login-deny-groups") == 0)
+			login_deny_count = 0;
 		else {
 			fprintf(stderr, "cixctl: unknown ldap config set option '%s'\n", argv[i]);
 			return 2;
@@ -14803,7 +14963,8 @@ static int cmd_ldap_config_set(const struct cix_client *c, int json_mode, int ar
 
 	if (start_uid < 0 && start_gid < 0 && client_uri == NULL && base_dn == NULL &&
 	    bind_dn == NULL && bind_password == NULL && client_tls < 0 && server_plaintext < 0 &&
-	    server_tls < 0 && server_plaintext_port < 0 && server_tls_port < 0) {
+	    server_tls < 0 && server_plaintext_port < 0 && server_tls_port < 0 &&
+	    login_allow_count < 0 && login_deny_count < 0) {
 		fprintf(stderr,
 		        "usage: cixctl ldap config set [--start-uid=N --start-gid=N] "
 		        "[--client-uri=URIS] [--base-dn=DN] [--bind-dn=DN] [--bind-password=PW]\n"
@@ -14811,6 +14972,8 @@ static int cmd_ldap_config_set(const struct cix_client *c, int json_mode, int ar
 		        "       [--server-plaintext | --no-server-plaintext] "
 		        "[--server-plaintext-port=N]\n"
 		        "       [--server-tls | --no-server-tls] [--server-tls-port=N]\n"
+		        "       [--login-allow-group=NAME ... | --no-login-allow-groups]\n"
+		        "       [--login-deny-group=NAME ... | --no-login-deny-groups]\n"
 		        "       [--restart-servers]\n");
 		return 2;
 	}
@@ -14862,6 +15025,20 @@ static int cmd_ldap_config_set(const struct cix_client *c, int json_mode, int ar
 	if (server_tls_port >= 0) {
 		jw_key(&w, "server_tls_port");
 		jw_int(&w, server_tls_port);
+	}
+	if (login_allow_count >= 0) {
+		jw_key(&w, "login_allow_groups");
+		jw_arr_open(&w);
+		for (i = 0; i < login_allow_count; i++)
+			jw_str(&w, login_allow[i]);
+		jw_arr_close(&w);
+	}
+	if (login_deny_count >= 0) {
+		jw_key(&w, "login_deny_groups");
+		jw_arr_open(&w);
+		for (i = 0; i < login_deny_count; i++)
+			jw_str(&w, login_deny[i]);
+		jw_arr_close(&w);
 	}
 	jw_obj_close(&w);
 	w.buf[w.len] = '\0';

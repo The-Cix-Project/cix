@@ -152,6 +152,13 @@ void ldap_server_write_json_list(struct json_writer *w);
 #define LDAP_GROUP_MAX 64
 #define LDAP_USER_NAME_MAX 32     /* POSIX-ish username length */
 #define LDAP_GROUP_NAME_MAX 32
+/* ADR-0414: how many groups a host default login list may name. */
+#define LDAP_LOGIN_GROUPS_MAX 16
+/* ADR-0414: the longest pam_authz_search line cixd renders, newline
+ * included. Chosen conservatively, not measured: nslcd's own line limit
+ * has not been read from the pinned source, so a list whose filter would
+ * pass this is refused rather than handed to nslcd to cut short. */
+#define LDAP_LOGIN_AUTHZ_MAX 1024
 #define LDAP_USER_FIELD_MAX 128   /* givenname/sn/mail/loginshell/homedirectory */
 #define LDAP_OWNER_NAME_MAX 64    /* matches REGISTRY_NAME_MAX, no header dependency -- same convention as DNS_OWNER_NAME_MAX */
 #define LDAP_SSH_KEY_MAX 1024     /* comfortably fits any real ed25519/ecdsa/rsa-4096 public key line */
@@ -518,6 +525,16 @@ struct ldap_config {
 	int server_plaintext_port;
 	int server_tls;
 	int server_tls_port;
+	/*
+	 * ADR-0414: the host's defaults for which directory groups may log
+	 * in to an ldap_client container. A container's own
+	 * ldap_allow_groups / ldap_deny_groups, when it declares them (an
+	 * empty list included), replace these; see ldap_login_authz_line().
+	 */
+	char login_allow_groups[LDAP_LOGIN_GROUPS_MAX][LDAP_GROUP_NAME_MAX];
+	int login_allow_group_count;
+	char login_deny_groups[LDAP_LOGIN_GROUPS_MAX][LDAP_GROUP_NAME_MAX];
+	int login_deny_group_count;
 };
 
 /* Loads persisted start_uid/start_gid (if any) at startup, alongside
@@ -563,6 +580,59 @@ enum ldap_record_error ldap_config_set_listeners(int client_tls, int server_plai
 
 enum ldap_record_error ldap_config_set_client(const char *client_uri, const char *base_dn,
                                                const char *bind_dn, const char *bind_password);
+
+/*
+ * ADR-0414: replace the host's default login groups. A count of -1
+ * leaves that list unchanged. LDAP_RECORD_ERR_INVALID_FIELD for more
+ * than LDAP_LOGIN_GROUPS_MAX names or a name that is not a plain group
+ * name, LDAP_RECORD_ERR_GROUP_NOT_FOUND for a group that does not
+ * exist; nothing changes then.
+ */
+enum ldap_record_error ldap_config_set_login_groups(const char *const *allow, int allow_count,
+                                                     const char *const *deny, int deny_count);
+
+/*
+ * ADR-0414: the one decision of who may log in to an ldap_client
+ * container, rendered as nslcd's pam_authz_search line (with its
+ * newline), or "" when nobody is restricted. jallow and jdeny are the
+ * container's own ldap_allow_groups and ldap_deny_groups: absent (NULL)
+ * takes the host default, present (an empty array included) replaces
+ * it. use_defaults 0 (an owner-only container, ADR-0412) takes no host
+ * default, so only its own definition decides. A user must be in an
+ * allowed group, when there are any, and in
+ * no denied group; deny wins. Membership is memberOf, which glauth
+ * gives for primary and secondary groups alike (#76, measured).
+ *
+ * A container's own names must exist (400 on create, so a typo cannot
+ * lock everyone out); a host default naming a group deleted since is
+ * rendered as stored, which matches nobody, so it fails closed for an
+ * allow and changes nothing for a deny. -1 with err written when a
+ * container list is malformed or names a missing group, or the line
+ * does not fit.
+ */
+int ldap_login_authz_line(const struct json_value *jallow, const struct json_value *jdeny,
+                          int use_defaults,
+                          char *out, size_t out_size, char *err, size_t err_size);
+
+/* ADR-0414: the same decision as fields of a container read, written into
+ * an object the caller has opened: "allow":[...], "allow_from", "deny":[...],
+ * "deny_from", each from being "container", "host", or "owner_only" (an
+ * owner-only container declaring no list, to which no default applies). */
+void ldap_login_effective_write_json(const struct json_value *jallow,
+                                     const struct json_value *jdeny, int use_defaults,
+                                     struct json_writer *w);
+
+/*
+ * ADR-0414: a container read's "ldap_login" key and value, from its
+ * definition body: null without ldap_client; otherwise the effective
+ * lists, with "applied" -- whether the pam_authz_search line they render
+ * is the one in the running container's nslcd.conf, which is written
+ * only at a start, so a changed default reads false until the container
+ * next starts. applied is null when not running. The one writer, for the
+ * running and the stopped container read alike.
+ */
+void ldap_login_container_write_json(const struct json_value *body_root, const char *name,
+                                     int running, struct json_writer *w);
 
 void ldap_config_write_json(struct json_writer *w);
 /* Same, but leaves the object open for the caller to append to and

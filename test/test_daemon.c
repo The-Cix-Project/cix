@@ -841,6 +841,125 @@ int main(void)
 	}
 	cix_response_free(&r);
 
+	/*
+	 * ADR-0414: the host's default login groups. A default reaches a
+	 * container at its start -- a running one reads applied:false until
+	 * then -- is combined with a container's own allow list, and an explicit
+	 * empty list in a container replaces it. A group a login list names
+	 * cannot be deleted.
+	 */
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "POST", "/v1/ldap/groups", "{\"name\":\"robots\"}", &r) != 0 ||
+	    r.status != 201) {
+		fprintf(stderr, "FAIL: create group robots, status=%d\n", r.status);
+		ok = 0;
+	}
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "PUT", "/v1/ldap/config", "{\"login_deny_groups\":[\"robots\"]}",
+	                       &r) != 0 ||
+	    r.status != 200 || r.body == NULL ||
+	    strstr(r.body, "\"login_deny_groups\":[\"robots\"]") == NULL) {
+		fprintf(stderr, "FAIL: ADR-0414 setting a default deny group, status=%d\n", r.status);
+		ok = 0;
+	}
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "GET", "/v1/containers/cllg", NULL, &r) != 0 ||
+	    r.status != 200 || r.body == NULL ||
+	    strstr(r.body, "\"ldap_login\":{\"allow\":[\"jumpusers\"],\"allow_from\":\"container\","
+	                   "\"deny\":[\"robots\"],\"deny_from\":\"host\",\"applied\":false}") == NULL) {
+		fprintf(stderr, "FAIL: ADR-0414 a running container reads the new default as not yet "
+		                "applied: %.400s\n",
+		        r.body != NULL ? r.body : "");
+		ok = 0;
+	}
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "DELETE", "/v1/ldap/groups/robots", NULL, &r) != 0 ||
+	    r.status != 409) {
+		fprintf(stderr, "FAIL: ADR-0414 a group a login default names must not be deleted, got %d\n",
+		        r.status);
+		ok = 0;
+	}
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "POST", "/v1/containers",
+	                       "{\"name\":\"clla\",\"image\":\"test\",\"services\":[{\"name\":\"main\","
+	                       "\"on_exit\":\"fail-container\",\"cmd\":[\"/bin/daemon_child\",\"30\","
+	                       "\"0\"]}],\"ldap_client\":true,\"ldap_allow_groups\":[\"jumpusers\"]}",
+	                       &r) != 0 ||
+	    r.status != 201) {
+		fprintf(stderr, "FAIL: ADR-0414 create clla under a default deny, status=%d\n", r.status);
+		ok = 0;
+	}
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "GET", "/v1/containers/clla/files?path=/etc/nslcd.conf", NULL,
+	                       &r) != 0 ||
+	    r.status != 200 || r.body == NULL ||
+	    strstr(r.body, "pam_authz_search (&(objectClass=posixAccount)(uid=$username)"
+	                   "(|(memberOf=ou=jumpusers,ou=groups,dc=t,dc=local))"
+	                   "(!(|(memberOf=ou=robots,ou=groups,dc=t,dc=local))))") == NULL) {
+		fprintf(stderr, "FAIL: ADR-0414 a container's allow and the host's deny combine:\n%.*s\n",
+		        (int)r.body_len, r.body != NULL ? r.body : "");
+		ok = 0;
+	}
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "GET", "/v1/containers/clla", NULL, &r) != 0 ||
+	    r.status != 200 || r.body == NULL || strstr(r.body, "\"applied\":true") == NULL) {
+		fprintf(stderr, "FAIL: ADR-0414 a container started under the default reads applied: "
+		                "%.400s\n",
+		        r.body != NULL ? r.body : "");
+		ok = 0;
+	}
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	cix_client_request(&client, "DELETE", "/v1/containers/clla", NULL, &r);
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "POST", "/v1/containers",
+	                       "{\"name\":\"clld\",\"image\":\"test\",\"services\":[{\"name\":\"main\","
+	                       "\"on_exit\":\"fail-container\",\"cmd\":[\"/bin/daemon_child\",\"30\","
+	                       "\"0\"]}],\"ldap_client\":true,\"ldap_deny_groups\":[]}",
+	                       &r) != 0 ||
+	    r.status != 201) {
+		fprintf(stderr, "FAIL: ADR-0414 a container with its own empty deny list, status=%d\n",
+		        r.status);
+		ok = 0;
+	}
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "GET", "/v1/containers/clld/files?path=/etc/nslcd.conf", NULL,
+	                       &r) != 0 ||
+	    r.status != 200 || r.body == NULL || strstr(r.body, "pam_authz_search") != NULL) {
+		fprintf(stderr, "FAIL: ADR-0414 an explicit empty deny list must replace the default:\n"
+		                "%.*s\n",
+		        (int)r.body_len, r.body != NULL ? r.body : "");
+		ok = 0;
+	}
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	cix_client_request(&client, "DELETE", "/v1/containers/clld", NULL, &r);
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "PUT", "/v1/ldap/config", "{\"login_deny_groups\":[]}", &r) !=
+	        0 ||
+	    r.status != 200) {
+		fprintf(stderr, "FAIL: ADR-0414 clearing the default deny, status=%d\n", r.status);
+		ok = 0;
+	}
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "GET", "/v1/containers/cll", NULL, &r) != 0 ||
+	    r.status != 200 || r.body == NULL || strstr(r.body, "\"applied\":true") == NULL) {
+		fprintf(stderr, "FAIL: ADR-0414 with the default cleared, cll's rule is applied again: "
+		                "%.400s\n",
+		        r.body != NULL ? r.body : "");
+		ok = 0;
+	}
+	cix_response_free(&r);
 	memset(&r, 0, sizeof(r));
 	cix_client_request(&client, "DELETE", "/v1/containers/cllg", NULL, &r);
 	cix_response_free(&r);

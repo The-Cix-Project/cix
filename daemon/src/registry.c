@@ -7,6 +7,7 @@
 #include "linux_compat.h"
 #include "logstore.h"
 #include "events.h"
+#include "ldap.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -1285,6 +1286,8 @@ static void registry_write_json_one_unredacted(const struct registry_entry *entr
 			body_root = json_parse(def->body, def->body_len);
 		containerdef_write_json_volumes(body_root, w);
 		containerdef_write_json_labels(body_root, w);
+		/* ADR-0414: who may log in, and whether the running nslcd has it. */
+		ldap_login_container_write_json(body_root, entry->name, entry->running, w);
 		json_free(body_root);
 
 		jw_key(w, "restart");

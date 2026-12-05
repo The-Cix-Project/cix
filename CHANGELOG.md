@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### Who may log in has host defaults, a deny list, and a read that shows it
+
+- **Before:** an `ldap_client` container could name allowed groups and nothing else (#76); with none, any directory account could log in, and there was no host-wide setting.
+- **Now:** `login_allow_groups` and `login_deny_groups` in `PUT /v1/ldap/config` are the host's defaults, and `ldap_deny_groups` joins `ldap_allow_groups` per container; a container's own list (an empty one included) replaces the default, an owner-only container takes none, and deny wins ([ADR-0414](docs/adr/0414-who-may-log-in-has-host-defaults-and-container-overrides.md), the owner's direction of 2026-12-05). A default reaches a container at its next start; the container read's `ldap_login` shows the effective lists, where each came from, and `applied`. A group a login list names cannot be renamed or deleted. cixctl: `container run --ldap-deny-group`, `ldap config set --login-allow-group/--login-deny-group`, and `hostauth-config set` gains `--owner-user`, `--owner-only`, `--protected-group` and `--app-password-identity-writer` (each with a clearing form), which `hostauth-config show` prints.
+
 ### An owner-listed group is protected from app passwords
 
 - **Before:** ADR-0411 protected only groups granting identity, system or config write, so a named app password could add accounts to `agents-full`, `cix-operators` or `cix-agents`.

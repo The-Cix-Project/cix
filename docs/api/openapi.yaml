@@ -785,7 +785,7 @@ paths:
         misconfiguring this endpoint, no separate break-glass
         credential exists or is needed.
       operationId: putHostauthConfig
-      x-cix-invalidates: [getHostauthConfig]
+      x-cix-invalidates: [getHostauthConfig, listContainers, getContainer]
       x-cix-permission: identity:write
       x-cix-mcp: tool
       x-cix-expose: [cli, web]
@@ -10746,6 +10746,9 @@ paths:
             authentication for the whole API (#370). RENAMING an admin group is
             explicitly allowed and is not refused: ADR-0147 rewrites admin_groups in
             place so a renamed admin group never drops out of gating.
+            ADR-0414: a RENAME is refused while a login list names the group
+            (a host default, or a container's ldap_allow_groups /
+            ldap_deny_groups), since it would change who may log in.
           content:
             application/json:
               schema:
@@ -10765,6 +10768,9 @@ paths:
             Refused: this group is named in admin_groups.
             Deleting it would turn off write authentication for the whole API, leaving hostauth-config naming a group that no longer exists (#370).
             Change PUT /system/hostauth-config first.
+            ADR-0414: also refused while a login list names it (a host
+            default, or a container's ldap_allow_groups / ldap_deny_groups),
+            since deleting it would change who may log in.
           content:
             application/json:
               schema:
@@ -11203,7 +11209,7 @@ paths:
         listeners_managed is false and the daemon writes none of them --
         see that field.
       operationId: updateLdapConfig
-      x-cix-invalidates: [getLdapConfig]
+      x-cix-invalidates: [getLdapConfig, listContainers, getContainer]
       x-cix-permission: identity:write
       x-cix-mcp: tool
       x-cix-expose: [cli, web]
@@ -18343,9 +18349,22 @@ components:
           title: LDAP login groups
           description: >
             With ldap_client, only members of these LDAP groups may log
-            in (issue #76); empty means any directory account. Each must
-            already exist, and it is refused without ldap_client, since
-            there is nothing to restrict.
+            in (issue #76). Absent takes the host's default
+            (login_allow_groups in PUT /ldap/config, ADR-0414); present,
+            an empty list included, replaces it, and empty means any
+            directory account. Each must already exist, and it is refused
+            without ldap_client, since there is nothing to restrict.
+        ldap_deny_groups:
+          type: array
+          items:
+            type: string
+          title: LDAP denied groups
+          description: >
+            ADR-0414. With ldap_client, members of these LDAP groups may
+            not log in, whatever ldap_allow_groups says: deny wins.
+            Absent takes the host's default (login_deny_groups in PUT
+            /ldap/config); present, an empty list included, replaces it.
+            Each must already exist; refused without ldap_client.
         userns:
           title: User namespace
           type: boolean
@@ -20113,6 +20132,36 @@ components:
             read-back useful. Echoed for both a running and a stopped
             container, sourced from the persisted definition so the two
             can never render it differently. Empty means none.
+        ldap_login:
+          type: [object, "null"]
+          description: >
+            ADR-0414. Who may log in: the container's own
+            ldap_allow_groups / ldap_deny_groups where it declares them,
+            otherwise the host's defaults (none for an owner-only
+            container, ADR-0412), with *_from saying which. A user must be
+            in an allow group when there are any, and in no deny group.
+            applied says whether the running container's nslcd has this
+            rule: its nslcd.conf is written at a start, so after a change
+            to the defaults it reads false until the container next
+            starts; null when not running. ldap_login is null without
+            ldap_client.
+          properties:
+            allow:
+              type: array
+              items:
+                type: string
+            allow_from:
+              type: string
+              enum: [container, host, owner_only]
+            deny:
+              type: array
+              items:
+                type: string
+            deny_from:
+              type: string
+              enum: [container, host, owner_only]
+            applied:
+              type: [boolean, "null"]
         files:
           type: array
           items:
@@ -23930,6 +23979,35 @@ components:
             Omitted keeps it; "" or null clears it. Declared here so a
             generated form can set it -- the PUT has always read it, and
             only this schema's prose said so (#592).
+        login_allow_groups:
+          title: Default login groups
+          type: array
+          maxItems: 16
+          items:
+            type: string
+            pattern: "^[A-Za-z0-9_\\-]{1,31}$"
+          description: >
+            ADR-0414. The host's default for which directory groups may
+            log in to an ldap_client container that declares no
+            ldap_allow_groups of its own; empty means any directory
+            account. Each must exist, and the filter the defaults make must
+            fit 1024 bytes. Owner-only containers (ADR-0412) take no default.
+            A running container takes a change at its next start; its read's
+            ldap_login.applied says whether it has. Absent
+            on PUT is unchanged.
+        login_deny_groups:
+          title: Default denied groups
+          type: array
+          maxItems: 16
+          items:
+            type: string
+            pattern: "^[A-Za-z0-9_\\-]{1,31}$"
+          description: >
+            ADR-0414. The host's default for which directory groups may
+            not log in to an ldap_client container that declares no
+            ldap_deny_groups of its own; deny wins over allow. Each must
+            exist. Reaches containers as login_allow_groups does.
+            Absent on PUT is unchanged.
         listeners_managed:
           title: Listeners managed
           type: boolean
