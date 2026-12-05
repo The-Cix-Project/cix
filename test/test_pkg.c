@@ -1803,6 +1803,26 @@ static int poll_pkg_state(const struct cix_client *c, const char *name, char *ou
 }
 
 /*
+ * ADR-0416: poll_pkg_state() for the last package of a chain, whose row
+ * does not exist until the chain reaches it -- its dependencies build
+ * first -- so a 404 there means "not yet", not a failure. out_state is
+ * cleared first, so a failed wait never reports a previous poll's state.
+ */
+static int poll_pkg_state_appearing(const struct cix_client *c, const char *name,
+                                    char *out_state, size_t out_state_size)
+{
+	int i;
+
+	out_state[0] = '\0';
+	for (i = 0; i < 600; i++) {
+		if (poll_pkg_state(c, name, out_state, out_state_size, 400) == 0)
+			return 0;
+		usleep(500000);
+	}
+	return -1;
+}
+
+/*
  * ADR-0315: the public catalogue and cache are what a host starts
  * with, and an operator can clear either for good.
  *
@@ -4986,7 +5006,7 @@ int main(void)
 			ok = 0;
 		}
 		cix_response_free(&r);
-		if (ok && (poll_pkg_state(&client, "pchainfail@chainfail", state, sizeof(state), 400) != 0 ||
+		if (ok && (poll_pkg_state_appearing(&client, "pchainfail@chainfail", state, sizeof(state)) != 0 ||
 		           strncmp(state, "failed", 6) != 0)) {
 			fprintf(stderr, "FAIL: ADR-0416 pchainfail ended '%s', expected failed\n", state);
 			ok = 0;
@@ -5018,7 +5038,7 @@ int main(void)
 			ok = 0;
 		}
 		cix_response_free(&r);
-		if (ok && (poll_pkg_state(&client, "pchainok@chainok", state, sizeof(state), 400) != 0 ||
+		if (ok && (poll_pkg_state_appearing(&client, "pchainok@chainok", state, sizeof(state)) != 0 ||
 		           strcmp(state, "installed") != 0)) {
 			fprintf(stderr, "FAIL: ADR-0416 pchainok ended '%s', expected installed\n", state);
 			ok = 0;
