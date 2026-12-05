@@ -632,6 +632,53 @@ int main(void)
 			ok = 0;
 		}
 		cix_response_free(&r);
+		/* ADR-0415: the directory's default shell and home reach glauth's
+		 * config for a user with none of their own (j_doe), with $uid
+		 * replaced by the name; cleared, the empty values come back. */
+		memset(&r, 0, sizeof(r));
+		if (cix_client_request(&client, "PUT", "/v1/ldap/config",
+		                       "{\"login_shell\":\"/usr/bin/bash\",\"login_home\":\"/home/$uid\"}",
+		                       &r) != 0 ||
+		    r.status != 200) {
+			fprintf(stderr, "FAIL: ADR-0415 setting the directory default shell and home, status=%d\n",
+			        r.status);
+			ok = 0;
+		}
+		cix_response_free(&r);
+		memset(&r, 0, sizeof(r));
+		if (cix_client_request(&client, "GET",
+		                       "/v1/containers/ldapcfg/files?path=%2Fetc%2Fglauth%2Fglauth.cfg", NULL,
+		                       &r) != 0 ||
+		    r.status != 200 || r.body == NULL ||
+		    memmem(r.body, r.body_len, "loginshell = \"/usr/bin/bash\"",
+		           strlen("loginshell = \"/usr/bin/bash\"")) == NULL ||
+		    memmem(r.body, r.body_len, "homedir = \"/home/j_doe\"", strlen("homedir = \"/home/j_doe\"")) ==
+		        NULL) {
+			fprintf(stderr, "FAIL: ADR-0415 a user with no shell or home gets the directory default:\n"
+			                "%.*s\n",
+			        (int)r.body_len, r.body != NULL ? r.body : "");
+			ok = 0;
+		}
+		cix_response_free(&r);
+		memset(&r, 0, sizeof(r));
+		if (cix_client_request(&client, "PUT", "/v1/ldap/config",
+		                       "{\"login_shell\":\"\",\"login_home\":null}", &r) != 0 ||
+		    r.status != 200) {
+			fprintf(stderr, "FAIL: ADR-0415 clearing the directory default, status=%d\n", r.status);
+			ok = 0;
+		}
+		cix_response_free(&r);
+		memset(&r, 0, sizeof(r));
+		if (cix_client_request(&client, "GET",
+		                       "/v1/containers/ldapcfg/files?path=%2Fetc%2Fglauth%2Fglauth.cfg", NULL,
+		                       &r) != 0 ||
+		    r.status != 200 || r.body == NULL ||
+		    memmem(r.body, r.body_len, "homedir = \"/home/j_doe\"", strlen("homedir = \"/home/j_doe\"")) !=
+		        NULL) {
+			fprintf(stderr, "FAIL: ADR-0415 a cleared default must leave glauth's config\n");
+			ok = 0;
+		}
+		cix_response_free(&r);
 
 		/* An invalid secondary group (no such gidnumber) is rejected,
 		 * same validation primarygroup already gets. */

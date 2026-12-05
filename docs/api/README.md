@@ -2692,6 +2692,28 @@ pam_authz_search (&(objectClass=posixAccount)(uid=$username)(|(memberOf=ou=peopl
 
 With nothing set anywhere the file carries no `pam_authz_search`, as before. A container's `nslcd.conf` is rendered when it starts, so a change to the defaults reaches a running container at its next start. `GET /v1/containers/{name}` carries `ldap_login`: the effective `allow` and `deny` lists, `allow_from` / `deny_from` (`container`, `host` or `owner_only`), and `applied`, which is false while a running container still holds an older rule. A group a login list names cannot be renamed or deleted (`409`), since that would change who may log in. `cixctl ldap config set --login-deny-group=robots` sets a default, and `cixctl container run ... --ldap-deny-group=NAME` a container's own.
 
+### Login shell and home (ADR-0415)
+
+[ADR-0415](../adr/0415-a-login-shell-and-home-have-host-defaults-and-container-overrides.md) decides a user's shell and home from highest to lowest:
+
+1. **The container's own** `ldap_login_shell` / `ldap_login_home`, which replace every user's value on that container.
+2. **The user's own record.**
+3. **The directory default** `login_shell` / `login_home` in `PUT /v1/ldap/config`, which cixd writes into glauth's config for a user whose record has none. Without it glauth answers `/bin/bash`, which a Cix image does not carry, and `/home/<name>`.
+
+A home may hold `$uid`, the user's name. A container's own values render as constant lines:
+
+```json
+{"name": "jumpbox1", "image": "jumpbox", "ldap_client": true,
+ "ldap_login_shell": "/usr/bin/zsh", "ldap_login_home": "/home/$uid"}
+```
+
+```
+map passwd loginShell "/usr/bin/zsh"
+map passwd homeDirectory "/home/$uid"
+```
+
+A value is an absolute path of letters, digits and `. _ / -` (plus `$uid` in a home), so it cannot change nslcd's expression. The container read's `ldap_login` carries the container's own `shell` and `home` (null when it declares none), and `applied` covers these lines too. Nothing checks that the winning shell exists on a host; a user's own shell missing there is refused by sshd, and the container's own value is the remedy.
+
 ### Automatic provisioning: `ldap_provision`
 
 Mirrors `dns_register`/`pki_issue`'s own container-creation-hook shape closely, but provisions a **service/bind account for the container itself** — not a human login account, those stay entirely in the CRUD endpoints above:

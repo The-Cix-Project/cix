@@ -5739,6 +5739,31 @@ function renderContainerDetail(name) {
 	 * a jump box where `ssh somehost` failed for no stated reason. */
 	optionsFields.appendChild(fieldBlock("DNS servers",
 		(c.dns_servers || []).join(", ") || "none - cannot resolve names"));
+	/* ADR-0414/0415: who may log in, with which shell and home, read from
+	 * the daemon's own ldap_login (never derived here), each with where
+	 * it came from. Shown only for a container that logs in through the
+	 * directory. */
+	if (c.ldap_login) {
+		const l = c.ldap_login;
+		const from = (f) => f === "container" ? "this container"
+			: f === "owner_only" ? "this container (owner-only, no host default)"
+			: "host default";
+		optionsFields.appendChild(fieldBlock("Login allowed groups",
+			((l.allow || []).join(", ") || "any directory account") + " (" + from(l.allow_from) + ")"));
+		optionsFields.appendChild(fieldBlock("Login denied groups",
+			((l.deny || []).join(", ") || "none") + " (" + from(l.deny_from) + ")"));
+		/* ADR-0415: a container's own shell/home replaces every user's; without one
+		 * each user has their own, or the directory's default. */
+		optionsFields.appendChild(fieldBlock("Login shell",
+			l.shell ? l.shell + " (this container, for every user)"
+				: "each user's own, or the directory default"));
+		optionsFields.appendChild(fieldBlock("Home directory",
+			l.home ? l.home + " (this container, for every user)"
+				: "each user's own, or the directory default"));
+		optionsFields.appendChild(fieldBlock("Login rules in force",
+			l.applied === null || l.applied === undefined ? "- (not running)"
+				: l.applied ? "yes" : "no - takes effect at the next restart"));
+	}
 	{
 		/* #447: each stored sysctl can be unset in place. Unset only
 		 * drops the key from the definition -- nothing is lost, so it is

@@ -118,6 +118,9 @@ static const char USAGE_TEXT[] =
 	        "                                        members of these LDAP groups\n"
 	        "      [--ldap-deny-group=NAME ...]   -- with --ldap-client, refuses members of\n"
 	        "                                        these groups; deny wins (ADR-0414)\n"
+	        "      [--ldap-login-shell=PATH] [--ldap-login-home=TEMPLATE]  -- with --ldap-client,\n"
+	        "                                        replace every user's own on this\n"
+	        "                                        container, e.g. /home/$uid (ADR-0415)\n"
 	        "      [--pki-issue | --pki-cert=NAME] [--pki-cert-dir=PATH]\n"
 	        "      [--pki-days=N] [--ldap-provision] [--ldap-user=NAME] [--ldap-group=NAME]\n"
 	        "      [--ldap-uid=N] [--ldap-secret-dir=PATH]\n"
@@ -310,6 +313,9 @@ static const char USAGE_TEXT[] =
 	        "      [--login-allow-group=NAME ... | --no-login-allow-groups]\n"
 	        "      [--login-deny-group=NAME ... | --no-login-deny-groups]  -- the default\n"
 	        "               for who may log in to an ldap_client container (ADR-0414)\n"
+	        "      [--login-shell=PATH] [--login-home=TEMPLATE]  -- the directory default for\n"
+	        "               users with none recorded, e.g. /usr/bin/bash, /home/$uid\n"
+	        "               (ADR-0415)\n"
 	        "      [--restart-servers]\n"
 	        "               -- only the flags given change. The --server-* flags (#419) are\n"
 	        "               rendered into every registered server's own glauth config, and\n"
@@ -1940,6 +1946,14 @@ static void fmt_ldap_config_line(const struct json_value *v)
 				           : "?");
 			printf("\n");
 		}
+	}
+	/* ADR-0415: the default shell and home template. */
+	{
+		const char *sh = json_as_string(json_object_get(v, "login_shell"));
+		const char *ho = json_as_string(json_object_get(v, "login_home"));
+
+		printf("login_shell=%s\n", sh != NULL && sh[0] != '\0' ? sh : "(glauth's /bin/bash)");
+		printf("login_home=%s\n", ho != NULL && ho[0] != '\0' ? ho : "(glauth's /home/NAME)");
 	}
 }
 
@@ -11088,6 +11102,7 @@ static int cmd_run(const struct cix_client *c, int json_mode, int argc, char **a
 	const char *ldap_allow_groups[CLI_MAX_LDAP_ALLOW_GROUPS];
 	const char *ldap_deny_groups[CLI_MAX_LDAP_ALLOW_GROUPS]; /* ADR-0414 */
 	int ldap_deny_group_count = 0;
+	const char *ldap_login_shell = NULL, *ldap_login_home = NULL; /* ADR-0415 */
 	int ldap_allow_group_count = 0;
 	const char *restart = NULL;
 	long restart_delay = -1;
@@ -11313,6 +11328,10 @@ static int cmd_run(const struct cix_client *c, int json_mode, int argc, char **a
 				return 2;
 			}
 			ldap_deny_groups[ldap_deny_group_count++] = argv[i] + 18;
+		} else if (strncmp(argv[i], "--ldap-login-shell=", 19) == 0) {
+			ldap_login_shell = argv[i] + 19;
+		} else if (strncmp(argv[i], "--ldap-login-home=", 18) == 0) {
+			ldap_login_home = argv[i] + 18;
 		} else if (strcmp(argv[i], "--capture-output") == 0) {
 			capture_output = 1;
 		} else if (strcmp(argv[i], "--pki-issue") == 0) {
@@ -11686,6 +11705,14 @@ static int cmd_run(const struct cix_client *c, int json_mode, int argc, char **a
 		for (i = 0; i < ldap_deny_group_count; i++)
 			jw_str(&w, ldap_deny_groups[i]);
 		jw_arr_close(&w);
+	}
+	if (ldap_login_shell != NULL) {
+		jw_key(&w, "ldap_login_shell");
+		jw_str(&w, ldap_login_shell);
+	}
+	if (ldap_login_home != NULL) {
+		jw_key(&w, "ldap_login_home");
+		jw_str(&w, ldap_login_home);
 	}
 	if (restart != NULL) {
 		jw_key(&w, "restart");
@@ -14893,6 +14920,8 @@ static int cmd_ldap_config_set(const struct cix_client *c, int json_mode, int ar
 	/* ADR-0414: -1 leaves a list unchanged; 0 or more sends it. */
 	const char *login_allow[CLI_MAX_LDAP_ALLOW_GROUPS], *login_deny[CLI_MAX_LDAP_ALLOW_GROUPS];
 	int login_allow_count = -1, login_deny_count = -1;
+	/* ADR-0415: NULL / -1 leave a value unchanged. */
+	const char *login_shell = NULL, *login_home = NULL;
 	int i;
 	struct json_writer w;
 	struct cix_response r;
@@ -14952,6 +14981,10 @@ static int cmd_ldap_config_set(const struct cix_client *c, int json_mode, int ar
 			login_allow_count = 0;
 		else if (strcmp(argv[i], "--no-login-deny-groups") == 0)
 			login_deny_count = 0;
+		else if (strncmp(argv[i], "--login-shell=", 14) == 0)
+			login_shell = argv[i] + 14;
+		else if (strncmp(argv[i], "--login-home=", 13) == 0)
+			login_home = argv[i] + 13;
 		else {
 			fprintf(stderr, "cixctl: unknown ldap config set option '%s'\n", argv[i]);
 			return 2;
@@ -14961,7 +14994,8 @@ static int cmd_ldap_config_set(const struct cix_client *c, int json_mode, int ar
 	if (start_uid < 0 && start_gid < 0 && client_uri == NULL && base_dn == NULL &&
 	    bind_dn == NULL && bind_password == NULL && client_tls < 0 && server_plaintext < 0 &&
 	    server_tls < 0 && server_plaintext_port < 0 && server_tls_port < 0 &&
-	    login_allow_count < 0 && login_deny_count < 0) {
+	    login_allow_count < 0 && login_deny_count < 0 && login_shell == NULL &&
+	    login_home == NULL) {
 		fprintf(stderr,
 		        "usage: cixctl ldap config set [--start-uid=N --start-gid=N] "
 		        "[--client-uri=URIS] [--base-dn=DN] [--bind-dn=DN] [--bind-password=PW]\n"
@@ -14971,6 +15005,7 @@ static int cmd_ldap_config_set(const struct cix_client *c, int json_mode, int ar
 		        "       [--server-tls | --no-server-tls] [--server-tls-port=N]\n"
 		        "       [--login-allow-group=NAME ... | --no-login-allow-groups]\n"
 		        "       [--login-deny-group=NAME ... | --no-login-deny-groups]\n"
+		        "       [--login-shell=PATH] [--login-home=TEMPLATE]\n"
 		        "       [--restart-servers]\n");
 		return 2;
 	}
@@ -15036,6 +15071,14 @@ static int cmd_ldap_config_set(const struct cix_client *c, int json_mode, int ar
 		for (i = 0; i < login_deny_count; i++)
 			jw_str(&w, login_deny[i]);
 		jw_arr_close(&w);
+	}
+	if (login_shell != NULL) {
+		jw_key(&w, "login_shell");
+		jw_str(&w, login_shell);
+	}
+	if (login_home != NULL) {
+		jw_key(&w, "login_home");
+		jw_str(&w, login_home);
 	}
 	jw_obj_close(&w);
 	w.buf[w.len] = '\0';

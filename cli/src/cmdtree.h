@@ -936,6 +936,8 @@ static const char *const n_container_run_flags[] = {
 	"--ksm",
 	"--ldap-allow-group=",
 	"--ldap-deny-group=",
+	"--ldap-login-home=",
+	"--ldap-login-shell=",
 	"--ldap-client",
 	"--ldap-group=",
 	"--ldap-provision",
@@ -1236,6 +1238,8 @@ static const char *const n_ldap_config_set_flags[] = {
 	"--login-deny-group=",
 	"--no-login-allow-groups",
 	"--no-login-deny-groups",
+	"--login-shell=",
+	"--login-home=",
 	NULL
 };
 

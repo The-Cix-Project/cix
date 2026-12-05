@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A login shell and home have host defaults and container overrides
+
+- **Before:** a directory user's shell and home came only from the user's record; a user with none got glauth's `/bin/bash`, which a Cix image does not carry, and `/home/<name>`.
+- **Now:** from highest to lowest, a container's own `ldap_login_shell` / `ldap_login_home` (replacing every user's there), the user's own record, then the directory default `login_shell` / `login_home` in `PUT /v1/ldap/config`, which cixd writes into glauth for users with none; a home may hold `$uid` ([ADR-0415](docs/adr/0415-a-login-shell-and-home-have-host-defaults-and-container-overrides.md), the owner's order of 2026-12-05). The container read's `ldap_login` shows the container's own shell and home, and the dashboard's container page now shows the login rules, shell, home and whether they are in force. cixctl: `container run --ldap-login-shell/--ldap-login-home`, `ldap config set --login-shell/--login-home`.
+
 ### Who may log in has host defaults, a deny list, and a read that shows it
 
 - **Before:** an `ldap_client` container could name allowed groups and nothing else (#76); with none, any directory account could log in, and there was no host-wide setting.

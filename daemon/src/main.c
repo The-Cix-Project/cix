@@ -15645,6 +15645,8 @@ static const char *container_body_unknown_key(const struct json_value *root)
 		"category",
 		"cpu_max", "pids_max", "cpuset_cpus", "disk_quota_bytes", "ldap_client",
 		"ldap_allow_groups", "ldap_deny_groups",
+		/* ADR-0415: the shell and home this container gives a directory user. */
+		"ldap_login_shell", "ldap_login_home",
 		"userns",
 		/* ADR-0262/#336: decline the virtualised /proc. */
 		"procfuse",
@@ -16878,12 +16880,12 @@ static int default_dns_servers_for(const struct registry_network_attachment *net
 
 /*
  * An ldap_client container's /etc/nslcd.conf (issue #66), rendered from
- * the platform's LDAP client settings and who may log in (ADR-0414's
- * ldap_login_authz_line()). name is the container's: an owner-only one
- * (ADR-0412) takes no host default. jallow and jdeny are its own lists,
- * NULL when it declares none. A change to the host's defaults reaches a
- * running container at its next start, which renders again; the read's
- * ldap_login.applied says whether it has.
+ * the platform's LDAP client settings and who may log in, with which shell
+ * and home (ADR-0414/0415's ldap_login_lines()). name is the container's:
+ * an owner-only one (ADR-0412) takes no host default. body is its
+ * definition. A change to the host's defaults reaches a running container
+ * at its next start, which renders again; the read's ldap_login.applied
+ * says whether it has.
  *
  * #76: who may log in is enforced by nslcd itself, which runs the
  * pam_authz_search after authenticating and refuses a login it does not
@@ -16899,20 +16901,18 @@ static int default_dns_servers_for(const struct registry_network_attachment *net
  * `pam_authc_ppolicy no` matches glauth, which does not implement the
  * ppolicy control nslcd probes for by default.
  *
- * -1 with err written when a list is refused or the file does not fit.
+ * -1 with err written when a value is refused or the file does not fit.
  */
-static int ldap_client_nslcd_render(const char *name, const struct json_value *jallow,
-                                    const struct json_value *jdeny, char *out, size_t out_size,
-                                    char *err, size_t err_size)
+static int ldap_client_nslcd_render(const char *name, const struct json_value *body,
+                                    char *out, size_t out_size, char *err, size_t err_size)
 {
 	const struct ldap_config *lc = ldap_config_get();
 	char effective_uri[600];
-	char authz[LDAP_LOGIN_AUTHZ_MAX];
+	char authz[LDAP_LOGIN_AUTHZ_MAX + 2 * (LDAP_LOGIN_PATH_MAX + 64)];
 
 	ldap_effective_client_uri(effective_uri, sizeof(effective_uri));
-	if (ldap_login_authz_line(jallow, jdeny,
-	                          !hostauth_list_contains(HOSTAUTH_LIST_OWNER_ONLY, name), authz,
-	                          sizeof(authz), err, err_size) != 0)
+	if (ldap_login_lines(body, !hostauth_list_contains(HOSTAUTH_LIST_OWNER_ONLY, name), authz,
+	                     sizeof(authz), err, err_size) != 0)
 		return -1;
 	if (snprintf(out, out_size,
 	             "uri %s\nbase %s\nbinddn %s\nbindpw %s\npam_authc_ppolicy no\n%s%s",
@@ -18172,6 +18172,19 @@ static int create_or_check_container(const char *body, size_t body_len,
 		snprintf(err_msg, err_msg_size, "ldap_deny_groups must be an array of group names");
 		return 400;
 	}
+	/* ADR-0415: the login shell and home, on the same terms. */
+	if (!ldap_client && (json_object_get(root, "ldap_login_shell") != NULL ||
+	                     json_object_get(root, "ldap_login_home") != NULL)) {
+		json_free(root);
+		snprintf(err_msg, err_msg_size,
+		         "ldap_login_shell and ldap_login_home require ldap_client -- nothing renders "
+		         "them without it");
+		return 400;
+	}
+	if (ldap_login_profile_check(root, err_msg, err_msg_size) != 0) {
+		json_free(root);
+		return 400;
+	}
 	if (jroutes != NULL) {
 		if (jroutes->type != JSON_ARRAY || jroutes->u.array.count > CONTAINER_MAX_ROUTES) {
 			json_free(root);
@@ -19334,7 +19347,7 @@ static int create_or_check_container(const char *body, size_t body_len,
 		{
 			char render_err[256];
 
-			if (ldap_client_nslcd_render(name, jallow_groups, jdeny_groups, nslcd, sizeof(nslcd),
+			if (ldap_client_nslcd_render(name, root, nslcd, sizeof(nslcd),
 			                             render_err, sizeof(render_err)) != 0) {
 				json_free(root);
 				snprintf(err_msg, err_msg_size, "%s", render_err);

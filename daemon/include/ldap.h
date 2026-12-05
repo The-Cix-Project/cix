@@ -155,10 +155,12 @@ void ldap_server_write_json_list(struct json_writer *w);
 /* ADR-0414: how many groups a host default login list may name. */
 #define LDAP_LOGIN_GROUPS_MAX 16
 /* ADR-0414: the longest pam_authz_search line cixd renders, newline
- * included. Chosen conservatively, not measured: nslcd's own line limit
- * has not been read from the pinned source, so a list whose filter would
- * pass this is refused rather than handed to nslcd to cut short. */
+ * included: well inside nslcd 0.9.13's own config line limit of 4096
+ * bytes (MAX_LINE_LENGTH in nslcd/cfg.c, read by probe-nslcdmap@1-1 on
+ * the box, 2026-12-05), and refused rather than handed to nslcd past it. */
 #define LDAP_LOGIN_AUTHZ_MAX 1024
+/* ADR-0415: the longest login shell or home template. */
+#define LDAP_LOGIN_PATH_MAX 128
 #define LDAP_USER_FIELD_MAX 128   /* givenname/sn/mail/loginshell/homedirectory */
 #define LDAP_OWNER_NAME_MAX 64    /* matches REGISTRY_NAME_MAX, no header dependency -- same convention as DNS_OWNER_NAME_MAX */
 #define LDAP_SSH_KEY_MAX 1024     /* comfortably fits any real ed25519/ecdsa/rsa-4096 public key line */
@@ -535,6 +537,16 @@ struct ldap_config {
 	int login_allow_group_count;
 	char login_deny_groups[LDAP_LOGIN_GROUPS_MAX][LDAP_GROUP_NAME_MAX];
 	int login_deny_group_count;
+	/*
+	 * ADR-0415: the directory's default shell and home template, "" for
+	 * none, rendered into the registered glauth servers' config for a
+	 * user whose own record has none (glauth would otherwise answer
+	 * /bin/bash and /home/<name>). The lowest layer: a user's own value
+	 * beats it, and a container's ldap_login_shell / ldap_login_home
+	 * beat both on that container.
+	 */
+	char login_shell[LDAP_LOGIN_PATH_MAX];
+	char login_home[LDAP_LOGIN_PATH_MAX];
 };
 
 /* Loads persisted start_uid/start_gid (if any) at startup, alongside
@@ -633,6 +645,45 @@ void ldap_login_effective_write_json(const struct json_value *jallow,
  */
 void ldap_login_container_write_json(const struct json_value *body_root, const char *name,
                                      int running, struct json_writer *w);
+
+/*
+ * ADR-0415: replace the directory's default shell and home template and
+ * re-render the registered glauth servers' config. NULL leaves a value
+ * unchanged, "" clears it. LDAP_RECORD_ERR_INVALID_FIELD for a value
+ * ldap_login_shell_valid() / ldap_login_home_valid() refuses.
+ */
+enum ldap_record_error ldap_config_set_login_profile(const char *shell, const char *home);
+
+/* A shell is an absolute path of [A-Za-z0-9._/-]. A home template is
+ * the same and may also hold the token $uid, the user's name: nslcd
+ * replaces it in a container's own value, cixd in the directory's
+ * default. Nothing else nslcd's expressions read can appear. "" is
+ * valid for both (none). */
+int ldap_login_shell_valid(const char *s);
+int ldap_login_home_valid(const char *s);
+
+/* ADR-0415: the directory default home for one user, $uid replaced by
+ * the name; "" when there is no default. */
+void ldap_login_home_for(const char *user, char *out, size_t out_size);
+
+/*
+ * ADR-0414/0415: every login line a container body declares and the
+ * host's group defaults it takes, checked as create would render them,
+ * so a create or re-apply refuses before anything is written. 0, or -1
+ * with err written.
+ */
+int ldap_login_profile_check(const struct json_value *body, char *err, size_t err_size);
+
+/*
+ * ADR-0414/0415: every login line of an ldap_client container's
+ * nslcd.conf -- the pam_authz_search (ldap_login_authz_line()), then the
+ * container's own ldap_login_shell and ldap_login_home as `map passwd
+ * loginShell` / `map passwd homeDirectory` constants, which replace the
+ * user's own on that container. body NULL: the host's group defaults
+ * alone. "" when nothing applies. 0, or -1 with err written.
+ */
+int ldap_login_lines(const struct json_value *body, int use_defaults, char *out,
+                     size_t out_size, char *err, size_t err_size);
 
 void ldap_config_write_json(struct json_writer *w);
 /* Same, but leaves the object open for the caller to append to and

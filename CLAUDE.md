@@ -585,6 +585,7 @@ Stated by the owner on 2026-09-26, in these words: *"we should never ever have a
 - **Owner-only containers take no host default** (ADR-0412); never let a default reach them.
 - **A group a login list names is not renamed or deleted** (409); a rename or delete would silently lift a deny.
 - **Never put a login restriction in an image's `sshd_config` instead**; it is invisible to the platform and SSH-only.
+- **A login shell and home, from highest to lowest** ([ADR-0415](docs/adr/0415-a-login-shell-and-home-have-host-defaults-and-container-overrides.md), the owner's order): a container's own `ldap_login_shell` / `ldap_login_home` (constant `map passwd` lines), the user's record, then the directory default `login_shell` / `login_home`, which cixd writes into glauth's config for users with none (glauth's own `/bin/bash` does not exist on Cix). Never copy the default into a user's record, and never widen a value beyond a path with `$uid`.
 
 ## A container's LDAP account is staged before it starts
 

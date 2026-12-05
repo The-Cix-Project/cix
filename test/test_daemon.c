@@ -868,7 +868,7 @@ int main(void)
 	if (cix_client_request(&client, "GET", "/v1/containers/cllg", NULL, &r) != 0 ||
 	    r.status != 200 || r.body == NULL ||
 	    strstr(r.body, "\"ldap_login\":{\"allow\":[\"jumpusers\"],\"allow_from\":\"container\","
-	                   "\"deny\":[\"robots\"],\"deny_from\":\"host\",\"applied\":false}") == NULL) {
+	                   "\"deny\":[\"robots\"],\"deny_from\":\"host\",\"shell\":null,\"home\":null,\"applied\":false}") == NULL) {
 		fprintf(stderr, "FAIL: ADR-0414 a running container reads the new default as not yet "
 		                "applied: %.400s\n",
 		        r.body != NULL ? r.body : "");
@@ -959,6 +959,71 @@ int main(void)
 		        r.body != NULL ? r.body : "");
 		ok = 0;
 	}
+	cix_response_free(&r);
+	/*
+	 * ADR-0415: a container's own shell and home replace every user's there,
+	 * as constant map lines; the read shows them; a value nslcd's
+	 * expressions would read beyond $uid is refused; the directory default
+	 * is a PUT on /ldap/config (its effect on glauth is test_ldap's).
+	 */
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "PUT", "/v1/ldap/config", "{\"login_shell\":\"bash\"}", &r) !=
+	        0 ||
+	    r.status != 400) {
+		fprintf(stderr, "FAIL: ADR-0415 a relative default shell must be refused, got %d\n", r.status);
+		ok = 0;
+	}
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "POST", "/v1/containers",
+	                       "{\"name\":\"cllx\",\"image\":\"test\",\"services\":[{\"name\":\"main\","
+	                       "\"on_exit\":\"fail-container\",\"cmd\":[\"/bin/daemon_child\",\"30\","
+	                       "\"0\"]}],\"ldap_client\":true,\"ldap_login_home\":\"/home/$(id)\"}",
+	                       &r) != 0 ||
+	    r.status != 400) {
+		fprintf(stderr, "FAIL: ADR-0415 a home template with more than $uid must be refused, "
+		                "got %d\n",
+		        r.status);
+		ok = 0;
+	}
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "POST", "/v1/containers",
+	                       "{\"name\":\"cllp\",\"image\":\"test\",\"services\":[{\"name\":\"main\","
+	                       "\"on_exit\":\"fail-container\",\"cmd\":[\"/bin/daemon_child\",\"30\","
+	                       "\"0\"]}],\"ldap_client\":true,\"ldap_login_shell\":\"/usr/bin/zsh\","
+	                       "\"ldap_login_home\":\"/home/$uid\"}",
+	                       &r) != 0 ||
+	    r.status != 201) {
+		fprintf(stderr, "FAIL: ADR-0415 create cllp with its own shell and home, status=%d\n",
+		        r.status);
+		ok = 0;
+	}
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "GET", "/v1/containers/cllp/files?path=/etc/nslcd.conf", NULL,
+	                       &r) != 0 ||
+	    r.status != 200 || r.body == NULL ||
+	    strstr(r.body, "map passwd loginShell \"/usr/bin/zsh\"\n") == NULL ||
+	    strstr(r.body, "map passwd homeDirectory \"/home/$uid\"\n") == NULL) {
+		fprintf(stderr, "FAIL: ADR-0415 the container's shell and home are constant map lines:\n"
+		                "%.*s\n",
+		        (int)r.body_len, r.body != NULL ? r.body : "");
+		ok = 0;
+	}
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "GET", "/v1/containers/cllp", NULL, &r) != 0 ||
+	    r.status != 200 || r.body == NULL ||
+	    strstr(r.body, "\"shell\":\"/usr/bin/zsh\",\"home\":\"/home/$uid\",\"applied\":true") ==
+	        NULL) {
+		fprintf(stderr, "FAIL: ADR-0415 the read shows the container's shell and home: %.500s\n",
+		        r.body != NULL ? r.body : "");
+		ok = 0;
+	}
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	cix_client_request(&client, "DELETE", "/v1/containers/cllp", NULL, &r);
 	cix_response_free(&r);
 	memset(&r, 0, sizeof(r));
 	cix_client_request(&client, "DELETE", "/v1/containers/cllg", NULL, &r);

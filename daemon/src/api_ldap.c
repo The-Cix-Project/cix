@@ -264,6 +264,31 @@ void handle_ldap_config_put(int fd, const char *body, size_t body_len)
 			}
 		}
 
+		/* ADR-0415: the directory's default login shell and home template,
+		 * a fifth independent group: absent is unchanged, "" or null
+		 * clears a value. */
+		{
+			const struct json_value *jsh = json_object_get(root, "login_shell");
+			const struct json_value *jho = json_object_get(root, "login_home");
+
+			if (jsh != NULL || jho != NULL) {
+				const char *sh = jsh == NULL ? NULL : jsh->type == JSON_NULL ? "" :
+				                 json_as_string(jsh);
+				const char *ho = jho == NULL ? NULL : jho->type == JSON_NULL ? "" :
+				                 json_as_string(jho);
+
+				if ((jsh != NULL && sh == NULL) || (jho != NULL && ho == NULL) ||
+				    ldap_config_set_login_profile(sh, ho) != LDAP_RECORD_OK) {
+					json_free(root);
+					respond_error(fd, 400, "Bad Request",
+					              "login_shell must be an absolute path of letters, digits "
+					              "and . _ / -, login_home the same and may hold $uid, each "
+					              "\"\" or null for none");
+					return;
+				}
+			}
+		}
+
 		if (juid != NULL || jgid != NULL) {
 			/* One floor without the other keeps the other (#592): the
 			 * pair used to be both-or-neither, so a form sending only

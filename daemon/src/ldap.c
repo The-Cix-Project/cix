@@ -600,6 +600,9 @@ int ldap_config_init(const char *state_path)
 	/* ADR-0414: a second init must not append to the lists. */
 	g_config.login_allow_group_count = 0;
 	g_config.login_deny_group_count = 0;
+	/* ADR-0415: absent in state written before it, which is none. */
+	g_config.login_shell[0] = '\0';
+	g_config.login_home[0] = '\0';
 
 	if (persist_read_file(g_config_state_path, &buf, &len) != 0)
 		return -1;
@@ -694,6 +697,17 @@ int ldap_config_init(const char *state_path)
 				         LDAP_GROUP_NAME_MAX, "%s", g);
 		}
 	}
+	/* ADR-0415: a stored value the validators would refuse is dropped,
+	 * never rendered into a container's nslcd.conf. */
+	{
+		const char *s = json_as_string(json_object_get(root, "login_shell"));
+		const char *h = json_as_string(json_object_get(root, "login_home"));
+
+		if (s != NULL && ldap_login_shell_valid(s))
+			snprintf(g_config.login_shell, sizeof(g_config.login_shell), "%s", s);
+		if (h != NULL && ldap_login_home_valid(h))
+			snprintf(g_config.login_home, sizeof(g_config.login_home), "%s", h);
+	}
 	json_free(root);
 	return 0;
 }
@@ -721,7 +735,7 @@ const struct ldap_config *ldap_config_get(void)
 
 /* ADR-0414: the two default login lists, as written to the state file
  * and to GET /ldap/config alike. */
-static void login_groups_write_json(struct json_writer *w)
+static void login_defaults_write_json(struct json_writer *w)
 {
 	int i;
 
@@ -735,6 +749,11 @@ static void login_groups_write_json(struct json_writer *w)
 	for (i = 0; i < g_config.login_deny_group_count; i++)
 		jw_str(w, g_config.login_deny_groups[i]);
 	jw_arr_close(w);
+	/* ADR-0415: "" means none. */
+	jw_key(w, "login_shell");
+	jw_str(w, g_config.login_shell);
+	jw_key(w, "login_home");
+	jw_str(w, g_config.login_home);
 }
 
 /* Serializes the WHOLE config (allocation floors + issue #66's client
@@ -773,7 +792,7 @@ static enum ldap_record_error ldap_config_persist(void)
 	jw_bool(&w, g_config.server_tls);
 	jw_key(&w, "server_tls_port");
 	jw_int(&w, g_config.server_tls_port);
-	login_groups_write_json(&w);
+	login_defaults_write_json(&w);
 	jw_obj_close(&w);
 	rc = persist_atomic_write(g_config_state_path, w.buf, w.len);
 	jw_free(&w);
@@ -991,6 +1010,148 @@ enum ldap_record_error ldap_config_set_login_groups(const char *const *allow, in
 	return LDAP_RECORD_OK;
 }
 
+/* ADR-0415: an absolute path of [A-Za-z0-9._/-], with $uid allowed in a
+ * home template only. Nothing nslcd's expressions read ($, \, ", }) can
+ * appear otherwise, so the value cannot change the expression's meaning. */
+static int login_path_valid(const char *s, int allow_uid)
+{
+	size_t i;
+
+	if (s == NULL)
+		return 0;
+	if (s[0] == '\0')
+		return 1;
+	if (s[0] != '/' || strlen(s) >= LDAP_LOGIN_PATH_MAX)
+		return 0;
+	for (i = 0; s[i] != '\0'; i++) {
+		char c = s[i];
+
+		if (allow_uid && c == '$' && strncmp(s + i, "$uid", 4) == 0 &&
+		    !((s[i + 4] >= 'A' && s[i + 4] <= 'Z') || (s[i + 4] >= 'a' && s[i + 4] <= 'z') ||
+		      (s[i + 4] >= '0' && s[i + 4] <= '9') || s[i + 4] == '_')) {
+			i += 3;
+			continue;
+		}
+		if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+		      c == '.' || c == '_' || c == '/' || c == '-'))
+			return 0;
+	}
+	return 1;
+}
+
+int ldap_login_shell_valid(const char *s)
+{
+	return login_path_valid(s, 0);
+}
+
+int ldap_login_home_valid(const char *s)
+{
+	return login_path_valid(s, 1);
+}
+
+enum ldap_record_error ldap_config_set_login_profile(const char *shell, const char *home)
+{
+	struct ldap_config saved = g_config;
+	enum ldap_record_error rc;
+
+	if ((shell != NULL && !ldap_login_shell_valid(shell)) ||
+	    (home != NULL && !ldap_login_home_valid(home)))
+		return LDAP_RECORD_ERR_INVALID_FIELD;
+	if (shell != NULL)
+		snprintf(g_config.login_shell, sizeof(g_config.login_shell), "%s", shell);
+	if (home != NULL)
+		snprintf(g_config.login_home, sizeof(g_config.login_home), "%s", home);
+	rc = ldap_config_persist();
+	if (rc != LDAP_RECORD_OK) {
+		g_config = saved;
+		return rc;
+	}
+	logstore_write("audit", "info",
+	               "ldap: the directory's default shell is now \"%s\", home \"%s\" (ADR-0415)",
+	               g_config.login_shell, g_config.login_home);
+	/* The servers' config carries the default for users with none. */
+	ldap_record_sync_all();
+	return LDAP_RECORD_OK;
+}
+
+void ldap_login_home_for(const char *user, char *out, size_t out_size)
+{
+	const char *t = g_config.login_home;
+	size_t o = 0;
+
+	out[0] = '\0';
+	while (*t != '\0' && o + 1 < out_size) {
+		if (strncmp(t, "$uid", 4) == 0) {
+			o += (size_t)snprintf(out + o, out_size - o, "%s", user);
+			if (o >= out_size)
+				o = out_size - 1;
+			t += 4;
+		} else {
+			out[o++] = *t++;
+		}
+	}
+	out[o] = '\0';
+}
+
+int ldap_login_profile_check(const struct json_value *body, char *err, size_t err_size)
+{
+	static const char *const keys[2] = {"ldap_login_shell", "ldap_login_home"};
+	char line[LDAP_LOGIN_AUTHZ_MAX];
+	int k;
+
+	for (k = 0; k < 2 && body != NULL; k++) {
+		const struct json_value *jv = json_object_get(body, keys[k]);
+
+		if (jv != NULL &&
+		    (jv->type != JSON_STRING || !login_path_valid(jv->u.string, k == 1))) {
+			snprintf(err, err_size,
+			         "%s must be an absolute path of letters, digits and . _ / -%s, or "
+			         "\"\" for none",
+			         keys[k], k == 1 ? " (and $uid for the user's name)" : "");
+			return -1;
+		}
+	}
+	/* The group lists as create renders them, with the host defaults it
+	 * may take, so a bad name or an oversize filter is refused here. */
+	return ldap_login_authz_line(body != NULL ? json_object_get(body, "ldap_allow_groups") : NULL,
+	                             body != NULL ? json_object_get(body, "ldap_deny_groups") : NULL,
+	                             1, line, sizeof(line), err, err_size);
+}
+
+/* ADR-0415: a container's own value as a constant map line, replacing
+ * the user's on that container; nothing when it declares none. */
+static size_t login_profile_line(char *out, size_t off, size_t out_size,
+                                 const struct json_value *body, const char *key, const char *attr)
+{
+	const struct json_value *jv = body != NULL ? json_object_get(body, key) : NULL;
+
+	if (jv == NULL || jv->type != JSON_STRING || jv->u.string[0] == '\0')
+		return off;
+	return off + (size_t)snprintf(out + off, out_size > off ? out_size - off : 0,
+	                              "map passwd %s \"%s\"\n", attr, jv->u.string);
+}
+
+int ldap_login_lines(const struct json_value *body, int use_defaults, char *out,
+                     size_t out_size, char *err, size_t err_size)
+{
+	size_t off;
+
+	if (ldap_login_authz_line(body != NULL ? json_object_get(body, "ldap_allow_groups") : NULL,
+	                          body != NULL ? json_object_get(body, "ldap_deny_groups") : NULL,
+	                          use_defaults, out, out_size, err, err_size) != 0)
+		return -1;
+	if (ldap_login_profile_check(body, err, err_size) != 0)
+		return -1;
+	off = strlen(out);
+	off = login_profile_line(out, off, out_size, body, "ldap_login_shell", "loginShell");
+	off = login_profile_line(out, off, out_size, body, "ldap_login_home", "homeDirectory");
+	if (off >= out_size) {
+		snprintf(err, err_size, "this container's login lines do not fit");
+		return -1;
+	}
+	return 0;
+}
+
 /* ADR-0414: appends "(memberOf=ou=<g>,ou=groups,<base>)" for each name,
  * either from a container's JSON array (checked) or a host default list
  * (as stored). Returns the new offset, or (size_t)-1 with err written. */
@@ -1062,12 +1223,48 @@ void ldap_login_effective_write_json(const struct json_value *jallow,
 	                      g_config.login_deny_group_count, use_defaults);
 }
 
+/* ADR-0415: a container read's shell or home: the container's own value,
+ * which replaces the user's there, or null (the user's own, or the
+ * directory's default). */
+static void login_profile_write_json(struct json_writer *w, const struct json_value *body,
+                                     const char *key, const char *out_key)
+{
+	const struct json_value *jv = json_object_get(body, key);
+
+	jw_key(w, out_key);
+	if (jv != NULL && jv->type == JSON_STRING && jv->u.string[0] != '\0')
+		jw_str(w, jv->u.string);
+	else
+		jw_null(w);
+}
+
+/* The line of `text` that starts with `prefix`, "" when none; for the
+ * applied comparison. */
+static void login_line_of(const char *text, const char *prefix, char *out, size_t out_size)
+{
+	const char *p = text;
+	size_t pl = strlen(prefix);
+
+	out[0] = '\0';
+	while (p != NULL && *p != '\0') {
+		const char *end = strchr(p, '\n');
+		size_t len = end != NULL ? (size_t)(end - p) : strlen(p);
+
+		if (len >= pl && strncmp(p, prefix, pl) == 0) {
+			snprintf(out, out_size, "%.*s", (int)len, p);
+			return;
+		}
+		p = end != NULL ? end + 1 : NULL;
+	}
+}
+
 void ldap_login_container_write_json(const struct json_value *body_root, const char *name,
                                      int running, struct json_writer *w)
 {
+	static const char *const prefixes[3] = {"pam_authz_search ", "map passwd loginShell ",
+	                                        "map passwd homeDirectory "};
 	const struct json_value *jl =
 	    body_root != NULL ? json_object_get(body_root, "ldap_client") : NULL;
-	const struct json_value *ja, *jd;
 	int use_defaults;
 
 	jw_key(w, "ldap_login");
@@ -1075,32 +1272,38 @@ void ldap_login_container_write_json(const struct json_value *body_root, const c
 		jw_null(w);
 		return;
 	}
-	ja = json_object_get(body_root, "ldap_allow_groups");
-	jd = json_object_get(body_root, "ldap_deny_groups");
 	use_defaults = !hostauth_list_contains(HOSTAUTH_LIST_OWNER_ONLY, name);
 	jw_obj_open(w);
-	ldap_login_effective_write_json(ja, jd, use_defaults, w);
+	ldap_login_effective_write_json(json_object_get(body_root, "ldap_allow_groups"),
+	                                json_object_get(body_root, "ldap_deny_groups"), use_defaults,
+	                                w);
+	login_profile_write_json(w, body_root, "ldap_login_shell", "shell");
+	login_profile_write_json(w, body_root, "ldap_login_home", "home");
+	/*
+	 * applied: whether each login line those settings render is the one
+	 * in the running container's nslcd.conf (written only at a start),
+	 * and it has no other. null when not running.
+	 */
 	jw_key(w, "applied");
 	if (!running) {
 		jw_null(w);
 	} else {
-		char want[LDAP_LOGIN_AUTHZ_MAX], err[128], path[PATH_MAX];
+		static char want[LDAP_LOGIN_AUTHZ_MAX + 2 * (LDAP_LOGIN_PATH_MAX + 64)];
+		char err[128], path[PATH_MAX], a[LDAP_LOGIN_AUTHZ_MAX], b[LDAP_LOGIN_AUTHZ_MAX];
 		char *have = NULL;
 		size_t have_len = 0;
-		int applied = 0;
+		int applied = 0, k;
 
 		container_file_host_path(name, "/etc/nslcd.conf", path, sizeof(path));
-		if (ldap_login_authz_line(ja, jd, use_defaults, want, sizeof(want), err, sizeof(err)) ==
+		if (ldap_login_lines(body_root, use_defaults, want, sizeof(want), err, sizeof(err)) ==
 		        0 &&
 		    persist_read_file(path, &have, &have_len) == 0 && have != NULL) {
-			const char *line = strstr(have, "pam_authz_search ");
-			const char *end = line != NULL ? strchr(line, '\n') : NULL;
-
-			if (line != NULL && (line == have || line[-1] == '\n') && end != NULL)
-				applied = (size_t)(end + 1 - line) == strlen(want) &&
-				          memcmp(line, want, strlen(want)) == 0;
-			else
-				applied = line == NULL && want[0] == '\0';
+			applied = 1;
+			for (k = 0; k < 3 && applied; k++) {
+				login_line_of(want, prefixes[k], a, sizeof(a));
+				login_line_of(have, prefixes[k], b, sizeof(b));
+				applied = strcmp(a, b) == 0;
+			}
 		}
 		free(have);
 		jw_bool(w, applied);
@@ -1212,7 +1415,7 @@ void ldap_config_write_json_open(struct json_writer *w)
 	jw_int(w, g_config.server_tls_port);
 	jw_key(w, "bind_password_set");
 	jw_bool(w, g_config.bind_password[0] != '\0');
-	login_groups_write_json(w);
+	login_defaults_write_json(w);
 }
 
 void ldap_config_write_json(struct json_writer *w)
@@ -1425,10 +1628,26 @@ static size_t render_users_groups_toml(char *buf, size_t bufsize)
 		toml_append_string(buf, bufsize, &off, u->sn);
 		toml_append_raw(buf, bufsize, &off, "\nmail = ");
 		toml_append_string(buf, bufsize, &off, u->mail);
-		toml_append_raw(buf, bufsize, &off, "\nloginshell = ");
-		toml_append_string(buf, bufsize, &off, u->loginshell);
-		toml_append_raw(buf, bufsize, &off, "\nhomedir = ");
-		toml_append_string(buf, bufsize, &off, u->homedirectory);
+		/*
+		 * ADR-0415: a user with no shell or home of their own gets the
+		 * directory's default, the lowest layer, where glauth would
+		 * otherwise answer /bin/bash and /home/<name>
+		 * (v2/pkg/handler/config.go:214-223 at v2.4.0, read by
+		 * probe-glauthshell@3-1). No default leaves "" as before.
+		 */
+		{
+			char home[LDAP_USER_FIELD_MAX];
+
+			if (u->homedirectory[0] != '\0')
+				snprintf(home, sizeof(home), "%s", u->homedirectory);
+			else
+				ldap_login_home_for(u->name, home, sizeof(home));
+			toml_append_raw(buf, bufsize, &off, "\nloginshell = ");
+			toml_append_string(buf, bufsize, &off,
+			                   u->loginshell[0] != '\0' ? u->loginshell : g_config.login_shell);
+			toml_append_raw(buf, bufsize, &off, "\nhomedir = ");
+			toml_append_string(buf, bufsize, &off, home);
+		}
 		toml_append_raw(buf, bufsize, &off, "\ndisabled = ");
 		toml_append_raw(buf, bufsize, &off, u->disabled ? "true" : "false");
 		if (u->passbcrypt[0] != '\0') {

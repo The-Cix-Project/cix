@@ -18365,6 +18365,23 @@ components:
             Absent takes the host's default (login_deny_groups in PUT
             /ldap/config); present, an empty list included, replaces it.
             Each must already exist; refused without ldap_client.
+        ldap_login_shell:
+          type: string
+          title: Login shell
+          description: >
+            ADR-0415. With ldap_client, the shell every directory user gets
+            on this container, replacing their own: an absolute path, or ""
+            for none. The highest layer; without it a user has their own
+            shell, or the directory's default (login_shell). Refused
+            without ldap_client.
+        ldap_login_home:
+          type: string
+          title: Home directory template
+          description: >
+            ADR-0415. With ldap_client, every directory user's home on this
+            container, replacing their own: an absolute path that may hold
+            $uid for the user's name (e.g. /home/$uid), or "" for none.
+            Otherwise as ldap_login_shell. Refused without ldap_client.
         userns:
           title: User namespace
           type: boolean
@@ -20160,6 +20177,15 @@ components:
             deny_from:
               type: string
               enum: [container, host, owner_only]
+            shell:
+              type: [string, "null"]
+              description: >
+                ADR-0415. This container's own login shell, which replaces
+                every user's there; null when it declares none (each user's
+                own, or the directory default).
+            home:
+              type: [string, "null"]
+              description: ADR-0415. This container's own home template, as shell.
             applied:
               type: [boolean, "null"]
         files:
@@ -24008,6 +24034,26 @@ components:
             ldap_deny_groups of its own; deny wins over allow. Each must
             exist. Reaches containers as login_allow_groups does.
             Absent on PUT is unchanged.
+        login_shell:
+          title: Directory default shell
+          type: string
+          description: >
+            ADR-0415. The shell a directory user gets when their own record
+            has none: an absolute path, or "" for none, in which case
+            glauth answers /bin/bash, which a Cix image does not carry (bash
+            is /usr/bin/bash). cixd writes it into every registered glauth
+            server's config. The lowest layer: a user's own shell beats it,
+            and a container's ldap_login_shell beats both there. It reaches
+            owner-only containers too. Absent on PUT is unchanged; "" or
+            null clears it.
+        login_home:
+          title: Directory default home
+          type: string
+          description: >
+            ADR-0415. The home a directory user gets when their own record
+            has none, an absolute path that may hold $uid for the user's
+            name (e.g. /home/$uid), or "" for none (glauth then answers
+            /home/<name>). Otherwise as login_shell.
         listeners_managed:
           title: Listeners managed
           type: boolean
@@ -24206,7 +24252,9 @@ components:
             missing and surfaces it only as a misleading "Permission denied",
             because it deliberately runs the auth with a bogus credential for an
             account it considers invalid -- so the LDAP bind is what appears to
-            fail. Empty means the directory's own default.
+            fail. Empty means the directory's default: login_shell in PUT
+            /ldap/config (ADR-0415), else glauth's /bin/bash, which a Cix image
+            does not carry. A container's ldap_login_shell replaces it there.
         homedirectory:
           type: string
           title: Home directory
