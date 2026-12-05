@@ -88,12 +88,12 @@ int connthrottle_should_block(const char *ip);
  * threshold was reached. A no-op when throttling is disabled, or (#751)
  * when ip completed a handshake or a well-formed request within
  * CONNTHROTTLE_TRUST_SECONDS: a known client's failures during a restart
- * or a switch are logged, never counted. When the
- * tracking table is full and ip isn't already in it, the attempt is
- * silently not tracked (a real, accepted limit -- 256 simultaneously
- * distinct failing sources is already an extreme case, and evicting an
- * existing tracked/blocked entry to make room for a brand-new one
- * would be actively counterproductive).
+ * or a switch are logged, never counted. When the tracking table is
+ * full, the entry seen longest ago that holds no block and no failure
+ * inside its window is reused for ip (find_free_slot()); an entry with
+ * a block or a live count is never evicted. Only when every entry holds
+ * one is the attempt not tracked -- 256 distinct sources failing at
+ * once, an accepted limit.
  */
 void connthrottle_record_failure(const char *ip);
 

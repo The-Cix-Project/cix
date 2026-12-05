@@ -153,15 +153,63 @@ static struct throttle_entry *find_entry(const char *ip)
 	return NULL;
 }
 
+/*
+ * #751's follow-up: whether an entry holds nothing a block depends on --
+ * no block in force, of either class, and no failure counted inside its
+ * window. Only such an entry may be reused for another address.
+ */
+static int entry_reclaimable(const struct throttle_entry *e, time_t now)
+{
+	if (e->blocked_until != 0 && now < e->blocked_until)
+		return 0;
+	if (e->auth_blocked_until != 0 && now < e->auth_blocked_until)
+		return 0;
+	if (e->fail_count > 0 && now - e->window_start <= g_config.window_seconds)
+		return 0;
+	if (e->auth_fail_count > 0 && now - e->auth_window_start <= g_config.window_seconds)
+		return 0;
+	return 1;
+}
+
+/* The last time anything was recorded for e. */
+static time_t entry_last_seen(const struct throttle_entry *e)
+{
+	time_t t = e->window_start;
+
+	if (e->last_success > t)
+		t = e->last_success;
+	if (e->last_logged > t)
+		t = e->last_logged;
+	if (e->auth_window_start > t)
+		t = e->auth_window_start;
+	return t;
+}
+
+/*
+ * A free slot, or, when the table is full, the reclaimable entry seen
+ * longest ago. Since #751 every completed handshake keeps an entry (its
+ * trust window), so without reclaiming, 256 distinct clients would fill
+ * the table and every later failing address would go untracked. An
+ * entry with a block or a live failure count is never reclaimed, so a
+ * flood of new addresses cannot erase a block.
+ */
 static struct throttle_entry *find_free_slot(void)
 {
 	int i;
+	time_t now = time(NULL);
+	struct throttle_entry *oldest = NULL;
 
 	for (i = 0; i < CONNTHROTTLE_MAX_ENTRIES; i++) {
 		if (!g_table[i].in_use)
 			return &g_table[i];
 	}
-	return NULL;
+	for (i = 0; i < CONNTHROTTLE_MAX_ENTRIES; i++) {
+		if (!entry_reclaimable(&g_table[i], now))
+			continue;
+		if (oldest == NULL || entry_last_seen(&g_table[i]) < entry_last_seen(oldest))
+			oldest = &g_table[i];
+	}
+	return oldest;
 }
 
 /* Shared by connthrottle_record_failure() and connthrottle_should_log_

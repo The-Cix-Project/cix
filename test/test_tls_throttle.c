@@ -55,6 +55,7 @@ extern char **environ;
 /* #751: a known client, and a peer that only connects and closes. */
 #define KNOWN_IP "127.0.0.3"
 #define CLOSER_IP "127.0.0.4"
+#define FULL_TABLE_IP "127.0.9.9"
 
 static char g_data_dir[PATH_MAX];
 
@@ -578,6 +579,31 @@ int main(void)
 		if (ok && !attacker_reaches_https_layer(CLOSER_IP)) {
 			fprintf(stderr, "FAIL: #751 a peer closing mid-handshake must not count as a "
 			                "failure\n");
+			ok = 0;
+		}
+	}
+
+	/* 13. #751's follow-up: every clean request keeps an entry for its
+	 * trust window, so the table fills with known clients. A new address
+	 * must still be tracked and blocked once it is full: the stalest entry
+	 * that holds no block and no live count is reused for it. */
+	if (ok) {
+		char src[32];
+		int k;
+
+		for (k = 0; k < 260; k++) {
+			snprintf(src, sizeof(src), "127.0.%d.%d", 1 + k / 250, 1 + k % 250);
+			if (!can_reach_health(src)) {
+				fprintf(stderr, "FAIL: #751 a clean request from %s should succeed\n", src);
+				ok = 0;
+				break;
+			}
+		}
+		for (k = 0; ok && k < 3; k++)
+			trigger_one_handshake_failure(FULL_TABLE_IP);
+		if (ok && attacker_reaches_https_layer(FULL_TABLE_IP)) {
+			fprintf(stderr, "FAIL: #751 a new address must be blocked even when known clients "
+			                "fill the table\n");
 			ok = 0;
 		}
 	}

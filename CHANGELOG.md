@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A full throttle table makes room for a new address (#751 follow-up)
+
+- **Before (0.2.57-755 only):** every clean request kept a throttle entry for its hour of trust, and nothing ever freed one, so once 256 distinct clients had connected, a new failing address was not tracked at all and could never be blocked.
+- **Now:** when the table is full, the entry seen longest ago that holds no block and no failure inside its window is reused. An entry with a block or a live failure count is never evicted, so a flood of new addresses cannot erase a block. `test_tls_throttle` fills the table with 260 clients and then blocks a new address.
+
 ### A refused resume says which step failed (#763)
 
 - **Before:** `POST /v1/pkg/resume` answered `500 package operation failed` when any of its seven staging steps in the kept build container failed, and logged nothing; two resumes of rust on the site box (2026-11-27) failed that way with no cause to read.
