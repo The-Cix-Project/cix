@@ -1132,9 +1132,9 @@ int main(void)
 			fail("the events slots say %d reads, define %d EV_ constants and the table has "
 			     "%d read rows; all three should be 132 (ADR-0339)",
 			     count, defines, read_rows);
-		if (change_count != 215 || change_rows != change_count)
+		if (change_count != 217 || change_rows != change_count)
 			fail("the events table declares %d changes and has %d change rows; both should "
-			     "be 215, one per non-GET operation (ADR-0339)",
+			     "be 217, one per non-GET operation (ADR-0339; 217 since ADR-0420)",
 			     change_count, change_rows);
 		if (stream_count != 7 || stream_rows != stream_count)
 			fail("the events table declares %d subscribable reads and has %d stream rows; "
