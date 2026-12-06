@@ -908,7 +908,13 @@ static char g_artifacts_dir[PATH_MAX];
  * ABI record its build was composed against (ADR-0373).
  */
 struct chain_pending {
+	/* The member's entry, and the package it was when it built: a kept
+	 * set outlives its chain, and an entry can be deleted and its slot
+	 * reused meanwhile, so every use checks e still is name@version
+	 * (chain_pending_intact()). */
 	struct pkg_entry *e;
+	char name[PKG_NAME_MAX];
+	char version[PKG_VERSION_MAX];
 	char tree[PATH_MAX];
 	char prev_version[PKG_VERSION_MAX];
 	char prev_depends[PKG_DEPENDS_MAX];
@@ -1265,6 +1271,23 @@ static int build_job_can_still_report(const struct pkg_entry *e)
 static void install_keep_prev_version(struct pkg_entry *e, int is_upgrade,
                                       const char *prev_version, const char *prev_depends);
 
+static const char *normalize_image(const char *image); /* defined below */
+
+/*
+ * ADR-0416: whether pending member p of slot chain_idx's set is still
+ * the package it was when it built -- its entry in use, the same
+ * name@version, in the chain's image, and not installed some other way
+ * meanwhile. A member that is not is never merged, composed from or
+ * failed through p.
+ */
+static int chain_pending_intact(int chain_idx, const struct chain_pending *p)
+{
+	return p->e != NULL && p->e->in_use && strcmp(p->e->name, p->name) == 0 &&
+	       strcmp(p->e->version, p->version) == 0 &&
+	       strcmp(normalize_image(p->e->image), normalize_image(g_chains[chain_idx].image)) == 0 &&
+	       p->e->state != PKG_STATE_INSTALLED;
+}
+
 /* ADR-0416: the slot whose pending set holds e, or -1. */
 static int pkg_pending_chain_of(const struct pkg_entry *e)
 {
@@ -1272,7 +1295,8 @@ static int pkg_pending_chain_of(const struct pkg_entry *e)
 
 	for (c = 0; c < PKG_MAX_CONCURRENT_JOBS; c++)
 		for (k = 0; k < g_chains[c].pending_count; k++)
-			if (g_chains[c].pending[k].e == e)
+			if (g_chains[c].pending[k].e == e &&
+			    chain_pending_intact(c, &g_chains[c].pending[k]))
 				return c;
 	return -1;
 }
@@ -1308,8 +1332,7 @@ static void chain_pending_discard(int chain_idx)
 			logstore_write("cixd", "warn",
 			               "pkg: could not set aside the pending build tree %s: %s (ADR-0416)",
 			               p->tree, strerror(errno));
-		if (p->e != NULL && p->e->in_use && p->e->state != PKG_STATE_INSTALLED &&
-		    p->e->state != PKG_STATE_FAILED) {
+		if (chain_pending_intact(chain_idx, p) && p->e->state != PKG_STATE_FAILED) {
 			pkg_fail(p->e, p->is_upgrade, PIPELINE_INSTALL,
 			         "built, but not installed: the rest of its install, for %s, did not "
 			         "complete, so nothing of it reached image \"%s\" (ADR-0416)",
@@ -1335,7 +1358,7 @@ static void chain_release(int chain_idx)
 		for (k = 0; k < g_chains[chain_idx].pending_count; k++) {
 			struct pkg_entry *pe = g_chains[chain_idx].pending[k].e;
 
-			if (pe != NULL && pe->in_use && pe->state != PKG_STATE_INSTALLED &&
+			if (chain_pending_intact(chain_idx, &g_chains[chain_idx].pending[k]) &&
 			    pe->state != PKG_STATE_FAILED)
 				pkg_fail(pe, g_chains[chain_idx].pending[k].is_upgrade, PIPELINE_INSTALL,
 				         "built, and kept with %s's failed build: resume %s to install both "
@@ -1599,7 +1622,10 @@ static int chain_alloc_delete(void)
 
 	chain_reap_stale();
 	for (i = PKG_MAX_CONCURRENT_JOBS - 1; i >= 0; i--) {
-		if (g_chains[i].name[0] == '\0') {
+		/* ADR-0416: never a slot whose kept container still holds a
+		 * pending set for its resume; the handout would discard it. */
+		if (g_chains[i].name[0] == '\0' &&
+		    !(g_chains[i].pending_count > 0 && chain_slot_container_kept(i))) {
 			chain_handout(i);
 			return i;
 		}
@@ -9050,8 +9076,8 @@ static int buildenv_add_tool(const char *name, const char *via, struct buildenv_
 		for (k = 0; k < g_chains[chain].pending_count; k++) {
 			const struct chain_pending *p = &g_chains[chain].pending[k];
 
-			if (p->e == NULL || !p->e->in_use || strcmp(p->e->name, bare_name) != 0 ||
-			    (want_version != NULL && strcmp(p->e->version, want_version) != 0))
+			if (!chain_pending_intact(chain, p) || strcmp(p->name, bare_name) != 0 ||
+			    (want_version != NULL && strcmp(p->version, want_version) != 0))
 				continue;
 			snprintf(out[*n].name, sizeof(out[*n].name), "%s", p->e->name);
 			snprintf(out[*n].version, sizeof(out[*n].version), "%s", p->e->version);
@@ -15304,6 +15330,31 @@ enum pkg_error pkg_resume_build(const char *name, const char *image, const char 
 	}
 
 	/*
+	 * ADR-0416: a kept set is used only whole and unchanged. Every member
+	 * must still be the package it was and still the failed row its kept
+	 * chain left; one deleted, reinstalled or replaced since makes the
+	 * whole set unusable, and it is discarded, so the check below judges
+	 * the dependencies on what the image holds.
+	 */
+	{
+		int k, whole = 1;
+
+		for (k = 0; k < g_chains[chain_idx].pending_count; k++) {
+			const struct chain_pending *p = &g_chains[chain_idx].pending[k];
+
+			if (!chain_pending_intact(chain_idx, p) || p->e->state != PKG_STATE_FAILED)
+				whole = 0;
+		}
+		if (!whole) {
+			logstore_write("cixd", "warn",
+			               "pkg resume %s: what its install built before it changed since the "
+			               "build was kept, so it is discarded (ADR-0416)",
+			               name);
+			g_chains[chain_idx].pending_kept = 0;
+			chain_pending_discard(chain_idx);
+		}
+	}
+	/*
 	 * ADR-0416: the resumed build produces once, with whatever its chain
 	 * built before it and kept with this container. Every runtime
 	 * dependency must be installed in the image or in that kept set, or
@@ -15325,8 +15376,8 @@ enum pkg_error pkg_resume_build(const char *name, const char *image, const char 
 			d = pkg_find(bare, e->image);
 			have = d != NULL && d->state == PKG_STATE_INSTALLED;
 			for (k = 0; !have && k < g_chains[chain_idx].pending_count; k++)
-				have = g_chains[chain_idx].pending[k].e != NULL &&
-				       strcmp(g_chains[chain_idx].pending[k].e->name, bare) == 0;
+				have = chain_pending_intact(chain_idx, &g_chains[chain_idx].pending[k]) &&
+				       strcmp(g_chains[chain_idx].pending[k].name, bare) == 0;
 			if (!have) {
 				snprintf(g_resume_err, sizeof(g_resume_err),
 				         "pkg resume %s: it needs %s, which is neither installed in image "
@@ -17965,11 +18016,27 @@ static int chain_pending_add(int chain_idx, struct pkg_entry *e, int is_upgrade,
 		return -1;
 	snprintf(e->build_tree, sizeof(e->build_tree), "%s", p->tree);
 	p->e = e;
+	snprintf(p->name, sizeof(p->name), "%s", e->name);
+	snprintf(p->version, sizeof(p->version), "%s", e->version);
 	p->is_upgrade = is_upgrade;
 	snprintf(p->prev_version, sizeof(p->prev_version), "%s", prev_version);
 	snprintf(p->prev_depends, sizeof(p->prev_depends), "%s", prev_depends);
 	snprintf(p->replaces, sizeof(p->replaces), "%s", g_chains[chain_idx].fetch_resolved_replaces);
 	snprintf(p->built_against, sizeof(p->built_against), "%s", g_chains[chain_idx].built_against);
+	/*
+	 * Cached now, not at the production: a member built from source is
+	 * then a cache hit for the next attempt even when this chain fails
+	 * further on. Publishing it still waits for the production
+	 * (install_after_produce()), which installs it.
+	 */
+	if (!e->cache_hit && strcmp(e->artifact_format, PKG_ARTIFACT_FORMAT_CIXPKG) == 0) {
+		char rel[PATH_MAX], produced[PATH_MAX];
+
+		if (cbs_output_artifact_rel(e->name, e->version, rel, sizeof(rel)) == 0 &&
+		    (size_t)snprintf(produced, sizeof(produced), "%s/%s", p->tree, rel) <
+		            sizeof(produced))
+			pkg_cache_save_from_file(e->name, e->version, e->artifact_format, produced);
+	}
 	g_chains[chain_idx].pending_count = k + 1;
 	logstore_write("cixd", "info",
 	               "pkg %s@%s: built, waiting for the rest of its install (%d of %d) to be "
@@ -18103,8 +18170,18 @@ static int install_produce_start(int chain_idx, pid_t *out_pid, int *out_pidfd, 
 	{
 		int k, n = g_chains[chain_idx].pending_count;
 
-		for (k = 0; k < n; k++)
-			members[k] = g_chains[chain_idx].pending[k].e;
+		for (k = 0; k < n; k++) {
+			const struct chain_pending *p = &g_chains[chain_idx].pending[k];
+
+			if (!chain_pending_intact(chain_idx, p)) {
+				snprintf(err, err_size,
+				         "%s@%s, built earlier in this install, is no longer that package "
+				         "in image \"%s\", so nothing of the install is produced (ADR-0416)",
+				         p->name, p->version, image);
+				return -1;
+			}
+			members[k] = p->e;
+		}
 		members[n] = e;
 		produce_report_path(chain_idx, report_path, sizeof(report_path));
 		/* #654: the merge's own sentence, not "the caller's own mutate step". */
@@ -18309,14 +18386,18 @@ static int install_after_produce(int chain_idx, struct pkg_entry *e, const char 
 			 * --output-dir, which is worth naming where it
 			 * happened.
 			 */
-			if (rel[0] == '\0' || stat(produced, &pst) != 0)
+			int built = rel[0] != '\0' && stat(produced, &pst) == 0;
+
+			if (built)
+				pkg_cache_save_from_file(e->name, e->version, e->artifact_format,
+				                          produced);
+			/* ADR-0416: a pending member's artifact went to the cache
+			 * when it was set aside (chain_pending_add()). */
+			else if (rel[0] == '\0' || !pkg_artifact_cache_has(e->name, e->version))
 				logstore_write("cixd", "error",
 				                "pkg %s@%s: the build succeeded but wrote no artifact at "
 				                "/%s -- nothing to cache or publish (ADR-0307)",
 				                e->name, e->version, rel);
-			else
-				pkg_cache_save_from_file(e->name, e->version, e->artifact_format,
-				                          produced);
 			cache_sibling_outputs(build_tree, e);
 		} else {
 			/*

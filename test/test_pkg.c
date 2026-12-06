@@ -5060,6 +5060,137 @@ int main(void)
 		cix_response_free(&dr);
 	}
 
+	/* ADR-0416 (c): the last member fails with keep_on_failure, so what its
+	 * chain built before it stays with the kept build. Resuming under a
+	 * fixed recipe produces once: one new version holding both.
+	 * (d): a kept set whose dependency row was deleted since is discarded,
+	 * and the resume answers 409 naming the dependency. */
+	{
+		char cur_before[128], cur_after[128];
+		int n_before, n_after, arm;
+		struct cix_response dr;
+		static const char *const names[2][3] = {{"pdepkeep", "pkeep", "chainkeep"},
+		                                        {"pdepgone", "pgone", "chaingone"}};
+
+		for (arm = 0; arm < 2 && ok; arm++) {
+			const char *dep = names[arm][0], *top = names[arm][1], *img = names[arm][2];
+			char tools[256], runtime[128], check[192], copy[320], body[192], path[160];
+
+			snprintf(tools, sizeof(tools),
+			         "            tool \"%s\"\n"
+			         "            tool \"bash\"\n"
+			         "            tool \"coreutils\"\n",
+			         dep);
+			snprintf(runtime, sizeof(runtime),
+			         "        runtime {\n"
+			         "            package \"%s\"\n"
+			         "        }\n",
+			         dep);
+			snprintf(check, sizeof(check),
+			         "        run \"test\" {\n"
+			         "            \"-f\" \"/usr/share/%s.version\"\n"
+			         "        }\n",
+			         dep);
+			snprintf(copy, sizeof(copy),
+			         "        mkdir \"${dest}/usr/share\" chmod 0755\n"
+			         "        run \"cp\" {\n"
+			         "            \"/usr/share/%s.version\"\n"
+			         "            \"${dest}/usr/share/%s.saw\"\n"
+			         "        }\n",
+			         dep, top);
+			{
+				char failing[256];
+
+				snprintf(failing, sizeof(failing), "%s        run \"false\" {\n        }\n", check);
+				if (write_stamped_recipe(&client, dep, "1.0", tarball_path, sha256) != 0 ||
+				    publish_cpdl_recipe(&client, top, "1.0", tarball_path, sha256, NULL, tools,
+				                        runtime, failing,
+				                        "        mkdir \"${dest}/usr/share\" chmod 0755\n") != 0 ||
+				    create_image(&client, img) != 0) {
+					fprintf(stderr, "FAIL: ADR-0416 could not set up %s\n", top);
+					ok = 0;
+					break;
+				}
+			}
+			n_before = image_versions(&client, img, cur_before, sizeof(cur_before));
+			snprintf(body, sizeof(body), "{\"name\":\"%s\",\"image\":\"%s\",\"keep_on_failure\":true}",
+			         top, img);
+			memset(&r, 0, sizeof(r));
+			if (cix_client_request(&client, "POST", "/v1/pkg/install", body, &r) != 0 ||
+			    r.status != 202) {
+				fprintf(stderr, "FAIL: ADR-0416 install %s, status=%d\n", top, r.status);
+				ok = 0;
+			}
+			cix_response_free(&r);
+			snprintf(path, sizeof(path), "%s@%s", top, img);
+			if (ok && (poll_pkg_state_appearing(&client, path, state, sizeof(state)) != 0 ||
+			           strcmp(state, "failed") != 0)) {
+				fprintf(stderr, "FAIL: ADR-0416 %s ended '%s', expected failed\n", path, state);
+				ok = 0;
+			}
+			if (!ok)
+				break;
+			if (publish_cpdl_recipe(&client, top, "1.1", tarball_path, sha256, NULL, tools, runtime,
+			                        check, copy) != 0) {
+				fprintf(stderr, "FAIL: ADR-0416 could not publish %s 1.1\n", top);
+				ok = 0;
+				break;
+			}
+			if (arm == 1) {
+				snprintf(path, sizeof(path), "/v1/pkg/%s@%s", dep, img);
+				memset(&dr, 0, sizeof(dr));
+				if (cix_client_request(&client, "DELETE", path, NULL, &dr) != 0 || dr.status >= 300) {
+					fprintf(stderr, "FAIL: ADR-0416 DELETE %s, status=%d\n", path, dr.status);
+					ok = 0;
+				}
+				cix_response_free(&dr);
+			}
+			snprintf(body, sizeof(body), "{\"name\":\"%s\",\"image\":\"%s\"}", top, img);
+			memset(&r, 0, sizeof(r));
+			if (ok && cix_client_request(&client, "POST", "/v1/pkg/resume", body, &r) != 0)
+				ok = 0;
+			if (ok && arm == 1) {
+				if (r.status != 409 || r.body == NULL || strstr(r.body, dep) == NULL) {
+					fprintf(stderr,
+					        "FAIL: ADR-0416 resuming %s after its kept dependency was deleted "
+					        "answered %d (%.200s), expected 409 naming %s\n",
+					        top, r.status, r.body != NULL ? r.body : "", dep);
+					ok = 0;
+				}
+				cix_response_free(&r);
+				break;
+			}
+			if (ok && r.status != 202) {
+				fprintf(stderr, "FAIL: ADR-0416 resume %s, status=%d %.200s\n", top, r.status,
+				        r.body != NULL ? r.body : "");
+				ok = 0;
+			}
+			cix_response_free(&r);
+			snprintf(path, sizeof(path), "%s@%s", top, img);
+			if (ok && (poll_pkg_state_appearing(&client, path, state, sizeof(state)) != 0 ||
+			           strcmp(state, "installed") != 0)) {
+				fprintf(stderr, "FAIL: ADR-0416 resumed %s ended '%s', expected installed\n", path,
+				        state);
+				ok = 0;
+			}
+			n_after = image_versions(&client, img, cur_after, sizeof(cur_after));
+			if (ok && n_after != n_before + 1) {
+				fprintf(stderr, "FAIL: ADR-0416 a resumed chain made %d image version(s), expected one\n",
+				        n_after - n_before);
+				ok = 0;
+			}
+			snprintf(path, sizeof(path), "/v1/pkg/%s@%s", dep, img);
+			memset(&dr, 0, sizeof(dr));
+			if (ok && (cix_client_request(&client, "GET", path, NULL, &dr) != 0 || dr.status != 200 ||
+			           json_str_field(dr.json, "state") == NULL ||
+			           strcmp(json_str_field(dr.json, "state"), "installed") != 0)) {
+				fprintf(stderr, "FAIL: ADR-0416 the kept %s was not installed by the resume\n", dep);
+				ok = 0;
+			}
+			cix_response_free(&dr);
+		}
+	}
+
 	/* 15. multi-source recipes (ADR-0036): a real install with one main
 	 * tarball plus two extra plain files, proving (a) the whole thing
 	 * installs end to end exactly like every single-source recipe

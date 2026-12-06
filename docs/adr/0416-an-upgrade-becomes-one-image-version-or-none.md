@@ -26,6 +26,7 @@ A member cannot simply be built before its predecessors are installed, because a
   - A member that builds (or is a cache hit) is set aside whole: its build tree, the btrfs snapshot its build container ran in, is renamed beside the slot's in one step, so its install tree (the extracted artifact the install would merge) travels with it. The slot's next reset finds nothing to discard and takes a fresh snapshot.
   - Its row stays in flight, at the install stage, and the log says it waits for the rest of its install. It is not INSTALLED and the image is not touched.
   - The build container is then reset for the next member, as today.
+  - Its artifact goes into the local cache when it is set aside, so a member built from source is a cache hit for the next attempt even when the chain fails. It is published only when the production installs it.
 - **A build may compose from its own chain's pending set.**
   - Resolving a declared tool or a tool's runtime dependency asks the installed set first, as today. Only a member of the same chain's pending set at the resolved version also counts.
   - Its files are copied from its pending tree instead of from an image.
@@ -40,7 +41,7 @@ A member cannot simply be built before its predecessors are installed, because a
   - A member's failed build, a refused gate, or a failed production ends the chain. Every pending tree leaves through ADR-0341's discard queue.
   - The image keeps the version it had. Each member's row reports the failure, a pending member's naming the member that failed.
   - So no follower can roll onto part of an upgrade.
-- **Kept builds.** With `--keep-on-failure`, the pending set stays with the kept build container, on its slot. A resume rebuilds the failed member and then produces once with the pending set (ADR-0177). Deleting the kept container discards the set. A pending set lives only in the daemon, so a resume whose package needs a dependency that is neither installed in the image nor pending is refused (409), naming it, and the package is installed again from the start.
+- **Kept builds.** With `--keep-on-failure`, the pending set stays with the kept build container, on its slot. A resume rebuilds the failed member and then produces once with the pending set (ADR-0177). Once the kept container is deleted, the set is discarded when its slot is next handed out, which #770 allows only then; an uninstall never takes such a slot. Each member is checked at use to still be the package it was, and a set with a member deleted or reinstalled since is discarded. A pending set lives only in the daemon, so a resume whose package needs a dependency that is neither installed in the image nor pending is refused (409), naming it, and the package is installed again from the start.
 - **A restart discards.** A daemon start finds no chain in flight, so it discards every pending set left on disk, a kept one included. A switch in place waits for every package job (ADR-0375), so no chain spans one.
 
 ## Consequences
