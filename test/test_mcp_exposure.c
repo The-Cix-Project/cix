@@ -29,7 +29,10 @@
  * header reads (whoami, logout) and 2 in-process runs (verifyEvents,
  * callMcp), which are this test's. Since ADR-0376 (2026-11-08)
  * verifyEvents runs its reads in a helper child and is a tool, so 14
- * stay `none` and callMcp is the one in-process run.
+ * stay `none` and callMcp is the one in-process run. Since #783
+ * (2026-12-06) applyConfig runs each change as the caller's own
+ * operation through config_apply_run_op(), two levels below its handler,
+ * so it is `none` too: 15, with two in-process runs.
  *
  * In SELFTESTS: it reads files and runs nothing.
  */

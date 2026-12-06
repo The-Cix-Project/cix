@@ -2294,6 +2294,99 @@ int main(void)
 							ok = 0;
 						}
 						/*
+						 * #783: a config apply changes groups through
+						 * createLdapGroup, as the caller. From root_admin's
+						 * session it creates the group; from its app
+						 * password it is refused (ADR-0370) and nothing is
+						 * created -- before #783 the apply called the
+						 * setter directly and created it.
+						 */
+						{
+							struct json_writer w;
+							const struct json_value *groups = NULL;
+							char *doc = NULL;
+							size_t gi;
+							int a;
+
+							memset(&r, 0, sizeof(r));
+							for (a = 0; a < 2; a++) {
+								const char *gname = a == 0 ? "applysession" : "applyapppw";
+								char path[128];
+								struct cix_response g;
+
+								/* Each pass reads the live list, so the
+								 * document adds one group and removes none. */
+								cix_response_free(&r);
+								memset(&r, 0, sizeof(r));
+								groups = NULL;
+								if (request_with_token(&client, "GET", "/v1/config", token,
+								                       NULL, &r) == 0 &&
+								    r.status == 200 && r.json != NULL)
+									groups = json_object_get(r.json, "ldap_groups");
+								if (groups == NULL || groups->type != JSON_ARRAY)
+									break;
+								jw_init(&w);
+								jw_obj_open(&w);
+								jw_key(&w, "ldap_groups");
+								jw_arr_open(&w);
+								for (gi = 0; gi < groups->u.array.count; gi++)
+									jw_value(&w, groups->u.array.items[gi]);
+								jw_obj_open(&w);
+								jw_key(&w, "name");
+								jw_str(&w, gname);
+								jw_key(&w, "gidnumber");
+								jw_int(&w, a == 0 ? 7811 : 7812);
+								jw_obj_close(&w);
+								jw_arr_close(&w);
+								jw_obj_close(&w);
+								doc = w.buf != NULL ? strndup(w.buf, w.len) : NULL;
+								jw_free(&w);
+								if (doc == NULL)
+									break;
+								if (a == 0) {
+									struct cix_response ar;
+
+									memset(&ar, 0, sizeof(ar));
+									st = request_with_token(&client, "POST", "/v1/config",
+									                        token, doc, &ar) == 0
+									         ? ar.status
+									         : -1;
+									cix_response_free(&ar);
+								} else {
+									st = basic_request("POST", "/v1/config", "root_admin",
+									                   admin_secret, doc, body, sizeof(body));
+								}
+								free(doc);
+								snprintf(path, sizeof(path), "/v1/ldap/groups/%s", gname);
+								memset(&g, 0, sizeof(g));
+								if (request_with_token(&client, "GET", path, token, NULL, &g) !=
+								    0)
+									g.status = -1;
+								if (a == 0 && (st != 200 || g.status != 200)) {
+									fprintf(stderr, "FAIL: #783 an apply from a session "
+									                "should create a group: apply %d, "
+									                "group %d\n",
+									        st, g.status);
+									ok = 0;
+								}
+								if (a == 1 && ((st >= 200 && st <= 299) || g.status != 404)) {
+									fprintf(stderr, "FAIL: #783 an apply from an app "
+									                "password must not create a group: "
+									                "apply %d, group %d\n",
+									        st, g.status);
+									ok = 0;
+								}
+								cix_response_free(&g);
+							}
+							if (groups == NULL || groups->type != JSON_ARRAY) {
+								fprintf(stderr, "FAIL: #783 GET /v1/config had no "
+								                "ldap_groups array (status %d)\n",
+								        r.status);
+								ok = 0;
+							}
+							cix_response_free(&r);
+						}
+						/*
 						 * ADR-0410: a user named in
 						 * app_password_identity_writers has identity:write
 						 * decided by its groups, app passwords included;

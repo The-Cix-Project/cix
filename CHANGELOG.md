@@ -6,6 +6,13 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### Config apply changes groups and directory settings through their own operations (#783)
+
+- **Before:** `POST /v1/config`'s `ldap_groups` and `ldap` sections called the setters directly, behind only `config:write`. An apply could delete the last group granting `identity:write` (which the endpoint refuses, since it turns off authentication), and an admin's app password could create, change or delete groups, protected ones included, though an app password never writes identities (ADR-0370, ADR-0411, ADR-0413).
+- **Now:** each change is the caller's own request to `createLdapGroup`, `updateLdapGroup`, `deleteLdapGroup` or `updateLdapConfig`. `config_apply_run_op()` asks that operation's permission of the caller's credential, then runs it through `api_run()`, with the same guards, handler and announcement an MCP tool call gets, and writes an audit line. The other 24 sections follow under ADR-0419.
+- **`applyConfig` is no longer an MCP tool** (the owner's choice): it runs other operations itself, which a tool call cannot. `getConfig` and `diffConfig` stay tools.
+- **Test:** `test_hostauth` (daemon gate) applies a document adding a group: from an admin session it is created; from the same admin's app password the apply is refused and the group does not exist.
+
 ### SECURITY: the directory refuses a wrong password for a user with only app passwords (#784)
 
 - **Before:** a directory user with app passwords and no main password bound with any password. glauth compares app passwords, then the main password only when one is configured, and otherwise answers success. On the site directory that was 37 of 45 users, and every service logging in against the directory (the forge, chat, webserve) accepted a wrong password for them. Measured 2026-12-06: such a user with a wrong password bound; a user with a main password and a wrong password got 49.

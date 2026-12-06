@@ -515,6 +515,16 @@ resolver             changed    appliable
 $ cixctl --host=... config apply --file=c.json --section=resolver
 ```
 
+**An apply is the caller's own requests** (#783). The `ldap_groups` and
+`ldap` sections change through `createLdapGroup`, `updateLdapGroup`,
+`deleteLdapGroup` and `updateLdapConfig`, each asking its own permission
+of the caller and refusing what that endpoint refuses: an app password
+writing identities, a protected group, the last group granting
+`identity:write`. The other sections follow under
+[ADR-0419](../adr/0419-the-host-configuration-round-trips.md). Because an
+apply runs other operations itself, it is not an MCP tool; `getConfig` and
+`diffConfig` are.
+
 **Send only the sections you are changing.** That is a real constraint,
 not tidiness. The document carries running state alongside configuration
 -- a container's `pid` and `status`, a volume's `created_at`, a

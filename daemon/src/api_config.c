@@ -631,31 +631,11 @@ static int cfg_apply_backup(const struct json_value *live, const struct json_val
 	return 0;
 }
 
-static int ldap_set_err(enum ldap_record_error e, char *err, size_t errsz)
-{
-	if (e == LDAP_RECORD_OK)
-		return 0;
-	if (e == LDAP_RECORD_ERR_INVALID_FIELD) {
-		snprintf(err, errsz, "the directory refused these values -- a port outside "
-		                     "1..65535, both ports equal, both listeners disabled, or "
-		                     "client_tls naming a disabled listener");
-		return -1;
-	}
-	if (e == LDAP_RECORD_ERR_NO_SERVER_CERT) {
-		snprintf(err, errsz, "server_tls cannot be turned on until the registered server "
-		                     "has a delivered certificate");
-		return -1;
-	}
-	snprintf(err, errsz, "the directory configuration could not be persisted");
-	return -1;
-}
-
 /*
- * Three setters behind one section, each called only when its own
- * fields moved. That matters beyond tidiness: ldap_config_set_
- * listeners() reloads a running directory server, so calling it for a
- * document that did not change a listener would restart a service for
- * no reason.
+ * Three groups of fields behind one section, each sent only when its
+ * own fields moved. That matters beyond tidiness: a listener change
+ * reloads a running directory server, so sending one for a document
+ * that did not change a listener would restart a service for no reason.
  */
 static int cfg_apply_ldap(const struct json_value *live, const struct json_value *sup,
                           const char *state_fields, int dry_run, char *err,
@@ -664,7 +644,6 @@ static int cfg_apply_ldap(const struct json_value *live, const struct json_value
 	const char *client_uri, *base_dn, *bind_dn;
 	long long start_uid, start_gid, plain_port, tls_port;
 	int client_tls, server_plaintext, server_tls;
-	char server_container[64];
 
 	if (require_whole_section(live, sup, state_fields, err, errsz) != 0)
 		return -1;
@@ -689,35 +668,69 @@ static int cfg_apply_ldap(const struct json_value *live, const struct json_value
 	}
 	if (dry_run)
 		return 0;
-	if ((changed(live, sup, "start_uid") || changed(live, sup, "start_gid")) &&
-	    ldap_set_err(ldap_config_set((int)start_uid, (int)start_gid), err, errsz) != 0)
-		return -1;
-	if (changed(live, sup, "client_uri") || changed(live, sup, "base_dn") ||
-	    changed(live, sup, "bind_dn")) {
-		/*
-		 * "" clears a field where NULL would mean "leave it alone",
-		 * and the document spells an unset field as null -- so a null
-		 * here is a request to clear. The bind password is always
-		 * NULL: it has no spelling in this document at all.
-		 */
-		if (ldap_set_err(ldap_config_set_client(client_uri == NULL ? "" : client_uri,
-		                                        base_dn == NULL ? "" : base_dn,
-		                                        bind_dn == NULL ? "" : bind_dn, NULL),
-		                 err, errsz) != 0)
+	/*
+	 * #783: the directory settings change through their own operation
+	 * (PUT /v1/ldap/config, updateLdapConfig), as the caller, carrying
+	 * only the groups of fields that changed, as the setters were
+	 * called before. A field absent from that body is left unchanged,
+	 * and "" clears one: the document spells an unset field as null,
+	 * so a null here is a request to clear. The bind password is never
+	 * in this document, so it is never in the body either.
+	 */
+	{
+		struct json_writer w;
+		int any = 0, rc;
+		char *body;
+
+		jw_init(&w);
+		jw_obj_open(&w);
+		if (changed(live, sup, "start_uid") || changed(live, sup, "start_gid")) {
+			jw_key(&w, "start_uid");
+			jw_int(&w, start_uid);
+			jw_key(&w, "start_gid");
+			jw_int(&w, start_gid);
+			any = 1;
+		}
+		if (changed(live, sup, "client_uri") || changed(live, sup, "base_dn") ||
+		    changed(live, sup, "bind_dn")) {
+			jw_key(&w, "client_uri");
+			jw_str(&w, client_uri == NULL ? "" : client_uri);
+			jw_key(&w, "base_dn");
+			jw_str(&w, base_dn == NULL ? "" : base_dn);
+			jw_key(&w, "bind_dn");
+			jw_str(&w, bind_dn == NULL ? "" : bind_dn);
+			any = 1;
+		}
+		if (changed(live, sup, "client_tls") || changed(live, sup, "server_plaintext") ||
+		    changed(live, sup, "server_plaintext_port") || changed(live, sup, "server_tls") ||
+		    changed(live, sup, "server_tls_port")) {
+			jw_key(&w, "client_tls");
+			jw_bool(&w, client_tls);
+			jw_key(&w, "server_plaintext");
+			jw_bool(&w, server_plaintext);
+			jw_key(&w, "server_plaintext_port");
+			jw_int(&w, plain_port);
+			jw_key(&w, "server_tls");
+			jw_bool(&w, server_tls);
+			jw_key(&w, "server_tls_port");
+			jw_int(&w, tls_port);
+			any = 1;
+		}
+		jw_obj_close(&w);
+		if (!any) {
+			jw_free(&w);
+			return 0;
+		}
+		body = w.buf != NULL ? strndup(w.buf, w.len) : NULL;
+		jw_free(&w);
+		if (body == NULL) {
+			snprintf(err, errsz, "out of memory");
 			return -1;
+		}
+		rc = config_apply_run_op("PUT", "/v1/ldap/config", body, err, errsz);
+		free(body);
+		return rc;
 	}
-	if (changed(live, sup, "client_tls") || changed(live, sup, "server_plaintext") ||
-	    changed(live, sup, "server_plaintext_port") || changed(live, sup, "server_tls") ||
-	    changed(live, sup, "server_tls_port")) {
-		server_container[0] = '\0';
-		if (ldap_set_err(ldap_config_set_listeners(client_tls, server_plaintext,
-		                                           (int)plain_port, server_tls,
-		                                           (int)tls_port, server_container,
-		                                           sizeof(server_container)),
-		                 err, errsz) != 0)
-			return -1;
-	}
-	return 0;
 }
 
 /*
@@ -1685,22 +1698,76 @@ static const struct cfg_elem_ops cfg_ops_dns_records = { cfg_dns_records_create,
                                                          cfg_dns_records_update,
                                                          cfg_dns_records_remove };
 
+/*
+ * #783: a name that becomes a path segment is only the characters an
+ * LDAP name may hold, so it can never reach a different operation.
+ */
+static int cfg_path_name_ok(const char *name, char *err, size_t errsz)
+{
+	const char *p;
+
+	if (name[0] == '\0') {
+		snprintf(err, errsz, "a name is empty");
+		return -1;
+	}
+	for (p = name; *p != '\0'; p++) {
+		if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
+		      (*p >= '0' && *p <= '9') || *p == '.' || *p == '_' || *p == '-')) {
+			snprintf(err, errsz, "the name \"%s\" holds a character no group name may", name);
+			return -1;
+		}
+	}
+	return 0;
+}
+
+/* The body POST /v1/ldap/groups and PUT /v1/ldap/groups/{name} take. */
+static char *cfg_group_body(const char *name, long long gid)
+{
+	struct json_writer w;
+	char *out;
+
+	jw_init(&w);
+	jw_obj_open(&w);
+	jw_key(&w, "name");
+	jw_str(&w, name);
+	jw_key(&w, "gidnumber");
+	jw_int(&w, gid);
+	jw_obj_close(&w);
+	out = w.buf != NULL ? strndup(w.buf, w.len) : NULL;
+	jw_free(&w);
+	return out;
+}
+
+/*
+ * #783: a group changes through its own operation (createLdapGroup,
+ * updateLdapGroup, deleteLdapGroup), as the caller, so every refusal
+ * those endpoints make -- an app password writing identities
+ * (ADR-0370, ADR-0411), a protected group (ADR-0413), the last group
+ * granting identity:write -- holds for an apply too. It used to call
+ * ldap_group_create()/_update()/_delete() directly and skip them all.
+ */
 static int cfg_ldap_groups_create(const struct json_value *el, int dry_run, char *err,
                                   size_t errsz)
 {
 	const char *name;
 	long long gid;
+	char *body;
+	int rc;
 
 	if (need_string(el, "name", &name, err, errsz) != 0 ||
-	    need_int(el, "gidnumber", &gid, err, errsz) != 0)
+	    need_int(el, "gidnumber", &gid, err, errsz) != 0 ||
+	    cfg_path_name_ok(name, err, errsz) != 0)
 		return -1;
 	if (dry_run)
 		return 0;
-	if (ldap_group_create(name, (int)gid, NULL) != LDAP_RECORD_OK) {
-		snprintf(err, errsz, "the group %s was refused", name);
+	body = cfg_group_body(name, gid);
+	if (body == NULL) {
+		snprintf(err, errsz, "out of memory");
 		return -1;
 	}
-	return 0;
+	rc = config_apply_run_op("POST", "/v1/ldap/groups", body, err, errsz);
+	free(body);
+	return rc;
 }
 
 static int cfg_ldap_groups_update(const struct json_value *live_el,
@@ -1709,37 +1776,44 @@ static int cfg_ldap_groups_update(const struct json_value *live_el,
 {
 	const char *name;
 	long long gid;
+	char path[256];
+	char *body;
+	int rc;
 
 	(void)live_el;
 	if (need_string(sup_el, "name", &name, err, errsz) != 0 ||
-	    need_int(sup_el, "gidnumber", &gid, err, errsz) != 0)
+	    need_int(sup_el, "gidnumber", &gid, err, errsz) != 0 ||
+	    cfg_path_name_ok(name, err, errsz) != 0)
 		return -1;
 	if (dry_run)
 		return 0;
 	/* The name is the identity this element was matched by, so it is
 	 * never the thing being changed here -- a renamed group is an
 	 * addition and a removal, which is what the plan shows. */
-	if (ldap_group_update(name, name, (int)gid, NULL) != LDAP_RECORD_OK) {
-		snprintf(err, errsz, "the group %s could not be updated", name);
+	snprintf(path, sizeof(path), "/v1/ldap/groups/%s", name);
+	body = cfg_group_body(name, gid);
+	if (body == NULL) {
+		snprintf(err, errsz, "out of memory");
 		return -1;
 	}
-	return 0;
+	rc = config_apply_run_op("PUT", path, body, err, errsz);
+	free(body);
+	return rc;
 }
 
 static int cfg_ldap_groups_remove(const struct json_value *el, int dry_run, char *err,
                                   size_t errsz)
 {
 	const char *name;
+	char path[256];
 
-	if (need_string(el, "name", &name, err, errsz) != 0)
+	if (need_string(el, "name", &name, err, errsz) != 0 ||
+	    cfg_path_name_ok(name, err, errsz) != 0)
 		return -1;
 	if (dry_run)
 		return 0;
-	if (ldap_group_delete(name) != LDAP_RECORD_OK) {
-		snprintf(err, errsz, "the group %s could not be removed", name);
-		return -1;
-	}
-	return 0;
+	snprintf(path, sizeof(path), "/v1/ldap/groups/%s", name);
+	return config_apply_run_op("DELETE", path, NULL, err, errsz);
 }
 
 static const struct cfg_elem_ops cfg_ops_ldap_groups = { cfg_ldap_groups_create,

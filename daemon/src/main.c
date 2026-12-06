@@ -30583,9 +30583,14 @@ static void op_getConfig(const struct api_ctx *ctx)
  * (ADR-0292). Same shape as the GET above: api_config.c owns the
  * work, and all this hands over is the containers directory.
  */
+/* #783: the apply being served, for config_apply_run_op(); NULL otherwise. */
+static const struct api_ctx *g_config_apply_ctx;
+
 static void op_applyConfig(const struct api_ctx *ctx)
 {
+	g_config_apply_ctx = ctx;
 	handle_config_apply(ctx->fd, CONTAINERS_DIR, ctx->req->body, ctx->req->body_len);
+	g_config_apply_ctx = NULL;
 }
 
 static void op_diffConfig(const struct api_ctx *ctx)
@@ -31420,6 +31425,58 @@ static int api_run(const char *method, const char *path, const char *body_in, si
                    char **out_body, size_t *out_len, char *out_type, size_t out_type_size);
 /* The client connection whose request is being served, or NULL. */
 static struct conn *client_request_conn(void);
+
+/*
+ * #783, ADR-0419 (declared in api_config.h): one change of a config
+ * apply, run as the caller's own request to the operation that owns it.
+ * The operation's own permission is asked of the apply's credential,
+ * and api_run() then asks the same guards dispatch() asks and runs the
+ * operation's handler, announcing a successful write. So whatever the
+ * endpoint refuses -- the last identity:write grantor's group, an app
+ * password writing identities, a protected group -- apply refuses too.
+ * Nothing may park here: an apply is not served again part-way, so a
+ * handler that would park answers busy and the apply stops there.
+ */
+int config_apply_run_op(const char *method, const char *path, const char *body, char *err,
+                        size_t errsz)
+{
+	char params[APIROUTE_MAX_PARAMS][APIROUTE_PARAM_MAX];
+	const struct api_ctx *ctx = g_config_apply_ctx;
+	char type[64];
+	char *out = NULL;
+	size_t out_len = 0;
+	int idx, status = 0, rc;
+
+	if (ctx == NULL) {
+		snprintf(err, errsz, "no apply is being served");
+		return -1;
+	}
+	idx = api_route_match(g_api_routes, (int)(sizeof(g_api_routes) / sizeof(g_api_routes[0])),
+	                      method, path, params);
+	if (idx < 0) {
+		snprintf(err, errsz, "%s %s is not an operation", method, path);
+		return -1;
+	}
+	if (g_api_routes[idx].permission != NULL &&
+	    request_authz(ctx->req, g_api_routes[idx].permission, 0) != HOSTAUTH_AUTHZ_OK) {
+		snprintf(err, errsz, "%s %s (%s) needs %s, which this credential does not satisfy",
+		         method, path, g_api_routes[idx].op_id, g_api_routes[idx].permission);
+		return -1;
+	}
+	rc = api_run(method, path, body, body != NULL ? strlen(body) : 0, ctx->user, ctx->peer_ip,
+	             NULL, &status, &out, &out_len, type, sizeof(type));
+	logstore_write("audit", "info", "config apply: %s %s %s -> %d (#783)",
+	               ctx->user != NULL && ctx->user[0] != '\0' ? ctx->user : "-", method, path,
+	               rc == 0 ? status : 0);
+	if (rc != 0 || status < 200 || status > 299) {
+		snprintf(err, errsz, "%s %s answered %d: %s", method, path, rc == 0 ? status : 0,
+		         out != NULL ? out : "");
+		free(out);
+		return -1;
+	}
+	free(out);
+	return 0;
+}
 
 /* ADR-0368: a tool is allowed by its own operation's permission, asked
  * of the same credential the request carried. */

@@ -175,10 +175,21 @@ paths:
         setter will succeed: subsystems validate values only as they
         apply them, so an apply can still fail partway. The response
         reports per section what was applied and where it stopped.
+
+
+        #783: a section's changes run as the caller's own requests to
+        the operations that own them (`ldap_groups` through
+        createLdapGroup, updateLdapGroup and deleteLdapGroup; `ldap`
+        through updateLdapConfig), each needing its own permission,
+        so whatever those endpoints refuse -- an app password writing
+        identities, a protected group, the last group granting
+        identity:write -- an apply refuses too. Because an apply runs
+        other operations itself, it is not an MCP tool (ADR-0368);
+        getConfig and diffConfig are.
       operationId: applyConfig
       x-cix-invalidates: [*]
       x-cix-permission: config:write
-      x-cix-mcp: tool
+      x-cix-mcp: none
       x-cix-expose: [cli]
       requestBody:
         required: true

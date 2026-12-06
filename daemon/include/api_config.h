@@ -19,4 +19,15 @@
 void handle_config_diff(int fd, const char *containers_dir, const char *body, size_t body_len);
 void handle_config_apply(int fd, const char *containers_dir, const char *body, size_t body_len);
 
+/*
+ * #783, ADR-0419: one change of an apply, run as the caller's own
+ * request to the operation that owns it -- its permission asked of the
+ * caller's credential, then the same guards, handler and announcement
+ * an MCP tool call gets (api_run()). Defined in main.c, valid only
+ * while handle_config_apply() runs. Returns 0 on a 2xx, or -1 with the
+ * operation's own refusal in err.
+ */
+int config_apply_run_op(const char *method, const char *path, const char *body, char *err,
+                        size_t errsz);
+
 #endif /* API_CONFIG_H */
