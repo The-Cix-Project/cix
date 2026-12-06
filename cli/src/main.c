@@ -13862,8 +13862,13 @@ static int cmd_dns_record_create(const struct cix_client *c, int json_mode, int 
 			name = argv[i] + 7;
 		else if (strncmp(argv[i], "--ip=", 5) == 0)
 			ip = argv[i] + 5;
-		else if (strcmp(argv[i], "--ptr=on") == 0 || strcmp(argv[i], "--ptr=off") == 0)
-			ptr = strcmp(argv[i], "--ptr=on") == 0;
+		else if (strncmp(argv[i], "--ptr=", 6) == 0) {
+			if (strcmp(argv[i] + 6, "on") != 0 && strcmp(argv[i] + 6, "off") != 0) {
+				fprintf(stderr, "cixctl: --ptr= takes on or off\n");
+				return 2;
+			}
+			ptr = strcmp(argv[i] + 6, "on") == 0;
+		}
 		else {
 			fprintf(stderr, "cixctl: unknown dns record create option '%s'\n", argv[i]);
 			return 2;
@@ -13926,8 +13931,13 @@ static int cmd_dns_record_update(const struct cix_client *c, int json_mode, int 
 			name = argv[i] + 7;
 		else if (strncmp(argv[i], "--ip=", 5) == 0)
 			ip = argv[i] + 5;
-		else if (strcmp(argv[i], "--ptr=on") == 0 || strcmp(argv[i], "--ptr=off") == 0)
-			ptr = strcmp(argv[i], "--ptr=on") == 0;
+		else if (strncmp(argv[i], "--ptr=", 6) == 0) {
+			if (strcmp(argv[i] + 6, "on") != 0 && strcmp(argv[i] + 6, "off") != 0) {
+				fprintf(stderr, "cixctl: --ptr= takes on or off\n");
+				return 2;
+			}
+			ptr = strcmp(argv[i] + 6, "on") == 0;
+		}
 		else {
 			fprintf(stderr, "cixctl: unknown dns record update option '%s'\n", argv[i]);
 			return 2;
