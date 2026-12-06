@@ -266,6 +266,9 @@ static const char USAGE_TEXT[] =
 	        "  dns record ls\n"
 	        "  dns record update --name=NAME --ip=A.B.C.D [--ptr=on|off]\n"
 	        "  dns record rm NAME\n"
+	        "  dns cname create --name=ALIAS --target=NAME\n"
+	        "  dns cname ls\n"
+	        "  dns cname rm ALIAS\n"
 	        "  dns provision [--replica=NAME ...] [--no-resolver]  -- applies the DNS\n"
 	        "               deployments, registers each server and points the host's\n"
 	        "               resolver at them, in one action (#136); safe to re-run\n"
@@ -13995,8 +13998,8 @@ static int cmd_dns_record(const struct cix_client *c, int json_mode, int argc, c
 
 	if (argc < 1) {
 		fprintf(stderr,
-		        "usage: cixctl dns record create --name=NAME --ip=A.B.C.D\n"
-		        "       cixctl dns record update --name=NAME --ip=A.B.C.D\n"
+		        "usage: cixctl dns record create --name=NAME --ip=A.B.C.D [--ptr=on|off]\n"
+		        "       cixctl dns record update --name=NAME --ip=A.B.C.D [--ptr=on|off]\n"
 		        "       cixctl dns record ls\n"
 		        "       cixctl dns record rm NAME\n");
 		return 2;
@@ -14446,12 +14449,96 @@ static int cmd_dns_provision(const struct cix_client *c, int json_mode, int argc
 	}
 }
 
+/* #760: one alias per line. */
+static void fmt_dns_cname_line(const struct json_value *v)
+{
+	printf("%-30s -> %s\n", json_str_field(v, "name"), json_str_field(v, "target"));
+}
+
+static void fmt_dns_cname_list(const struct json_value *v)
+{
+	const struct json_value *list = json_object_get(v, "cnames");
+	size_t i;
+
+	if (list == NULL || list->type != JSON_ARRAY)
+		return;
+	for (i = 0; i < list->u.array.count; i++)
+		fmt_dns_cname_line(list->u.array.items[i]);
+}
+
+/* #760: DNS aliases (CNAME records). */
+static int cmd_dns_cname(const struct cix_client *c, int json_mode, int argc, char **argv)
+{
+	struct cix_response r;
+	const char *sub = argc > 0 ? argv[0] : "";
+
+	if (strcmp(sub, "ls") == 0) {
+		if (cix_client_request(c, CIX_API_listDnsCnames_METHOD, CIX_API_listDnsCnames, NULL,
+		                       &r) != 0) {
+			fprintf(stderr, "cixctl: could not reach daemon\n");
+			return 1;
+		}
+		return emit(&r, json_mode, fmt_dns_cname_list);
+	}
+	if (strcmp(sub, "create") == 0) {
+		const char *name = NULL, *target = NULL;
+		struct json_writer w;
+		int i, rc;
+
+		for (i = 1; i < argc; i++) {
+			if (strncmp(argv[i], "--name=", 7) == 0)
+				name = argv[i] + 7;
+			else if (strncmp(argv[i], "--target=", 9) == 0)
+				target = argv[i] + 9;
+			else {
+				fprintf(stderr, "cixctl: unknown dns cname create option '%s'\n", argv[i]);
+				return 2;
+			}
+		}
+		if (name == NULL || target == NULL) {
+			fprintf(stderr, "usage: cixctl dns cname create --name=ALIAS --target=NAME\n");
+			return 2;
+		}
+		jw_init(&w);
+		jw_obj_open(&w);
+		jw_key(&w, "name");
+		jw_str(&w, name);
+		jw_key(&w, "target");
+		jw_str(&w, target);
+		jw_obj_close(&w);
+		w.buf[w.len] = '\0';
+		rc = cix_client_request(c, CIX_API_createDnsCname_METHOD, CIX_API_createDnsCname, w.buf,
+		                        &r);
+		jw_free(&w);
+		if (rc != 0) {
+			fprintf(stderr, "cixctl: could not reach daemon\n");
+			return 1;
+		}
+		return emit(&r, json_mode, fmt_dns_cname_line);
+	}
+	if (strcmp(sub, "rm") == 0 && argc == 2) {
+		char path[320];
+
+		snprintf(path, sizeof(path), CIX_API_deleteDnsCname, argv[1]);
+		if (cix_client_request(c, "DELETE", path, NULL, &r) != 0) {
+			fprintf(stderr, "cixctl: could not reach daemon\n");
+			return 1;
+		}
+		return emit(&r, json_mode, fmt_removed);
+	}
+	fprintf(stderr, "usage: cixctl dns cname create --name=ALIAS --target=NAME\n"
+	                "       cixctl dns cname ls\n"
+	                "       cixctl dns cname rm ALIAS\n");
+	return 2;
+}
+
 static int cmd_dns(const struct cix_client *c, int json_mode, int argc, char **argv)
 {
 	const char *sub;
 
 	if (argc < 1) {
 		fprintf(stderr, "usage: cixctl dns record ...\n"
+		                "       cixctl dns cname ...\n"
 		                "       cixctl dns server ...\n"
 		                "       cixctl dns provision [--replica=NAME ...] [--no-resolver]\n"
 		                "       cixctl dns forwarders show | set [--forwarder=IP ...]\n");
@@ -14460,6 +14547,8 @@ static int cmd_dns(const struct cix_client *c, int json_mode, int argc, char **a
 	sub = argv[0];
 	if (strcmp(sub, "record") == 0)
 		return cmd_dns_record(c, json_mode, argc - 1, argv + 1);
+	if (strcmp(sub, "cname") == 0)
+		return cmd_dns_cname(c, json_mode, argc - 1, argv + 1);
 	if (strcmp(sub, "server") == 0)
 		return cmd_dns_server(c, json_mode, argc - 1, argv + 1);
 	if (strcmp(sub, "provision") == 0)

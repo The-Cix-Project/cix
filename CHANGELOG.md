@@ -6,10 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
-### A record can be its address's reverse-lookup name (#760)
+### A record can be its address's reverse-lookup name, and a name can be an alias (#760)
 
 - **Before:** the DNS servers answered an address's reverse lookup (PTR) with whichever of its records was created first, and nothing could choose otherwise. On the site box nine addresses carry a container's own name and an interface name added later, and the owner's rule is that the interface name answers.
 - **Now:** a record with `ptr: true` (`cixctl dns record create|update --ptr=on`) is its address's PTR name, listed first for that address in the servers' hosts file; one per address, and a second is refused with 409 before anything changes. `cixctl dns record ls` marks it. A configuration apply sets it the same way.
+- **Aliases:** `POST /v1/dns/cnames {name, target}` (`cixctl dns cname create --name=ALIAS --target=NAME`) makes a CNAME record. cixd renders them into `/etc/dnsmasq-cnames` in every registered DNS server, staged at create so the file always exists. dnsmasq reads it only at start, through a `conf-file=` line in the server's own configuration, so a change restarts the servers through the rolling-restart timer, one member of a roll group at a time. A name is an alias or a record, never both.
 - **Also fixed:** applying a configuration that adds or changes a DNS record dereferenced a NULL pointer in `dns_record_create()` and `dns_record_update()`.
 
 ### A job in flight shows the version it is building (#744)

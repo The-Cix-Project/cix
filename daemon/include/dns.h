@@ -162,6 +162,43 @@ enum dns_server_error {
 #define DNS_SERVERS_RENDER_MAX (64 + DNS_FORWARDERS_MAX * (DNS_FORWARDER_LEN + 16))
 
 /*
+ * #760: CNAME records, `name` an alias of `target`. dnsmasq reads them
+ * only from its configuration (`cname=`), and a SIGHUP does not re-read
+ * that, so they are rendered into DNS_CNAMES_FILE_PATH, which a server's
+ * dnsmasq config names with `conf-file=`. The file is staged at create
+ * and at registration, so it always exists, empty when there are none;
+ * a change restarts the servers through the rolling-restart timer, one
+ * member of a roll group at a time (main.c, dns_cnames_apply()).
+ *
+ * A name is a record or an alias, never both: dnsmasq refuses a cname=
+ * whose alias also has an address.
+ */
+#define DNS_MAX_CNAMES 64
+#define DNS_CNAMES_FILE_PATH "/etc/dnsmasq-cnames"
+#define DNS_CNAMES_RENDER_MAX (DNS_MAX_CNAMES * (2 * DNS_NAME_MAX + 8) + 1)
+
+struct dns_cname {
+	char name[DNS_NAME_MAX];
+	char target[DNS_NAME_MAX];
+};
+
+const struct dns_cname *dns_cname_find(const char *name);
+/* DNS_ERR_DUPLICATE when name is already an alias or a record, and
+ * DNS_ERR_INVALID_NAME for an invalid name or target, or an alias of
+ * itself. */
+enum dns_error dns_cname_create(const char *name, const char *target);
+enum dns_error dns_cname_delete(const char *name);
+void dns_cname_write_json_one(const struct dns_cname *c, struct json_writer *w);
+void dns_cnames_write_json_list(struct json_writer *w);
+int dns_render_cnames(char *out, size_t out_size);
+/* Writes the rendered file at abs_path when it differs: 1 written, 0
+ * unchanged, -1 on failure. */
+int dns_write_cnames_file(const char *abs_path);
+/* Brings every registered, running server's cnames file up to date and
+ * names the servers whose file changed, for the caller to restart. */
+void dns_cnames_sync_all(char names[][DNS_SERVER_NAME_MAX], int max, int *count);
+
+/*
  * Where a DNS server container reads its records from. The path is
  * still per-binding (POST /v1/dns/servers carries its own hosts_path,
  * since nothing forces a container to use this layout), but the value

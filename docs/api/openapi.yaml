@@ -10286,6 +10286,90 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /dns/cnames:
+    get:
+      summary: List the DNS aliases (CNAME records)
+      description: >
+        Each alias answers as its target (#760). They are rendered into
+        /etc/dnsmasq-cnames in every registered DNS server, which its dnsmasq
+        reads with `conf-file=` at start.
+      operationId: listDnsCnames
+      x-cix-read: state
+      x-cix-permission: services:read
+      x-cix-mcp: tool
+      x-cix-expose: [cli, web]
+      responses:
+        "200":
+          description: Every alias
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cnames]
+                properties:
+                  cnames:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/DnsCname"
+    post:
+      summary: Create a DNS alias (CNAME record)
+      description: >
+        dnsmasq reads aliases only when it starts, so a change restarts every
+        registered DNS server whose file changed, through the rolling-restart
+        timer: one member of a roll group at a time, as a DHCP change does
+        (#760).
+      operationId: createDnsCname
+      x-cix-invalidates: [listDnsCnames]
+      x-cix-permission: services:write
+      x-cix-mcp: tool
+      x-cix-expose: [cli, web]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DnsCname"
+      responses:
+        "201":
+          description: Alias created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DnsCname"
+        "400":
+          description: An invalid name or target, or an alias of itself
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: The name is already an alias or a record
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /dns/cnames/{name}:
+    delete:
+      summary: Remove a DNS alias
+      description: >
+        Restarts the registered DNS servers whose file changed, as a create
+        does.
+      operationId: deleteDnsCname
+      x-cix-invalidates: [listDnsCnames]
+      x-cix-permission: services:write
+      x-cix-mcp: tool
+      x-cix-expose: [cli, web]
+      parameters:
+        - $ref: "#/components/parameters/DnsCnameName"
+      responses:
+        "204":
+          description: Alias removed
+        "404":
+          description: No alias with this name
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /dns/forwarders:
     get:
       summary: >
@@ -17611,6 +17695,13 @@ components:
       schema:
         type: string
 
+    DnsCnameName:
+      name: name
+      in: path
+      required: true
+      schema:
+        type: string
+
     DnsServerContainerName:
       name: container
       in: path
@@ -23904,6 +23995,31 @@ components:
           description: >
             Make this name what its address's PTR answers with (#760). A
             second record for one address is 409.
+
+    DnsCname:
+      type: object
+      required: [name, target]
+      properties:
+        name:
+          type: string
+          title: Alias
+          format: hostname
+          pattern: '^[A-Za-z0-9\-]{1,63}(\.[A-Za-z0-9\-]{1,63})*$'
+          maxLength: 253
+          description: >
+            The alias. A name with no `.` gets this install's site suffix, as a
+            record's does (ADR-0052). It may not also be a record's name: dnsmasq
+            refuses an alias that has an address.
+        target:
+          type: string
+          title: Target
+          format: hostname
+          pattern: '^[A-Za-z0-9\-]{1,63}(\.[A-Za-z0-9\-]{1,63})*$'
+          maxLength: 253
+          description: >
+            The name the alias answers as, qualified the same way. dnsmasq answers
+            only for a target it knows itself -- a record, a DHCP lease's name, or
+            another alias.
 
     DnsRecord:
       type: object

@@ -1072,6 +1072,66 @@ int main(void)
 		ok = 0;
 	}
 
+	/* #760: an alias is listed, rendered into /etc/dnsmasq-cnames in the
+	 * registered server (read before the restart the change arms), and a
+	 * name that is already an alias or a record is refused. */
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "POST", "/v1/dns/cnames",
+	                       "{\"name\":\"alias.test\",\"target\":\"svc.test\"}", &r) != 0 ||
+	    r.status != 201) {
+		fprintf(stderr, "FAIL: #760 POST alias.test, status=%d %s\n", r.status,
+		        r.body != NULL ? r.body : "");
+		ok = 0;
+	}
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "GET",
+	                       "/v1/containers/dnsserver/files?path=/etc/dnsmasq-cnames", NULL, &r) !=
+	            0 ||
+	    r.status != 200 || r.body == NULL || strstr(r.body, "cname=alias.test,svc.test\n") == NULL) {
+		fprintf(stderr, "FAIL: #760 dnsmasq-cnames lacks the alias, status=%d: %s\n", r.status,
+		        r.body != NULL ? r.body : "(none)");
+		ok = 0;
+	}
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "POST", "/v1/dns/cnames",
+	                       "{\"name\":\"alias.test\",\"target\":\"other.test\"}", &r) != 0 ||
+	    r.status != 409) {
+		fprintf(stderr, "FAIL: #760 a second alias of one name expected 409, got %d\n", r.status);
+		ok = 0;
+	}
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "POST", "/v1/dns/cnames",
+	                       "{\"name\":\"shadow\",\"target\":\"svc.test\"}", &r) != 0 ||
+	    r.status != 409) {
+		fprintf(stderr, "FAIL: #760 an alias named as a record expected 409, got %d\n", r.status);
+		ok = 0;
+	}
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "GET", "/v1/dns/cnames", NULL, &r) != 0 || r.status != 200 ||
+	    r.body == NULL || strstr(r.body, "\"name\":\"alias.test\"") == NULL) {
+		fprintf(stderr, "FAIL: #760 GET /v1/dns/cnames lacks alias.test, status=%d\n", r.status);
+		ok = 0;
+	}
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "DELETE", "/v1/dns/cnames/alias.test", NULL, &r) != 0 ||
+	    r.status != 204) {
+		fprintf(stderr, "FAIL: #760 DELETE alias.test expected 204, got %d\n", r.status);
+		ok = 0;
+	}
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "DELETE", "/v1/dns/cnames/alias.test", NULL, &r) != 0 ||
+	    r.status != 404) {
+		fprintf(stderr, "FAIL: #760 deleting it again expected 404, got %d\n", r.status);
+		ok = 0;
+	}
+	cix_response_free(&r);
+
 	/* 7. deleting the container cleans up its dns_server binding */
 	cix_client_request(&client, "DELETE", "/v1/containers/dnsserver", NULL, &r);
 	cix_response_free(&r);

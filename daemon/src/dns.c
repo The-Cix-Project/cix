@@ -27,6 +27,36 @@ static char g_servers_state_path[PATH_MAX];
  * adding a sibling key would have meant changing that shape and
  * migrating every existing box for no gain. */
 static char g_forwarders_state_path[PATH_MAX];
+/* #760: CNAME records, in their own file for the same reason. */
+static char g_cnames_state_path[PATH_MAX];
+static struct dns_cname g_cnames[DNS_MAX_CNAMES];
+static void load_cnames_state(void);
+
+/*
+ * The forwarders' and CNAMEs' files live beside the servers file, so
+ * their paths are derived from it, at init and again at a repoint: a
+ * storage-placement move used to repoint the records and servers files
+ * and leave the forwarders' file where it was.
+ */
+static void derive_sibling_paths(const char *servers_state_path)
+{
+	static const struct {
+		char *out;
+		const char *leaf;
+	} sib[] = {{g_forwarders_state_path, "dns_forwarders.json"},
+	           {g_cnames_state_path, "dns_cnames.json"}};
+	size_t k;
+
+	for (k = 0; k < sizeof(sib) / sizeof(sib[0]); k++) {
+		char *slash;
+
+		snprintf(sib[k].out, PATH_MAX, "%s", servers_state_path);
+		slash = strrchr(sib[k].out, '/');
+		if (slash != NULL)
+			snprintf(slash + 1, PATH_MAX - (size_t)(slash + 1 - sib[k].out), "%s",
+			         sib[k].leaf);
+	}
+}
 
 static int hosts_path_is_valid(const char *path);
 
@@ -210,6 +240,7 @@ void dns_repoint(const char *new_state_path, const char *new_servers_state_path)
 {
 	snprintf(g_state_path, sizeof(g_state_path), "%s", new_state_path);
 	snprintf(g_servers_state_path, sizeof(g_servers_state_path), "%s", new_servers_state_path);
+	derive_sibling_paths(new_servers_state_path);
 }
 
 static int save_forwarders_state(void)
@@ -263,23 +294,15 @@ int dns_init(const char *state_path, const char *servers_state_path)
 	/* Derived from the servers path so no new init argument (and no new
 	 * call-site plumbing) is needed for what is genuinely the same
 	 * subsystem's state. */
-	{
-		char *slash;
-
-		snprintf(g_forwarders_state_path, sizeof(g_forwarders_state_path), "%s",
-		         servers_state_path);
-		slash = strrchr(g_forwarders_state_path, '/');
-		if (slash != NULL)
-			snprintf(slash + 1,
-			         sizeof(g_forwarders_state_path) - (size_t)(slash + 1 - g_forwarders_state_path),
-			         "dns_forwarders.json");
-	}
+	derive_sibling_paths(servers_state_path);
 
 	memset(g_records, 0, sizeof(g_records));
 	memset(g_bindings, 0, sizeof(g_bindings));
 	memset(g_forwarders, 0, sizeof(g_forwarders));
 	g_forwarder_count = 0;
 	load_forwarders_state();
+	memset(g_cnames, 0, sizeof(g_cnames));
+	load_cnames_state(); /* #760 */
 	if (load_state() != 0)
 		return -1;
 	/* Bindings loaded here are not yet synced to any real container --
@@ -308,7 +331,8 @@ enum dns_error dns_record_create(const char *name, uint32_t ip_be, const char *o
 
 	if (!dns_name_is_valid(name))
 		return DNS_ERR_INVALID_NAME;
-	if (dns_record_find(name) != NULL)
+	/* #760: a name is a record or an alias, never both. */
+	if (dns_record_find(name) != NULL || dns_cname_find(name) != NULL)
 		return DNS_ERR_DUPLICATE;
 
 	for (i = 0; i < DNS_MAX_RECORDS; i++) {
@@ -594,6 +618,175 @@ void dns_forwarders_sync_all(void)
 	}
 }
 
+/* ---------- #760: CNAME records ---------- */
+
+static int save_cnames_state(void)
+{
+	struct json_writer w;
+	int rc;
+
+	jw_init(&w);
+	dns_cnames_write_json_list(&w);
+	w.buf[w.len] = '\0';
+	rc = persist_atomic_write(g_cnames_state_path, w.buf, w.len);
+	jw_free(&w);
+	return rc;
+}
+
+static void load_cnames_state(void)
+{
+	char *buf;
+	size_t len;
+	struct json_value *root;
+	size_t i;
+	int n = 0;
+
+	if (persist_read_file(g_cnames_state_path, &buf, &len) != 0 || buf == NULL)
+		return; /* none ever made */
+	root = json_parse(buf, len);
+	free(buf);
+	if (root == NULL || root->type != JSON_ARRAY) {
+		json_free(root);
+		return;
+	}
+	for (i = 0; i < root->u.array.count && n < DNS_MAX_CNAMES; i++) {
+		const char *name = json_as_string(json_object_get(root->u.array.items[i], "name"));
+		const char *target = json_as_string(json_object_get(root->u.array.items[i], "target"));
+
+		if (!dns_name_is_valid(name) || !dns_name_is_valid(target))
+			continue;
+		snprintf(g_cnames[n].name, sizeof(g_cnames[n].name), "%s", name);
+		snprintf(g_cnames[n].target, sizeof(g_cnames[n].target), "%s", target);
+		n++;
+	}
+	json_free(root);
+}
+
+const struct dns_cname *dns_cname_find(const char *name)
+{
+	int i;
+
+	for (i = 0; i < DNS_MAX_CNAMES; i++)
+		if (g_cnames[i].name[0] != '\0' && strcmp(g_cnames[i].name, name) == 0)
+			return &g_cnames[i];
+	return NULL;
+}
+
+enum dns_error dns_cname_create(const char *name, const char *target)
+{
+	int i, slot = -1;
+
+	if (!dns_name_is_valid(name) || !dns_name_is_valid(target) || strcmp(name, target) == 0)
+		return DNS_ERR_INVALID_NAME;
+	if (dns_cname_find(name) != NULL || dns_record_find(name) != NULL)
+		return DNS_ERR_DUPLICATE;
+	for (i = 0; i < DNS_MAX_CNAMES && slot < 0; i++)
+		if (g_cnames[i].name[0] == '\0')
+			slot = i;
+	if (slot < 0)
+		return DNS_ERR_FULL;
+	snprintf(g_cnames[slot].name, sizeof(g_cnames[slot].name), "%s", name);
+	snprintf(g_cnames[slot].target, sizeof(g_cnames[slot].target), "%s", target);
+	if (save_cnames_state() != 0) {
+		memset(&g_cnames[slot], 0, sizeof(g_cnames[slot]));
+		return DNS_ERR_PERSIST_FAILED;
+	}
+	return DNS_OK;
+}
+
+enum dns_error dns_cname_delete(const char *name)
+{
+	struct dns_cname *c = (struct dns_cname *)dns_cname_find(name);
+	struct dns_cname saved;
+
+	if (c == NULL)
+		return DNS_ERR_NOT_FOUND;
+	saved = *c;
+	memset(c, 0, sizeof(*c));
+	if (save_cnames_state() != 0) {
+		*c = saved;
+		return DNS_ERR_PERSIST_FAILED;
+	}
+	return DNS_OK;
+}
+
+void dns_cname_write_json_one(const struct dns_cname *c, struct json_writer *w)
+{
+	jw_obj_open(w);
+	jw_key(w, "name");
+	jw_str(w, c->name);
+	jw_key(w, "target");
+	jw_str(w, c->target);
+	jw_obj_close(w);
+}
+
+void dns_cnames_write_json_list(struct json_writer *w)
+{
+	int i;
+
+	jw_arr_open(w);
+	for (i = 0; i < DNS_MAX_CNAMES; i++)
+		if (g_cnames[i].name[0] != '\0')
+			dns_cname_write_json_one(&g_cnames[i], w);
+	jw_arr_close(w);
+}
+
+int dns_render_cnames(char *out, size_t out_size)
+{
+	size_t off = 0;
+	int i;
+
+	if (out_size == 0)
+		return -1;
+	out[0] = '\0';
+	for (i = 0; i < DNS_MAX_CNAMES; i++) {
+		int n;
+
+		if (g_cnames[i].name[0] == '\0')
+			continue;
+		n = snprintf(out + off, out_size - off, "cname=%s,%s\n", g_cnames[i].name,
+		             g_cnames[i].target);
+		if (n < 0 || (size_t)n >= out_size - off) {
+			out[off] = '\0';
+			return -1;
+		}
+		off += (size_t)n;
+	}
+	return (int)off;
+}
+
+int dns_write_cnames_file(const char *abs_path)
+{
+	static char buf[DNS_CNAMES_RENDER_MAX];
+	int n = dns_render_cnames(buf, sizeof(buf));
+
+	return n < 0 ? -1 : write_if_changed(abs_path, buf, (size_t)n);
+}
+
+void dns_cnames_sync_all(char names[][DNS_SERVER_NAME_MAX], int max, int *count)
+{
+	int i;
+
+	*count = 0;
+	for (i = 0; i < DNS_SERVER_MAX; i++) {
+		char full_path[DNS_SERVER_PATH_MAX + 32];
+		struct registry_entry *entry;
+
+		if (g_bindings[i].container_name[0] == '\0')
+			continue;
+		entry = registry_find(g_bindings[i].container_name);
+		if (entry == NULL || !entry->running)
+			continue;
+		/* Host-side path, not the container's own id-mapped view (#269). */
+		container_file_host_path(g_bindings[i].container_name, DNS_CNAMES_FILE_PATH, full_path,
+		                         sizeof(full_path));
+		/* Unchanged: dnsmasq already started with it (#697). */
+		if (dns_write_cnames_file(full_path) <= 0 || *count >= max)
+			continue;
+		snprintf(names[(*count)++], DNS_SERVER_NAME_MAX, "%s", g_bindings[i].container_name);
+	}
+}
+
 int dns_render_hosts(char *buf, size_t buf_size)
 {
 	size_t off = 0;
@@ -733,6 +926,11 @@ enum dns_server_error dns_server_register(const char *container_name,
 		                          sizeof(servers_full_path));
 	}
 	if (dns_write_servers_file(servers_full_path) < 0)
+		return DNS_SERVER_ERR_WRITE_FAILED;
+	/* #760: and the CNAMEs, which its dnsmasq reads at start. */
+	container_file_host_path(container_name, DNS_CNAMES_FILE_PATH, servers_full_path,
+	                         sizeof(servers_full_path));
+	if (dns_write_cnames_file(servers_full_path) < 0)
 		return DNS_SERVER_ERR_WRITE_FAILED;
 
 	container_reload(container_name); /* ADR-0384 */

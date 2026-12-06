@@ -262,6 +262,9 @@ Default base URL: `http://127.0.0.1/v1` (port 80, loopback-only by default; see 
 | GET | `/dns/records/{name}` | Inspect one DNS record |
 | PUT | `/dns/records/{name}` | Edit an existing DNS record's ip in place (task #749), and mark or unmark it as its address's PTR name with `ptr` (#760) |
 | DELETE | `/dns/records/{name}` | Remove a DNS record |
+| GET | `/dns/cnames` | List the DNS aliases (CNAME records): each `name` answers as its `target` (#760) |
+| POST | `/dns/cnames` | Create an alias `{name, target}`, qualified like a record's name. A name that is already an alias or a record is `409`. dnsmasq reads aliases only at start, from `/etc/dnsmasq-cnames` (its config names it with `conf-file=`), so a change restarts the registered DNS servers, one member of a roll group at a time |
+| DELETE | `/dns/cnames/{name}` | Remove an alias; restarts the DNS servers the same way |
 | GET | `/dns/servers` | List all registered DNS server bindings |
 | POST | `/dns/servers` | Register a running container as a DNS-serving target |
 | DELETE | `/dns/servers/{container}` | Unregister a DNS server binding |

@@ -19439,6 +19439,21 @@ static int create_or_check_container(const char *body, size_t body_len,
 			         DNS_SERVERS_FILE_PATH);
 			file_count++;
 		}
+		/* #760: and the aliases, which dnsmasq reads only at start, so a
+		 * conf-file= naming this file always finds it (empty or not). */
+		{
+			static char cnames_buf[DNS_CNAMES_RENDER_MAX];
+			int cn = dns_render_cnames(cnames_buf, sizeof(cnames_buf));
+
+			if (cn >= 0 &&
+			    stage_container_file(stage_dir, DNS_CNAMES_FILE_PATH, cnames_buf, 0644,
+			                         (uid_t)-1, (gid_t)-1, stage_id_offset) == 0 &&
+			    file_count < CONTAINER_MAX_FILES) {
+				snprintf(file_paths[file_count], sizeof(file_paths[file_count]), "%s",
+				         DNS_CNAMES_FILE_PATH);
+				file_count++;
+			}
+		}
 		/* ADR-0386: and the names DHCP handed out, in their own file. */
 		{
 			static char leases_buf[DNS_LEASE_NAMES_MAX * (INET_ADDRSTRLEN + 66)];
@@ -33140,6 +33155,109 @@ static void op_updateDnsRecord(const struct api_ctx *ctx)
 static void op_deleteDnsRecord(const struct api_ctx *ctx)
 {
 	handle_dns_record_delete(ctx->fd, ctx->p[0]);
+}
+
+/*
+ * #760: the aliases. dnsmasq reads them only at start, so every
+ * registered DNS server whose file changed is restarted through the
+ * rolling-restart timer, which a roll group keeps one member at a time
+ * (ADR-0385), the way a DHCP change restarts dhcpd (ADR-0386). Here,
+ * not in api_dns.c, because it arms the event loop's timers.
+ */
+#define DNS_CNAME_RESTART_JITTER_SECONDS 20
+
+static void dns_cnames_apply(void)
+{
+	char names[DNS_SERVER_MAX][DNS_SERVER_NAME_MAX];
+	int count = 0, i;
+
+	dns_cnames_sync_all(names, DNS_SERVER_MAX, &count);
+	for (i = 0; i < count; i++)
+		arm_rolling_restart_timer(names[i],
+		                          rolling_jitter_seconds(DNS_CNAME_RESTART_JITTER_SECONDS));
+	if (count > 0)
+		logstore_write("cixd", "info",
+		               "dns: aliases changed -- rolling %d DNS server(s), one member of a roll "
+		               "group at a time, so dnsmasq reads them (#760)",
+		               count);
+}
+
+static void respond_dns_cname_error(int fd, enum dns_error err)
+{
+	if (err == DNS_ERR_INVALID_NAME)
+		respond_error(fd, 400, "Bad Request",
+		              "invalid alias or target, or an alias of itself");
+	else if (err == DNS_ERR_DUPLICATE)
+		respond_error(fd, 409, "Conflict", "that name is already an alias or a record (#760)");
+	else if (err == DNS_ERR_NOT_FOUND)
+		respond_error(fd, 404, "Not Found", "no such alias");
+	else if (err == DNS_ERR_FULL)
+		respond_error(fd, 500, "Internal Server Error", "the alias table is full");
+	else
+		respond_error(fd, 500, "Internal Server Error", "the aliases could not be saved");
+}
+
+static void op_listDnsCnames(const struct api_ctx *ctx)
+{
+	struct json_writer w;
+
+	jw_init(&w);
+	jw_obj_open(&w);
+	jw_key(&w, "cnames");
+	dns_cnames_write_json_list(&w);
+	jw_obj_close(&w);
+	respond_json(ctx->fd, 200, "OK", &w);
+	jw_free(&w);
+}
+
+static void op_createDnsCname(const struct api_ctx *ctx)
+{
+	struct json_value *root = json_parse(ctx->req->body, ctx->req->body_len);
+	const char *name, *target;
+	char qname[DNS_NAME_MAX], qtarget[DNS_NAME_MAX];
+	enum dns_error derr;
+	struct json_writer w;
+
+	if (root == NULL) {
+		respond_error(ctx->fd, 400, "Bad Request", "invalid JSON body");
+		return;
+	}
+	name = json_as_string(json_object_get(root, "name"));
+	target = json_as_string(json_object_get(root, "target"));
+	if (name == NULL || target == NULL) {
+		json_free(root);
+		respond_error(ctx->fd, 400, "Bad Request", "name and target are required");
+		return;
+	}
+	/* As a record's name is (ADR-0052). */
+	siteconfig_qualify(name, qname, sizeof(qname));
+	siteconfig_qualify(target, qtarget, sizeof(qtarget));
+	json_free(root);
+	derr = dns_cname_create(qname, qtarget);
+	if (derr != DNS_OK) {
+		respond_dns_cname_error(ctx->fd, derr);
+		return;
+	}
+	jw_init(&w);
+	dns_cname_write_json_one(dns_cname_find(qname), &w);
+	respond_json(ctx->fd, 201, "Created", &w);
+	jw_free(&w);
+	dns_cnames_apply();
+}
+
+static void op_deleteDnsCname(const struct api_ctx *ctx)
+{
+	char qname[DNS_NAME_MAX];
+	enum dns_error derr;
+
+	siteconfig_qualify(ctx->p[0], qname, sizeof(qname));
+	derr = dns_cname_delete(qname);
+	if (derr != DNS_OK) {
+		respond_dns_cname_error(ctx->fd, derr);
+		return;
+	}
+	http_write_response(ctx->fd, 204, "No Content", "application/json", "", 0);
+	dns_cnames_apply();
 }
 
 static void op_deleteDnsServer(const struct api_ctx *ctx)

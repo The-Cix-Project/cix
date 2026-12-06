@@ -1199,6 +1199,20 @@ static const struct cli_node n_dns_record_subs[] = {
 	{ NULL, NULL, NULL },
 };
 
+/* #760 */
+static const char *const n_dns_cname_create_flags[] = {
+	"--name=",
+	"--target=",
+	NULL
+};
+
+static const struct cli_node n_dns_cname_subs[] = {
+	{ "create", n_dns_cname_create_flags, NULL },
+	{ "ls", NULL, NULL },
+	{ "rm", NULL, NULL },
+	{ NULL, NULL, NULL },
+};
+
 static const char *const n_dns_server_register_flags[] = {
 	"--container=",
 	"--hosts-path=",
@@ -1213,6 +1227,7 @@ static const struct cli_node n_dns_server_subs[] = {
 };
 
 static const struct cli_node n_dns_subs[] = {
+	{ "cname", NULL, n_dns_cname_subs },
 	{ "forwarders", n_dns_forwarders_flags, n_dns_forwarders_subs },
 	{ "provision", n_dns_provision_flags, NULL },
 	{ "record", NULL, n_dns_record_subs },
