@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed on 2026-12-06. The owner chose the shape the same day: *"it's a container setting, with ephemeral as default"*.
+Accepted on 2026-12-06 by the owner (*"Ok agree, yes adr accepted"*), with `ephemeral` as the default after weighing `persistent` (*"Do we want persistent as default?"*): a persistent tree is kept only until the next roll, so a persistent default loses state at an unplanned moment. The owner chose the shape the same day: *"it's a container setting, with ephemeral as default"*.
 
 ## Context
 

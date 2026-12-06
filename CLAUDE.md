@@ -420,6 +420,14 @@ Stated by the owner on 2026-09-26, in these words: *"we should never ever have a
 - **There is no copy.** It used to stay where btrfs was absent (#614); ADR-0360 removed it with the non-btrfs image store. A userns rootfs not owned by uid 0, the old chowned copy, is set aside and seeded as a snapshot.
 - **A build slot's previous tree leaves the same way** (#626), and so does a failed hostbuild's artifact directory (#644, `discard_hostbuild_artifacts()`): each is set aside with `rootfs_discard()`, exported to `pkg.c` through `rootfsdiscard.h`. A helper child cannot use the queue, which is the daemon's memory, so code that runs in one deletes the tree itself. The build slot's reset used to `rmtree()` on the loop, and after a kernel build that held it 5.7 s. Never delete a tree on the loop, and never add a second delete queue.
 
+## A container starts from its image unless it declares otherwise
+
+**A container's rootfs is a new snapshot of its image version at every start, unless its definition declares `rootfs: "persistent"`; volumes are unaffected** -- [ADR-0421](docs/adr/0421-a-container-starts-from-its-image-unless-it-declares-otherwise.md), the owner on 2026-12-06 (*"it's a container setting, with ephemeral as default"*, then *"Ok agree, yes adr accepted"*). Measured before it on the site box: a crash restart kept a file written under `/etc` (FRESH, then PERSISTED twice).
+
+- **A start is every time cixd creates the container's processes**: a crash restart, the restart timer, boot autostart, an operator start, a restarting re-apply or a roll. An in-place switch, pause and unpause, and cix-init restarting one service are not starts.
+- **One decision, `rootfs_needs_reseed()`**; the old tree leaves through ADR-0341's discard queue. `rootfs` is a live field.
+- **Two releases.** A ships the field with `persistent` still the default, plus `GET /v1/containers/{name}/rootfs/changes` (what a container wrote outside its volumes, walked in a helper child). The site's containers are audited with it, and anything that needs its writes gets a volume (preferred) or `persistent` in its site deployment. Only then does B make `ephemeral` the default. Never ship B before that audit.
+
 ## A block device is read only in a helper child
 
 **Once the loop serves, a block device's superblock, GPT label and mounted capacity are read only by the disk snapshot's helper child, and every caller reads the snapshot.** That is [ADR-0377](docs/adr/0377-a-block-device-is-read-only-in-a-helper-child.md), the owner's choice of 2026-11-09 for #675, over parking three reads. Measured before it on .95: `GET /v1/storage` held the loop 5240 ms, all of it in `disk_enumerate()`'s device reads during a build.
