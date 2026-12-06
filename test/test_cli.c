@@ -232,7 +232,10 @@ int main(void)
 		}
 		for (c = out; *c != '\0'; c++)
 			lines += *c == '\n';
-		if (lines > 30 || strstr(out, " container ") == NULL || strstr(out, "--name=") != NULL) {
+		/* `container` as a word: the list is wrapped, so it may end a
+		 * line (it did once ADR-0418 removed eight hyphenated names). */
+		if (lines > 30 || (strstr(out, " container ") == NULL && strstr(out, " container\n") == NULL) ||
+		    strstr(out, "--name=") != NULL) {
 			fprintf(stderr, "FAIL: #438 cixctl help is not the short group list (%d lines)\n",
 			        lines);
 			ok = 0;
