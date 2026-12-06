@@ -2462,6 +2462,30 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 66 build tar
 - **#689 live:** 687 ran its first drain at 11:02:26 (`image gc: set aside 3 version(s)`). At 11:10 `cixctl process ls` showed no cixd child but procfuse and the watchdog. A look logs nothing when it finds the drops settled or still pending, so that absence alone cannot tell a working check from one that never ran. Nor does the gap between staging and switching prove it: 9 s at 687 → 688, but 5 s at 686 → 687, on the old code, so a short gap shows only that no check was pending then. What holds the change is `test_blocking_waits` and the code. A `deleted subvolumes were still being freed after 7200 s` line would show the looks ran for two hours without holding anything, and that drops are not settling on .95.
 - **#690 shown live at the next switch.** It acts in the process that *writes* the handover, and 686 wrote this one, so the kernel log again took 2,180 lines at 11:02:26. At the 687 → 688 switch (12:22:12, 687 writing), the kernel log has no line at all from two seconds before to five seconds after.
 
+## Part 389: the throttle spares known clients, resumes say why, and an install is one image version (#751, #763, ADR-0416, 0.2.57-755 to -758)
+
+**What shipped.**
+- **0.2.57-755, #751:** an address that completed a handshake or a well-formed request in the last hour is never counted towards a TLS throttle block, and a peer closing mid-handshake is not a failure. A handshake the client got wrong still counts. The owner's choice of 2026-12-05.
+- **0.2.57-756, #763:** a refused `pkg resume` names the staging step that failed and its errno, in the response and the log.
+- **0.2.57-757, #751 follow-up:** 755 kept a throttle entry for every clean client and freed none, so 256 clients would have left a new attacker untracked. A full table now reuses its stalest entry that holds no block and no live count.
+- **0.2.57-758, ADR-0416 (#752):** an install that adds dependencies the image lacks produces one image version after every package has built, or none if any fails.
+  - Each built package waits, set aside, and a later one may build against it.
+  - The gates judge each package against those before it.
+  - A kept build keeps the set for a resume; a resume missing a dependency is a 409.
+  - Members are cached as they build, so a failed chain's dependencies are cache hits next time.
+
+**How it was verified.**
+- **Compile probes:** 872 (755), 873 (756), 874 (757) and 883 (758) each passed the full selftest before tagging.
+- **The tests:**
+  - `test_tls_throttle` covers a known client, a peer that only closes, and a table filled with 260 clients.
+  - `test_pkg`'s four ADR-0416 arms cover: a failed chain leaves the image unchanged; a successful one makes one version; keep then resume makes one version; a resume after the kept dependency was deleted is a 409.
+  - The first arm failed against the old code (probe 879: one version became two), which is the proof it catches #752.
+  - On the way, probe 880 caught a pending row reported as building with no container. It now names its chain's slot.
+- **Live on the site box:**
+  - 755 to 758 each switched in place (21:51:19, 22:12:51, 23:35:47 and 01:57:35 UTC, 2026-12-05/06).
+  - After 758, `curl` into an empty image installed openssl, zlib and curl as one new version (one version became two), with every row installed.
+  - vpn-1 and vpn-2 had dial tone after each switch. Their one restart in this period was a rolling update of their image, made one member at a time and confirmed.
+
 ## Part 388: sources, kept builds, volumes, IPC and disks that move (ADR-0404 to ADR-0409, #745, 0.2.57-738 to -746)
 
 Recorded after the fact, on 2026-12-05; these releases shipped between 2026-11-29 and 2026-12-04 without a part of their own.
