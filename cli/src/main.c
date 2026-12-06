@@ -32,6 +32,7 @@
 #include <unistd.h>
 
 #include "cmdtree.h"
+#include "generated/cli_ops.h"
 
 #define DEFAULT_HOST "127.0.0.1"
 #define DEFAULT_PORT 80
@@ -21264,13 +21265,162 @@ static void shell_write_all(const char *data, size_t len)
  * parser and offering the wrong one produces a usage error from a
  * completion, which is the least forgivable kind.
  *
- * Deliberately does NOT complete flag VALUES. The knowable ones are
- * knowable only by asking the daemon (container names, image names),
- * and a completion that makes a blocking HTTP call on every Tab is a
- * worse experience than no completion -- it hangs the terminal exactly
- * when the daemon is slow or unreachable. Left for a later pass that
- * can cache.
+ * ADR-0418 decision 5: words already typed are consumed, never stopped
+ * at -- a flag, or a positional value, is stepped over and the walk
+ * goes on -- and a positional value completes from what the daemon has.
+ * Its kind is generated (build/generated/cli_ops.h): a path parameter's
+ * values are whatever its collection's GET lists, so `container start
+ * <Tab>` offers the containers. The read reuses the saved session and
+ * never logs in, waits at most COMPLETE_TIMEOUT_MS per connect, send
+ * and receive, and is cached for COMPLETE_TTL_S, so an unreachable or
+ * slow daemon means no candidates and a repeated Tab asks nothing. A
+ * composite value (`pkg rm NAME@IMAGE`) and flag values do not complete
+ * yet: a flag's kind needs its own contract annotation (ADR-0418).
  */
+#define COMPLETE_TIMEOUT_MS 800
+#define COMPLETE_TTL_S 10
+#define COMPLETE_CACHE_SLOTS 8
+#define COMPLETE_NAMES_MAX 512
+
+static const struct cix_client *g_complete_client;
+
+struct complete_cache {
+	char path[256];
+	time_t at;
+	int n;
+	char *names[COMPLETE_NAMES_MAX];
+};
+
+static struct complete_cache g_complete_cache[COMPLETE_CACHE_SLOTS];
+
+/* A list response's items, whatever it wraps them in: the body itself
+ * when it is an array, else its first array-valued member. */
+static const struct json_value *complete_items(const struct json_value *root)
+{
+	size_t i;
+
+	if (root == NULL)
+		return NULL;
+	if (root->type == JSON_ARRAY)
+		return root;
+	if (root->type != JSON_OBJECT)
+		return NULL;
+	for (i = 0; i < root->u.object.count; i++)
+		if (root->u.object.values[i]->type == JSON_ARRAY)
+			return root->u.object.values[i];
+	return NULL;
+}
+
+/* The names `path` lists, as the key `param` (else "name"), from the
+ * cache while it is fresh. NULL when the read failed or found none. */
+static struct complete_cache *complete_names(const char *path, const char *param)
+{
+	struct complete_cache *slot = NULL, *oldest = &g_complete_cache[0];
+	struct cix_client c;
+	struct cix_response r;
+	const struct json_value *items;
+	time_t now = time(NULL);
+	size_t i;
+	int k;
+
+	for (k = 0; k < COMPLETE_CACHE_SLOTS; k++) {
+		if (strcmp(g_complete_cache[k].path, path) == 0) {
+			slot = &g_complete_cache[k];
+			break;
+		}
+		if (g_complete_cache[k].at < oldest->at)
+			oldest = &g_complete_cache[k];
+	}
+	if (slot != NULL && now - slot->at < COMPLETE_TTL_S)
+		return slot->n > 0 ? slot : NULL;
+	if (slot == NULL)
+		slot = oldest;
+	for (k = 0; k < slot->n; k++)
+		free(slot->names[k]);
+	memset(slot, 0, sizeof(*slot));
+	snprintf(slot->path, sizeof(slot->path), "%s", path);
+	slot->at = now;
+	if (g_complete_client == NULL)
+		return NULL;
+	c = *g_complete_client;
+	c.timeout_ms = COMPLETE_TIMEOUT_MS;
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&c, "GET", path, NULL, &r) != 0 || r.status != 200 ||
+	    (items = complete_items(r.json)) == NULL) {
+		cix_response_free(&r);
+		return NULL;
+	}
+	for (i = 0; i < items->u.array.count && slot->n < COMPLETE_NAMES_MAX; i++) {
+		const struct json_value *it = items->u.array.items[i];
+		const char *s = json_as_string(it);
+
+		if (s == NULL && it->type == JSON_OBJECT) {
+			s = json_as_string(json_object_get(it, param));
+			if (s == NULL)
+				s = json_as_string(json_object_get(it, "name"));
+		}
+		if (s != NULL && s[0] != '\0' && (slot->names[slot->n] = strdup(s)) != NULL)
+			slot->n++;
+	}
+	cix_response_free(&r);
+	return slot->n > 0 ? slot : NULL;
+}
+
+/*
+ * The generated operation these command words name, with a path
+ * parameter at position `pos` whose values can be listed. NULL when
+ * none: a command whose words the generated tree does not yet give
+ * (ADR-0418 stage 1) completes no values.
+ */
+static const struct cli_op_param *complete_param(char **cmd, int ncmd, int pos)
+{
+	char words[128];
+	size_t used = 0;
+	int i, k;
+
+	words[0] = '\0';
+	for (i = 0; i < ncmd; i++) {
+		int n = snprintf(words + used, sizeof(words) - used, "%s%s", i ? " " : "", cmd[i]);
+
+		if (n < 0 || (size_t)n >= sizeof(words) - used)
+			return NULL;
+		used += (size_t)n;
+	}
+	for (k = 0; k < CLI_OPS_COUNT; k++)
+		if (strcmp(CLI_OPS[k].words, words) == 0 && pos < CLI_OPS[k].n_params &&
+		    CLI_OPS[k].params[pos].kind[0] != '\0')
+			return &CLI_OPS[k].params[pos];
+	return NULL;
+}
+
+/* The listing path with the earlier positionals filled in, or -1 when
+ * it needs more than were typed. */
+static int complete_path(char *out, size_t size, const char *fmt, char **vals, int nvals)
+{
+	size_t used = 0;
+	int v = 0;
+
+	for (; *fmt != '\0'; fmt++) {
+		if (fmt[0] == '%' && fmt[1] == 's') {
+			const char *s;
+
+			if (v >= nvals)
+				return -1;
+			for (s = vals[v++]; *s != '\0'; s++) {
+				if (strchr("/?#% ", *s) != NULL || used + 1 >= size)
+					return -1;
+				out[used++] = *s;
+			}
+			fmt++;
+			continue;
+		}
+		if (used + 1 >= size)
+			return -1;
+		out[used++] = *fmt;
+	}
+	out[used] = '\0';
+	return 0;
+}
 static const struct cli_node *cli_tree_find(const struct cli_node *level, const char *word)
 {
 	int i;
@@ -21294,14 +21444,52 @@ static int cli_complete_candidates(char **words, int nwords, const char *partial
 	const struct cli_node *level = CLI_TREE;
 	const struct cli_node *node = NULL;
 	size_t plen = (partial != NULL) ? strlen(partial) : 0;
-	int n = 0, i;
+	char *vals[8];
+	int n = 0, i, ncmd = 0, nvals = 0;
 
+	/*
+	 * The command words descend the tree. After them, a flag is
+	 * stepped over, and any other word is a positional value -- never
+	 * a stop (ADR-0418 decision 5). A word that is neither a
+	 * subcommand nor after the command's own words is off the map, and
+	 * offers nothing rather than something wrong.
+	 */
 	for (i = 0; i < nwords; i++) {
-		node = cli_tree_find(level, words[i]);
+		const struct cli_node *next = nvals == 0 ? cli_tree_find(level, words[i]) : NULL;
+
+		if (next != NULL) {
+			node = next;
+			level = node->subs;
+			ncmd = i + 1;
+			continue;
+		}
 		if (node == NULL)
-			return 0; /* off the map -- offer nothing rather than something wrong */
-		level = node->subs;
+			return 0;
+		if (words[i][0] == '-')
+			continue;
+		if (nvals < 8)
+			vals[nvals++] = words[i];
 	}
+
+	/* A positional value, from what the daemon lists. */
+	if (partial == NULL || partial[0] != '-') {
+		const struct cli_op_param *p = node != NULL ? complete_param(words, ncmd, nvals) : NULL;
+		char path[256];
+		struct complete_cache *names;
+
+		if (p != NULL &&
+		    complete_path(path, sizeof(path), p->kind_path, vals, nvals) == 0 &&
+		    (names = complete_names(path, p->name)) != NULL) {
+			for (i = 0; i < names->n && n < max; i++)
+				if (plen == 0 || strncmp(names->names[i], partial, plen) == 0)
+					out[n++] = names->names[i];
+		}
+		if (n > 0)
+			return n;
+	}
+	/* Past a positional, only this command's flags can follow. */
+	if (nvals > 0)
+		level = NULL;
 
 	/* Subcommands at this level. */
 	for (i = 0; level != NULL && level[i].name != NULL && n < max; i++) {
@@ -21714,6 +21902,7 @@ static int run_shell(const struct cix_client *client, int json_mode)
 	char line[SHELL_LINE_MAX];
 	char *tokens[SHELL_MAX_TOKENS];
 
+	g_complete_client = client; /* ADR-0418: Tab completes values from the box */
 	print_shell_banner(client);
 	printf("Type a command (e.g. \"ps\"), \"help\", or \"exit\".\n\n");
 
@@ -21857,14 +22046,17 @@ int main(int argc, char **argv)
 	/*
 	 * #151: the completion helper a shell calls. Hidden from usage on
 	 * purpose -- it is an integration point, not a command anyone
-	 * types. Prints one candidate per line and makes no HTTP call, so
-	 * pressing Tab never blocks on a slow or unreachable daemon.
+	 * types. Prints one candidate per line. A value candidate is read
+	 * from the daemon the way the shell's Tab reads it (ADR-0418), with
+	 * the same bound, so this never blocks on a slow or unreachable
+	 * daemon either.
 	 */
 	if (strcmp(cmd, "__complete") == 0) {
 		const char *matches[128];
 		const char *partial = "";
 		int n, k, w = argc - i;
 
+		g_complete_client = &client;
 		/*
 		 * The shell passes every word including the partial one. A
 		 * trailing empty argument is how it says the line ends in a

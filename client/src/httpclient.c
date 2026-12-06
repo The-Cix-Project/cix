@@ -3,13 +3,16 @@
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 void cix_client_init(struct cix_client *c, const char *host, int port)
@@ -41,9 +44,52 @@ int cix_client_connect_raw(const struct cix_client *c)
 		return -1;
 	}
 
-	if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
-		close(fd);
-		return -1;
+	if (c->timeout_ms <= 0) {
+		if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+			close(fd);
+			return -1;
+		}
+		return fd;
+	}
+
+	/* Bounded: a non-blocking connect waited for with poll(), then the
+	 * same bound on every send and receive (SO_SNDTIMEO/SO_RCVTIMEO),
+	 * so read_all_response() sees EAGAIN and the request fails. */
+	{
+		struct timeval tv;
+		struct pollfd pfd;
+		int flags = fcntl(fd, F_GETFL, 0), err = 0;
+		socklen_t elen = sizeof(err);
+
+		if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) {
+			close(fd);
+			return -1;
+		}
+		if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+			if (errno != EINPROGRESS) {
+				close(fd);
+				return -1;
+			}
+			pfd.fd = fd;
+			pfd.events = POLLOUT;
+			pfd.revents = 0;
+			if (poll(&pfd, 1, c->timeout_ms) != 1 ||
+			    getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &elen) != 0 || err != 0) {
+				close(fd);
+				return -1;
+			}
+		}
+		if (fcntl(fd, F_SETFL, flags) != 0) {
+			close(fd);
+			return -1;
+		}
+		tv.tv_sec = c->timeout_ms / 1000;
+		tv.tv_usec = (c->timeout_ms % 1000) * 1000;
+		if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) != 0 ||
+		    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv)) != 0) {
+			close(fd);
+			return -1;
+		}
 	}
 	return fd;
 }
@@ -296,10 +342,13 @@ int cix_client_request_with_auth(const struct cix_client *c, const char *method,
 {
 	int attempt;
 
-	for (attempt = 1; attempt <= CIX_CLIENT_MAX_ATTEMPTS; attempt++) {
+	/* A bounded request is one attempt: its timeout is the whole wait. */
+	int attempts = c->timeout_ms > 0 ? 1 : CIX_CLIENT_MAX_ATTEMPTS;
+
+	for (attempt = 1; attempt <= attempts; attempt++) {
 		if (do_one_request(c, method, path, token, body, out) == 0)
 			return 0;
-		if (attempt < CIX_CLIENT_MAX_ATTEMPTS)
+		if (attempt < attempts)
 			usleep(CIX_CLIENT_RETRY_DELAY_MS * 1000);
 	}
 	return -1;

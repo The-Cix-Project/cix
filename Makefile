@@ -606,7 +606,7 @@ $(BUILD)/test_daemon: test/test_daemon.c test/test_image_fixture.c test/test_dri
 $(BUILD)/daemon_child: test/daemon_child.c | $(BUILD)
 	$(CC) $(CFLAGS) $< -o $@
 
-$(BUILD)/cixctl: cli/src/main.c client/src/console.c client/src/shellwords.c $(CLIENT_SRCS) $(BUILD)/generated/cix_api.h $(BUILD)/version.h | $(BUILD)
+$(BUILD)/cixctl: cli/src/main.c client/src/console.c client/src/shellwords.c $(CLIENT_SRCS) $(BUILD)/generated/cix_api.h $(BUILD)/generated/cli_ops.h $(BUILD)/version.h | $(BUILD)
 	$(CC) $(CLIENT_CFLAGS) -I$(BUILD) cli/src/main.c client/src/console.c client/src/shellwords.c $(CLIENT_SRCS) -o $@
 
 $(BUILD)/test_cli: test/test_cli.c test/test_image_fixture.c test/test_drift.c $(CLIENT_SRCS) | $(BUILD)
@@ -963,6 +963,12 @@ $(BUILD)/generated/cix_api.h: docs/api/openapi.yaml $(BUILD)/apigen
 	@mkdir -p $(BUILD)/generated
 	$(BUILD)/apigen docs/api/openapi.yaml --emit-cli $@
 
+# ADR-0418 stage 1: the operations cixctl exposes, their command words
+# and each path parameter's value kind, consumed by cixctl's completion.
+$(BUILD)/generated/cli_ops.h: docs/api/openapi.yaml $(BUILD)/apigen
+	@mkdir -p $(BUILD)/generated
+	$(BUILD)/apigen docs/api/openapi.yaml --emit-cli-ops $@
+
 # The dashboard's API map (ADR-0218). Unlike the C headers this cannot
 # live under $(BUILD): the file is SERVED, so it has to be in the web
 # root the daemon and the cix recipe both read. The property that
@@ -1096,8 +1102,8 @@ $(BUILD)/test_srcresolve: test/test_srcresolve.c daemon/src/srcresolve.c daemon/
 $(BUILD)/test_elfcheck: test/test_elfcheck.c daemon/src/elfcheck.c $(BUILD)/cix-init | $(BUILD)
 	$(CC) $(CFLAGS) -Idaemon/include test/test_elfcheck.c daemon/src/elfcheck.c -o $@
 
-$(BUILD)/test_clitree: test/test_clitree.c cli/src/cmdtree.h | $(BUILD)
-	$(CC) $(CLIENT_CFLAGS) -Icli/src $< -o $@
+$(BUILD)/test_clitree: test/test_clitree.c cli/src/cmdtree.h $(BUILD)/generated/cli_ops.h | $(BUILD)
+	$(CC) $(CLIENT_CFLAGS) -Icli/src -I$(BUILD) $< -o $@
 
 $(BUILD)/test_web_tree: test/test_web_tree.c | $(BUILD)
 	$(CC) $(CFLAGS) test/test_web_tree.c -o $@

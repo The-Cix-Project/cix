@@ -20,6 +20,13 @@ struct cix_client {
 	 * this client-side header needing to depend on that daemon-only
 	 * one. Empty means "no session," identical to today's behavior. */
 	char token[64];
+	/* ADR-0418 decision 5: when positive, the request is one attempt
+	 * (no retry), and its connect, each send and each receive give up
+	 * after this many milliseconds. Completion sets it so an unreachable
+	 * or slow daemon means no candidates, never a terminal that hangs.
+	 * 0, what cix_client_init() leaves, retries and waits as long as
+	 * the request takes. */
+	int timeout_ms;
 };
 
 #define CIX_CONTENT_TYPE_MAX 64

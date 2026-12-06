@@ -61,6 +61,7 @@
 #include <string.h>
 
 #include "cmdtree.h"
+#include "generated/cli_ops.h"
 
 static char *g_src;
 static size_t g_src_len;
@@ -499,6 +500,59 @@ int main(void)
 			     "never match with a value, and the offset that reads the value is wrong "
 			     "the same way",
 			     len, flag, declared);
+	}
+
+	/*
+	 * 9 (ADR-0418 stage 1): the generated value kinds completion reads.
+	 * A kind's listing path fills its own parameters from the positionals
+	 * before this one, so it must carry exactly as many %s as there are
+	 * earlier parameters, or completion would fill it with the wrong
+	 * value or read past the typed words. The commands whose generated
+	 * words are already a command in this tree, and the parameters with
+	 * no listing to complete from, are reported as numbers: the work
+	 * ADR-0418 has left, visible rather than assumed.
+	 */
+	{
+		int k, p, cmds = 0, matched = 0, kinds = 0, unkinded = 0;
+
+		for (k = 0; k < CLI_OPS_COUNT; k++) {
+			const struct cli_node *level = CLI_TREE, *node = NULL;
+			char words[128], *w, *save = NULL;
+
+			cmds++;
+			snprintf(words, sizeof(words), "%s", CLI_OPS[k].words);
+			for (w = strtok_r(words, " ", &save); w != NULL; w = strtok_r(NULL, " ", &save)) {
+				node = NULL;
+				for (i = 0; level != NULL && level[i].name != NULL; i++)
+					if (strcmp(level[i].name, w) == 0)
+						node = &level[i];
+				if (node == NULL)
+					break;
+				level = node->subs;
+			}
+			if (w == NULL && node != NULL)
+				matched++;
+			for (p = 0; p < CLI_OPS[k].n_params; p++) {
+				const char *s = CLI_OPS[k].params[p].kind_path;
+				int holes = 0;
+
+				if (CLI_OPS[k].params[p].kind[0] == '\0') {
+					unkinded++;
+					continue;
+				}
+				kinds++;
+				for (; (s = strstr(s, "%s")) != NULL; s += 2)
+					holes++;
+				if (holes != p)
+					fail("%s: parameter %s lists from %s, which takes %d value(s) where %d "
+					     "come before it",
+					     CLI_OPS[k].op_id, CLI_OPS[k].params[p].name,
+					     CLI_OPS[k].params[p].kind_path, holes, p);
+			}
+		}
+		printf("  cli ops: %d generated commands, %d already in this tree; %d path "
+		       "parameters complete from a listing, %d have none to complete from\n",
+		       cmds, matched, kinds, unkinded);
 	}
 
 	free(g_src);

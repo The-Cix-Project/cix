@@ -6,6 +6,13 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### Tab completes names from the box, and never stops at a typed word (ADR-0418 stage 1)
+
+- **What changed:** in the cixctl shell (and `__complete`), a positional that is a path parameter completes from what the daemon lists: `container start d<Tab>` offers `dns-1 dns-2 dhcp-1 dhcp-2 dav`, measured against the box. Words already typed are stepped over instead of ending completion, so the flags after a name complete too.
+- **Generated, not hand-kept:** apigen emits `build/generated/cli_ops.h`, one row per CLI-exposed operation with its command words and each path parameter's value kind: the operationId of the GET that lists its collection, and that GET's path. A kind is an operationId because ADR-0418 moves paths and never renames operations. `x-cix-cli` gives an operation's words where the default rule does not, and apigen refuses one that repeats the default.
+- **Never hangs:** the HTTP client takes an optional `timeout_ms`. A bounded request is one attempt whose connect, sends and receives each give up after it. Completion uses 0.8 s and caches each list for 10 s. Measured: an unreachable host returns no candidates in 0.86 s, where the retrying client took 3.06 s.
+- **Left, and counted by `test_clitree`:** of the 354 CLI operations, 350 distinct generated commands, 199 of which already exist in today's tree. The rest are spelled differently today, often behind a dispatcher (`dhcp`, `pipeline`, `storage`), and converge in ADR-0418's move release. 22 path parameters have no list of their own. Flag values and composite values do not complete yet.
+
 ### Config apply changes every section but `daemon` through its own operations (ADR-0419 stage 1, part 2)
 
 - **What changed:** the registrations (`dns_servers`, `dhcp_servers`, `dhcp_relays`, `ldap_servers`, `ntp_servers`, `syslog_targets`), `sysctl`, `kernel_modules`, `disk_roles`, `trust_anchors`, `zswap`, `wireless`, `storage_quota` and `swap` now send each change as their section's own request, as part 1 did for nine others. An applied `sysctl` entry is now set in the kernel as well as saved, which is what `putSystemSysctl` does; before, an apply only saved it until the next boot.
