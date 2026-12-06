@@ -1066,6 +1066,31 @@ int main(void)
 		          r.status == 404,
 		      "clearing it again is 404, so a mistyped version cannot report success");
 		cix_response_free(&r);
+		/*
+		 * #756: clearing the mark runs the rolling pass at once, with no
+		 * package job ending, so the followers try 4.0 again now: it
+		 * crash-loops as before and goes back, marked again. Waited out
+		 * here so the 5.0 roll below starts from the good version.
+		 */
+		back = 0;
+		for (i = 0; i < 4 * ROLL_POLL_ATTEMPTS && !back; i++) {
+			back = fetch_bad_mark(&client, "rollsvc", "4.0-1", from, sizeof(from), to,
+			                      sizeof(to)) > 0 &&
+			       fetch_container_pid_version(&client, "rollctr-jitter", &pid, ver,
+			                                   sizeof(ver)) == 0 &&
+			       pid > 0 && strcmp(ver, good_version) == 0 &&
+			       fetch_container_pid_version(&client, "rollctr-p1", &pair_p1_pid, ver,
+			                                   sizeof(ver)) == 0 &&
+			       pair_p1_pid > 0 && strcmp(ver, good_version) == 0;
+			if (back) {
+				fetch_roll_held(&client, "rollctr-p2", held, sizeof(held));
+				back = held[0] == '\0';
+			}
+			if (!back)
+				usleep(200000);
+		}
+		CHECK(back, "the clear rolled the followers onto 4.0 again at once, and 4.0 went back "
+		            "and was marked again (#756)");
 
 		/* A healthy release rolls, and stays past the window. */
 		memset(&r, 0, sizeof(r));
