@@ -2466,6 +2466,7 @@ const CATEGORY_VIEWS = {
 	"dns-records": "view-dns-records",
 	"dns-servers": "view-dns-records",
 	"dns-forwarders": "view-dns-records",
+	"dns-cnames": "view-dns-records",
 	"ldap-servers": "view-ldap",
 	"ldap-groups": "view-identity",
 	"ldap-users": "view-identity",
@@ -8917,7 +8918,7 @@ function editDnsRecord(rec) {
 		title: "Edit DNS record " + rec.name,
 		submit: "Save",
 		args: [rec.name],
-		values: { ip: rec.ip },
+		values: { ip: rec.ip, ptr: !!rec.ptr }, /* #760 */
 		after: refreshDnsRecords,
 		failed: "Failed to update DNS record " + rec.name,
 	});
@@ -8933,6 +8934,7 @@ function renderDnsRecords(records) {
 	renderTable(document.getElementById("dns-records"), "DnsRecord", records, [
 		"name",
 		{ field: "ip", label: "IP" },
+		{ label: "PTR", text: (r) => (r.ptr ? "yes" : "") }, /* #760 */
 		{ label: "Owner", text: (r) => formatOwner(r.owner) },
 		{ label: "", actions: (r) => {
 			const edit = document.createElement("button");
@@ -8966,6 +8968,44 @@ async function removeDnsRecord(name) {
 		await refreshDnsRecords();
 	} catch (e) {
 		showStatus("Failed to remove DNS record " + name + ": " + e.message, true);
+	}
+}
+
+/* ---------- DNS Aliases (#760) ---------- */
+
+/* Generated (#592). An alias answers as its target; dnsmasq reads them
+ * only at start, so a change restarts the DNS servers one at a time. */
+function renderDnsCnames(cnames) {
+	renderTable(document.getElementById("dns-cnames"), "DnsCname", cnames, [
+		{ field: "name", label: "Alias" },
+		{ field: "target", label: "Target" },
+		{ label: "", actions: (c) => {
+			const rm = document.createElement("button");
+
+			rm.textContent = "Remove";
+			rm.className = "button-danger";
+			gateAction(rm, "deleteDnsCname");
+			rm.addEventListener("click", () => removeDnsCname(c.name));
+			return [rm];
+		} },
+	], { op: "listDnsCnames", what: "DNS aliases", empty: "No DNS aliases" });
+}
+
+async function refreshDnsCnames() {
+	const data = await apiRequest("GET", CIX_API.listDnsCnames());
+	cache.dnsCnames = data.cnames;
+	renderDnsCnames(cache.dnsCnames);
+}
+
+async function removeDnsCname(name) {
+	if (!confirm("Remove DNS alias \"" + name + "\"? The DNS servers restart, one at a time."))
+		return;
+	try {
+		await apiRequest("DELETE", CIX_API.deleteDnsCname(name));
+		clearStatus();
+		await refreshDnsCnames();
+	} catch (e) {
+		showStatus("Failed to remove DNS alias " + name + ": " + e.message, true);
 	}
 }
 
@@ -15528,9 +15568,10 @@ const VIEW_REFRESHERS = {
 	devices: [refreshDevices, refreshDeviceMaps, refreshModeswitchPolicy, refreshKmod,
 	          refreshKmodConfig, refreshKmodPolicy,
 	          refreshKmodScan],
-	"dns-records": [refreshDnsRecords, refreshDnsServers, refreshDnsForwarders],
-	"dns-servers": [refreshDnsRecords, refreshDnsServers, refreshDnsForwarders],
-	"dns-forwarders": [refreshDnsRecords, refreshDnsServers, refreshDnsForwarders],
+	"dns-records": [refreshDnsRecords, refreshDnsCnames, refreshDnsServers, refreshDnsForwarders],
+	"dns-servers": [refreshDnsRecords, refreshDnsCnames, refreshDnsServers, refreshDnsForwarders],
+	"dns-forwarders": [refreshDnsRecords, refreshDnsCnames, refreshDnsServers, refreshDnsForwarders],
+	"dns-cnames": [refreshDnsRecords, refreshDnsCnames, refreshDnsServers, refreshDnsForwarders],
 	"ldap-servers": [refreshLdapServers, refreshLdapConfig],
 	"ldap-groups": [refreshLdapGroups, refreshLdapUsers],
 	"ldap-users": [refreshLdapUsers, refreshLdapGroups],

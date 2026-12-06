@@ -428,12 +428,13 @@ int main(void)
 	 * 363 as of ADR-0396: POST /deployments/{name}/commit.
 	 * 364 as of ADR-0398: POST /devices/{id}/modeswitch.
 	 * 366 as of ADR-0398 release B: GET and PUT /system/modeswitch.
+	 * 369 as of #760: GET and POST /dns/cnames, DELETE /dns/cnames/{name}.
 	 */
 	status = run_apigen("docs/api/openapi.yaml", NULL, out, sizeof(out));
 	if (status != 0)
 		fail("apigen rejected the real spec: %.300s", out);
-	else if (atoi(out) != 366)
-		fail("apigen found %d operations in the real spec, expected 366 -- if the spec "
+	else if (atoi(out) != 369)
+		fail("apigen found %d operations in the real spec, expected 369 -- if the spec "
 		     "genuinely changed, update this number deliberately; a silently different "
 		     "count is how a lost route hides",
 		     atoi(out));
@@ -830,7 +831,7 @@ int main(void)
 	/*
 	 * ADR-0368: every operation says whether MCP clients may call it,
 	 * and only tool or none is a value. The real spec passing above is
-	 * the positive control: all 366 operations declare it.
+	 * the positive control: all 369 operations declare it.
 	 */
 	expect_refusal("an operation with no x-cix-mcp",
 	               VOCAB
@@ -1046,9 +1047,9 @@ int main(void)
 			}
 			fclose(f);
 			unlink(routes_path);
-			if (rows != 366 || with_permission != rows)
+			if (rows != 369 || with_permission != rows)
 				fail("the generated route table has %d rows and %d carry a permission; "
-				     "expected 366 and 366 (ADR-0317)",
+				     "expected 369 and 369 (ADR-0317)",
 				     rows, with_permission);
 		}
 	}
@@ -1126,13 +1127,13 @@ int main(void)
 		}
 		unlink(slots_path);
 		unlink(table_path);
-		if (count != 131 || defines != count || read_rows != count)
+		if (count != 132 || defines != count || read_rows != count)
 			fail("the events slots say %d reads, define %d EV_ constants and the table has "
-			     "%d read rows; all three should be 131 (ADR-0339)",
+			     "%d read rows; all three should be 132 (ADR-0339)",
 			     count, defines, read_rows);
-		if (change_count != 213 || change_rows != change_count)
+		if (change_count != 215 || change_rows != change_count)
 			fail("the events table declares %d changes and has %d change rows; both should "
-			     "be 213, one per non-GET operation (ADR-0339)",
+			     "be 215, one per non-GET operation (ADR-0339)",
 			     change_count, change_rows);
 		if (stream_count != 7 || stream_rows != stream_count)
 			fail("the events table declares %d subscribable reads and has %d stream rows; "
@@ -1237,10 +1238,10 @@ int main(void)
 			fclose(f);
 			unlink(hdr_path);
 		}
-		if (defines != 366)
-			fail("CLI header has %d path defines, expected one per operation (366)", defines);
-		if (methods != 366)
-			fail("CLI header has %d method defines, expected one per operation (366)", methods);
+		if (defines != 369)
+			fail("CLI header has %d path defines, expected one per operation (369)", defines);
+		if (methods != 369)
+			fail("CLI header has %d method defines, expected one per operation (369)", methods);
 		if (braces != 0)
 			fail("%d CLI path define(s) still contain '{' -- a parameter was not converted "
 			     "to %%s and would put a literal brace in the URL",
@@ -1567,8 +1568,8 @@ int main(void)
 			fclose(f);
 			unlink(js_path);
 		}
-		if (shapes != 366)
-			fail("web api.js has %d _SHAPE entries, expected one per operation (366)",
+		if (shapes != 369)
+			fail("web api.js has %d _SHAPE entries, expected one per operation (369)",
 			     shapes);
 		if (!saw_fields)
 			fail("web api.js has no FIELDS table -- the renderers have nothing to render "

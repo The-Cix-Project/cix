@@ -167,6 +167,7 @@
 					<button type="button" class="menu-submenu-toggle" aria-haspopup="true" aria-expanded="false">DNS</button>
 					<ul class="menu-submenu-menu" hidden>
 						<li><button type="button" data-modal="generated-form" data-op="createDnsRecord" data-title="Create DNS record" data-submit="Create">New Record</button></li>
+						<li><button type="button" data-modal="generated-form" data-op="createDnsCname" data-title="Create DNS alias" data-submit="Create">New Alias</button></li>
 						<li><button type="button" data-modal="generated-form" data-op="createDnsServer" data-title="Register DNS server" data-submit="Register">Register Server</button></li>
 					</ul>
 				</li>
@@ -1433,6 +1434,7 @@
 		<section class="view" id="view-dns-records" hidden>
 			<div class="tab-bar">
 				<button type="button" class="tab-button active" data-tab="dns-records">Records</button>
+				<button type="button" class="tab-button" data-tab="dns-cnames">Aliases</button>
 				<button type="button" class="tab-button" data-tab="dns-servers">Servers</button>
 				<button type="button" class="tab-button" data-tab="dns-forwarders">Forwarders</button>
 			</div>
@@ -1441,7 +1443,22 @@
 				<h2>DNS Records</h2>
 				<table id="dns-records">
 					<tbody id="dns-records-body">
-						<tr><td colspan="4" class="empty">Reading&hellip;</td></tr>
+						<tr><td colspan="5" class="empty">Reading&hellip;</td></tr>
+					</tbody>
+				</table>
+			</div>
+		</div>
+			<div class="tab-panel" data-tab="dns-cnames" hidden>
+			<div class="view-list">
+				<h2>DNS Aliases</h2>
+				<p class="hint">
+					Each alias answers as its target (a CNAME record). The registered DNS
+					servers read aliases only when they start, so adding or removing one
+					restarts them, one member of a pair at a time.
+				</p>
+				<table id="dns-cnames">
+					<tbody id="dns-cnames-body">
+						<tr><td colspan="3" class="empty">Reading&hellip;</td></tr>
 					</tbody>
 				</table>
 			</div>
