@@ -18058,6 +18058,14 @@ static int chain_pending_add(int chain_idx, struct pkg_entry *e, int is_upgrade,
 		    (size_t)snprintf(produced, sizeof(produced), "%s/%s", p->tree, rel) <
 		            sizeof(produced))
 			pkg_cache_save_from_file(e->name, e->version, e->artifact_format, produced);
+		/*
+		 * And the same build's other outputs (ADR-0367), as an installed
+		 * member's are, so a later member of this chain that is one of
+		 * them is a cache hit. Measured on the site box (2026-12-06,
+		 * 0.2.57-761): cix-root's cixctl waited set aside while cixd, its
+		 * sibling, rebuilt the whole cix recipe for want of this.
+		 */
+		cache_sibling_outputs(p->tree, e);
 	}
 	g_chains[chain_idx].pending_count = k + 1;
 	logstore_write("cixd", "info",

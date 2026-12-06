@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A set-aside package caches its build's other outputs (ADR-0416 follow-up)
+
+- **Before (0.2.57-758 to -761):** a package set aside for the rest of its install cached only its own artifact, not the other outputs of the same build. So a later member of the chain that was one of them rebuilt the whole recipe: each cix release built the cix recipe twice in `cix-root`, once for `cixctl` and once for `cixd`, about 20 minutes more per release.
+- **Now:** set-aside caches and queues the build's other outputs too, as an installed package's are, so the sibling installs from the cache.
+
 ### A factory reset wipes the state an installed host really keeps (#699)
 
 - **Before:** on an installed host the state directory is `/config/state` (ADR-0232), but a factory reset removed `<data-dir>/state`, a directory that does not exist there. So networks, routes, users, DNS, DHCP and LDAP registrations, issued certificates, schedules and package sources all survived the reset; the owner found the network segments still in place after one.

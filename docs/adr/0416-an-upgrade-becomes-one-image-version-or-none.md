@@ -26,7 +26,7 @@ A member cannot simply be built before its predecessors are installed, because a
   - A member that builds (or is a cache hit) is set aside whole: its build tree, the btrfs snapshot its build container ran in, is renamed beside the slot's in one step, so its install tree (the extracted artifact the install would merge) travels with it. The slot's next reset finds nothing to discard and takes a fresh snapshot.
   - Its row stays in flight, at the install stage, and the log says it waits for the rest of its install. It is not INSTALLED and the image is not touched.
   - The build container is then reset for the next member, as today.
-  - Its artifact goes into the local cache when it is set aside, so a member built from source is a cache hit for the next attempt even when the chain fails. It is published only when the production installs it.
+  - Its artifact goes into the local cache when it is set aside, so a member built from source is a cache hit for the next attempt even when the chain fails; it is published only when the production installs it. The same build's other outputs (ADR-0367) are cached and queued for publishing at set-aside, as an installed member's are, so a later member of the chain that is one of them is a cache hit (measured missing on the site box in 0.2.57-761, where cixd rebuilt the cix recipe its set-aside sibling cixctl had just built).
 - **A build may compose from its own chain's pending set.**
   - Resolving a declared tool or a tool's runtime dependency asks the installed set first, as today. Only a member of the same chain's pending set at the resolved version also counts.
   - Its files are copied from its pending tree instead of from an image.
