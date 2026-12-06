@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted by the owner on 2026-12-06. He decided the scope: *"every family + REST paths"*, plus completion *"regardless of number of arguments ... covers names and variables like a container name, or a user id"*. He chose the remaining questions the same day: the CLI is **generated** from the contract (decision 1), completion runs **in the cixctl shell only** (decision 6), and a nested name that would collide with a `{name}` collection is a **reserved word** (decision 4). Decision 3 (operation names stay) went unchallenged.
+Accepted by the owner on 2026-12-06, except the table in decision 4, which goes to him and to the site's engineer before any path moves. He decided the scope: *"every family + REST paths"*, plus completion *"regardless of number of arguments ... covers names and variables like a container name, or a user id"*. He chose the remaining questions the same day: the CLI is **generated** from the contract (decision 1), completion runs **in the cixctl shell only** (decision 6), and a nested name that would collide with a `{name}` collection is a **reserved word** (decision 4). Decision 3 (operation names stay) went unchallenged.
 
 ## Context
 
@@ -11,7 +11,7 @@ Accepted by the owner on 2026-12-06. He decided the scope: *"every family + REST
 - The CLI gets only path and method defines from it. Its command tree (`cli/src/cmdtree.h`), its parsers and its usage text in `cli/src/main.c` are written by hand, and `test_clitree` checks only that the two hand copies agree.
 - Measured the same day (#760): a new optional field reached the dashboard's generated form by itself. The CLI needed two parsers, two tree entries and three usage strings, and still failed a compile probe for a flag literal.
 
-**The names grew one feature at a time.** About 30 top-level commands, and about 60 of 249 API paths, carry a hyphenated name copied from the path segment beside them:
+**The names grew one feature at a time.** About 30 top-level commands, and 65 of 249 API paths, carry a hyphenated name copied from the path segment beside them:
 - `hostauth-config`, `hostauth-sessions`, `hostauth-permissions`;
 - `kmod-build`, `kmod-config`, `kmod-policy`, `kmod-scan`;
 - `boot-console`, `boot-manager`, `boot-next`;
@@ -29,33 +29,62 @@ ADR-0152 named `hostauth-sessions` flat *"since there's no other `hostauth` noun
    - Each operation gets a noun path and a verb (`x-cix-cli: {path, verb}` where the default does not fit).
    - Its parameters and request body become flags, with a value kind.
    - Generated: `cmdtree.h`, the usage text, the flag parsing and the JSON body.
-   - Hand-written: only presentation (the line formatters) and the few commands that are not one operation (`console`, `login`, `deployment commit --wait`).
+   - Hand-written: presentation (the line formatters) and commands that are not one operation (`console`, `login`, `deployment commit --wait`). Counted on 2026-12-06 by a text scan of `cli/src/main.c`: 50 of 332 `cmd_` functions make more than one request (dispatchers included, so an upper bound), 8 flags are `--wait` and 11 are `--file=`. Each is a hand-written body behind a generated parser, so its flags still come from the contract.
    - Staged: first the tree and its metadata are generated and the hand dispatch is gated against them; then the parsers are replaced family by family.
 
-2. **A resource family is one name, in the API and the CLI alike.** The rule a gate can decide:
-   - Where two or more resources share a leading word, or the word is itself a resource, they nest under it: `/system/hostauth/config`, `cixctl hostauth config show`.
-   - A single resource keeps its hyphenated name.
-   - A nested literal may never sit where the parent already takes a `{name}`: `/storage/{name}` already exists, so storage roles cannot become `/storage/roles`. Such a family takes its own plural noun instead (`/storage-roles` stays, `/schedule-actions` stays).
-   - `test_clitree` and `test_apigen` refuse a new split family.
+2. **A resource family is one name, in the API and the CLI alike.** The rule is mechanical, so a gate can apply it:
+   - Take a path's first hyphenated literal segment, and its leading word `w` (`hostauth` in `hostauth-config`).
+   - If at least two siblings under the same parent are `w`, `w` + `s`, or start with `w-`, the segment nests: `w-rest` becomes `<w or its sibling collection>/rest`. So `/system/hostauth-config` becomes `/system/hostauth/config`, and `/pkg/source-policy` becomes `/pkg/sources/policy`.
+   - Otherwise the hyphenated name stays (`/system/factory-reset`, `/system/release-key`).
+   - Grouping is by the leading word only. A trailing word (`*-storage`, `*-key`) never groups, because the rule must reproduce the table with no judgement.
+   - Where the parent also takes a `{name}`, the nested word becomes a **reserved name** of that collection, refused at creation (the owner's choice).
+   - `test_apigen` applies the rule to the whole contract and refuses a path it would move, so no new split family can be added. `test_clitree` does the same for the generated CLI.
 
-3. **Operation names stay as they are** (owner to accept). They are the MCP tool names the site's agents call, and the host-auth guards match on one (`putHostauthConfig`, ADR-0411/0412). So the move changes paths and commands, not tool names.
+3. **Operation names stay as they are** (the owner did not object; confirmed with the site's engineer before the release). They are the MCP tool names the site's agents call, and the host-auth guards match on one (`putHostauthConfig`, ADR-0411/0412). So the move changes paths and commands, not tool names.
 
-4. **The table** (draft, accepted with this ADR, then nothing moves without it):
+4. **The table.** Produced by applying rule 2 to the 249 paths in the contract on 2026-12-06: 65 paths have a hyphenated segment, 31 move and 34 stay. It is checked against the contract again at implementation, and nothing moves that the rule does not move.
 
-   | Today | Becomes |
-   |---|---|
-   | `/system/hostauth-config` | `/system/hostauth/config` |
-   | `/system/kmod-build`, `-config`, `-config/{name}`, `-policy`, `-scan` | `/system/kmod/build`, `/config`, `/config/{name}`, `/policy`, `/scan` |
-   | `/system/boot-console`, `-manager`, `-next` | `/system/boot/console`, `/manager`, `/next` |
-   | `/system/data-storage`, `log-storage`, `rebuildable-storage` (each with `/migrate`) | `/system/storage/data`, `/log`, `/rebuildable` (each with `/migrate`) |
-   | `/system/release-key`, `catalogue-key`, `signing-keys` | `/system/keys/release`, `/catalogue`, `/signing` |
-   | `/system/kernel-policy`, `/refresh` | `/system/kernel/policy`, `/refresh` |
-   | `/system/backup-config`, `/status`, `/snapshot-now` | `/system/backup/config`, `/status`, `/snapshot-now` (beside `/system/backup`) |
-   | `/pkg/source-catalogue`, `source-ownership`, `source-policy` | `/pkg/sources/catalogue`, `/ownership`, `/policy`, beside `/pkg/sources` (whose names are `{name}`, so these must not collide; resolved by a reserved-name check) |
-   | `/pkg/recipe-commit`, `recipe-revise` | `/pkg/recipes/commit`, `/revise` (same check) |
-   | CLI `hostauth-*`, `kmod-*`, `boot-*`, `storage-role`, `*-key`, `pkg-build-config`, … | `cixctl <family> <member> <verb>`, generated from the table above |
+   **Moves:**
 
-   The rows marked "same check" nest, by the owner's choice: `catalogue`, `ownership`, `policy`, `commit` and `revise` become reserved names, so a source or recipe with one of those names is refused at creation, and `apigen` refuses a nested literal that a sibling `{name}` path could also match unless the word is in that collection's reserved list.
+   | Today | Becomes | Reserved name |
+   |---|---|---|
+   | `/pkg/build-logs` | `/pkg/build/logs` | |
+   | `/pkg/build-logs/{file}` | `/pkg/build/logs/{file}` | |
+   | `/pkg/cache-config` | `/pkg/cache/config` | |
+   | `/pkg/install-queue` | `/pkg/install/queue` | |
+   | `/pkg/install-queue/{image}/{name}` | `/pkg/install/queue/{image}/{name}` | |
+   | `/pkg/recipe-commit` | `/pkg/recipes/commit` | commit |
+   | `/pkg/recipe-revise` | `/pkg/recipes/revise` | revise |
+   | `/pkg/source-catalogue` | `/pkg/sources/catalogue` | catalogue |
+   | `/pkg/source-ownership` | `/pkg/sources/ownership` | ownership |
+   | `/pkg/source-policy` | `/pkg/sources/policy` | policy |
+   | `/schedule-actions` | `/schedules/actions` | actions |
+   | `/storage-roles` | `/storage/roles` | roles |
+   | `/storage-roles/{name}` | `/storage/roles/{name}` | roles |
+   | `/storage/{name}/partition-table` | `/storage/{name}/partitions/table` | table |
+   | `/system/backup-config` | `/system/backup/config` | |
+   | `/system/backup-config/snapshot-now` | `/system/backup/config/snapshot-now` | |
+   | `/system/backup-config/status` | `/system/backup/config/status` | |
+   | `/system/boot-console` | `/system/boot/console` | |
+   | `/system/boot-manager` | `/system/boot/manager` | |
+   | `/system/boot-next` | `/system/boot/next` | |
+   | `/system/data-dir` | `/system/data/dir` | |
+   | `/system/data-storage` | `/system/data/storage` | |
+   | `/system/data-storage/migrate` | `/system/data/storage/migrate` | |
+   | `/system/hostauth-config` | `/system/hostauth/config` | |
+   | `/system/kmod-build` | `/system/kmod/build` | build |
+   | `/system/kmod-config` | `/system/kmod/config` | config |
+   | `/system/kmod-config/{name}` | `/system/kmod/config/{name}` | config |
+   | `/system/kmod-policy` | `/system/kmod/policy` | policy |
+   | `/system/kmod-scan` | `/system/kmod/scan` | scan |
+   | `/system/log-storage` | `/system/logs/storage` | |
+   | `/system/log-storage/migrate` | `/system/logs/storage/migrate` | |
+
+   Reserved names, checked on the box the same day and used by nothing: `commit` and `revise` (recipes), `catalogue`, `ownership` and `policy` (sources), `actions` (schedules), `roles` (disks, which are kernel names anyway), and `build`, `config`, `policy` and `scan` (kernel modules). `table` is reserved beside `/storage/{name}/partitions/{partition_name}`, whose names are kernel partition names (`sda1`), so no partition can be called that.
+
+   **Stay** (no sibling shares the leading word): `/images/{name}/apply-recipe`, `/ldap/users/{name}/app-passwords` (and `/{app}`), `/pkg/bad-versions` (and its child), `/pkg/trusted-origins`, `/pkg/update-all`, `/pkg/{name}/source-policy`, `/pkg/{name}/upstream-keys` (and `/{fingerprint}`), `/storage/{name}/free-space`, `/system/catalogue-key`, `/system/control-plane-reservation`, `/system/daemon-config`, `/system/factory-reset`, `/system/kernel-policy` (and `/refresh`), `/system/management-address`, `/system/pipeline-config`, `/system/pkg-build-config`, `/system/rebuildable-storage` (and `/migrate`), `/system/release-key`, `/system/rolling-config`, `/system/server-health` (and its child), `/system/signing-keys`, `/system/tls-throttle` (and `/status`), `/system/trust-anchors` (and `/{fingerprint}`), `/system/volume-backup-config`, `/whoami/app-passwords` (and `/{app}`).
+
+   The CLI follows the same table: `cixctl hostauth config`, `cixctl kmod build`, `cixctl boot next`, `cixctl schedules actions`, and so on, generated from it.
 
 5. **Completion works at every position.**
    - Already-typed words are consumed by the same generated grammar the parser uses, never stopped at.

@@ -733,18 +733,19 @@ Stated by the owner on 2026-09-26, in these words: *"we should never ever have a
 **cixctl's command tree, flags, usage and completion are generated from `openapi.yaml`, like the dashboard's forms; a family of resources is one name in the API and the CLI** -- [ADR-0418](docs/adr/0418-the-cli-is-derived-from-the-contract-and-a-resource-family-is-one-name.md), the owner on 2026-12-06 (*"every family + REST paths"*, "Generate it").
 
 - **Never hand-write a new command, flag or usage string** once its family is generated; change the contract.
-- **Never add a split family** (`x-config` beside `x-sessions`): nest it (`/system/hostauth/config`, `cixctl hostauth config`). A single hyphenated resource (`factory-reset`) is fine. A nested word that a sibling `{name}` could match is a reserved name of that collection.
+- **Never add a split family.** ADR-0418 rule 2 is mechanical: a hyphenated segment whose leading word two or more siblings share nests under it (`/system/hostauth/config`, `cixctl hostauth config`), a lone one stays (`factory-reset`), and a nested word beside a `{name}` is a reserved name of that collection. `test_apigen` applies the rule to the whole contract.
 - **Operation names never change for a path move**: they are the MCP tool names, and the host-auth guards match on one.
 - **Completion works at every position, in the cixctl shell only**, completes names from a short-lived cache with a short timeout, never logs in, never hangs, never completes a secret.
 - **No aliases**: an old path or command stops at the release, and the site's engineer gets the table first.
 
-## The host configuration round-trips, and a site declares it in git
+## The host configuration round-trips
 
-**Every section of `GET /v1/config` round-trips through apply, or is declared state; the `running-config` text is an input; a site keeps the document in its own repository** -- [ADR-0419](docs/adr/0419-the-host-configuration-round-trips-and-a-site-declares-it-in-git.md), the owner on 2026-12-06, who chose "fix" over removing or parking apply.
+**Every section of `GET /v1/config` round-trips through apply, or is declared state; the `running-config` text is an input; apply runs as each section's own operation** -- [ADR-0419](docs/adr/0419-the-host-configuration-round-trips.md), the owner on 2026-12-06, who chose "fix" over removing or parking apply.
 
 - **No section is "manual".** A new section declares its kind (declared or state), and `test_config_roundtrip` gates it.
 - **The text grammar is generated from the schema**, never hand-kept in a renderer and a parser.
-- **The document in the site repository is the one declaration** of what it covers (the carrier for #758). Never add a second declarative route for a section it declares.
+- **Apply never calls a setter directly.** Each change is its section's own operation, run through `api_run()` under `request_authz()` and `caller_guards_refuse()` (#783: the `ldap_groups` reconciler skipped every identity guard). A secret is never in the document; absent means unchanged.
+- **Packages, images, image and container recipes, and containers are state here**: they have their own git-first declarations. Whether the site repository holds this document is still the owner's to decide.
 
 ## One way to make an image
 

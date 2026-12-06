@@ -1,8 +1,8 @@
-# 0419 — The host configuration round-trips, and a site declares it in git
+# 0419 — The host configuration round-trips
 
 ## Status
 
-Accepted by the owner on 2026-12-06, who said of the Cisco-style configuration *"it's not coherent, and not usable that way, we either remove it, park it, or fix it"* and chose **fix** over removing or parking apply. It supersedes [ADR-0292](0292-configuration-applies-section-by-section.md) and amends [ADR-0206](0206-configuration-as-a-first-class-document.md), whose text was "deliberately not a contract". It is decided beside [ADR-0418](0418-the-cli-is-derived-from-the-contract-and-a-resource-family-is-one-name.md), because both shape one surface across the API, the CLI, the dashboard and the MCP tools.
+Accepted by the owner on 2026-12-06 for decisions 1, 2, 4 and 5; decision 3 is open. The owner said of the Cisco-style configuration *"it's not coherent, and not usable that way, we either remove it, park it, or fix it"* and chose **fix** over removing or parking apply. It supersedes [ADR-0292](0292-configuration-applies-section-by-section.md) and amends [ADR-0206](0206-configuration-as-a-first-class-document.md), whose text was "deliberately not a contract". It is decided beside [ADR-0418](0418-the-cli-is-derived-from-the-contract-and-a-resource-family-is-one-name.md), because both shape one surface across the API, the CLI, the dashboard and the MCP tools.
 
 ## Context
 
@@ -36,11 +36,17 @@ Accepted by the owner on 2026-12-06, who said of the Cisco-style configuration *
    - **declared**: applied, replace or reconcile;
    - **state**: reported and never applied, marked as such in the schema and named in the rendering, so a reader knows it is not configuration (packages, images, PKI certificates, a container's runtime fields).
 
-   The 11 sections reported today but not applied (volumes, routes, networks, dhcp, pki, ldap_users, packages, images, image_recipes, container_recipes, containers) are each decided one way or the other, with its reason, in the schema. Nothing is "manual".
+   The 11 sections reported today but not applied are each decided, with the reason recorded in the schema, so nothing is "manual":
+   - **State by rule:** packages, images, image_recipes, container_recipes and containers. Each already has its own git-first declaration (recipes in a source, deployments in the site repository, ADR-0396), and declaring them here would be the parallel.
+   - **Decided one at a time:** volumes, routes, networks, dhcp, pki and ldap_users.
+
+   **A secret is never in the document.** Source tokens, bind passwords and password hashes are already omitted by every read. A secret field is exported as absent, and an apply that leaves it absent leaves the stored secret unchanged. The round trip is therefore defined over everything except secret fields, and the schema marks which fields are secret.
+
+   **Apply runs each change as the section's own operation.** Every created, changed or removed element is the request its section's endpoint would take, run through `api_run()` under `request_authz()` and `caller_guards_refuse()`, the same route the MCP gateway takes. No applier calls a setter directly. Measured the same day: the `ldap_groups` reconciler calls `ldap_group_delete()` directly, skipping the last-grantor refusal and ADR-0370/0411/0413 (#783). Stage 1 fixes that.
 
 2. **The text is an input.** `show running-config` renders a grammar `config apply` parses back, so a pasted rendering applies. The grammar is generated from the same schema as the document (ADR-0206's vocabulary), so a new field needs no hand edit to render or to parse. JSON stays the machine form, and both forms carry the same content.
 
-3. **One source: the site repository holds the document.** A site declares its host configuration as this document in its own repository (ADR-0396), git-first, like a deployment. Applying the committed version is how the box changes. A change made on the box writes back, the same way `deployment commit` does. That makes this document the carrier #758 asks for (DHCP and DNS declared in git), not a third route beside it. Drift between the committed document and the box is reported (#749).
+3. **Open, for the owner and the site's engineer: does the site repository hold the document?** The option the owner chose was described as keeping a second declarative system beside the site repository. Putting the document into the site repository instead, git-first with write-back like `deployment commit`, would make it the carrier #758 asks for (DHCP and DNS in git) rather than a third route. That is a further decision, and it changes the site's own repository, so it is not taken here. Stages 1 to 4 do not depend on it.
 
 4. **Every section is tested.** A `test_config_roundtrip` gate:
    - populates a test daemon through the ordinary endpoints;
@@ -58,11 +64,11 @@ Accepted by the owner on 2026-12-06, who said of the Cisco-style configuration *
 - An operator can read the whole host, paste it, keep it in git, and apply it, with one meaning everywhere.
 - A site rebuilt from its repository needs no hand steps for anything the document declares.
 - **Cost, priced before starting (owner to accept the order):** the grammar and parser, the decision and applier for each of the 11 sections, the write-back, and the gate. Several releases, staged as:
-  1. the round-trip gate over today's 26 applied sections, fixing what it finds;
-  2. the kinds in the schema;
+  1. apply through each section's own operation (#783), and the round-trip gate over today's 26 applied sections, fixing what it finds (no test applies a document today: nothing in `test/` names `applyConfig`, `diffConfig` or their paths);
+  2. the kinds and secret fields in the schema;
   3. the text grammar;
-  4. the new appliers;
-  5. the site-repository source.
+  4. the appliers for the sections decided declared;
+  5. the site-repository source, if decision 3 is taken.
 
 ## Alternatives considered
 

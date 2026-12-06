@@ -2,7 +2,7 @@
 
 ## Status
 
-Superseded by [ADR-0419](0419-the-host-configuration-round-trips-and-a-site-declares-it-in-git.md) (2026-12-06): every section round-trips or is declared state, and nothing is "manual". Accepted before that. Builds parts 2 and 3 of [ADR-0206](0206-configuration-as-a-first-class-document.md) (`POST /v1/config` and the diff), partially — the half that can be built honestly today — and records why the other half is a separate problem rather than remaining work of the same kind.
+Superseded by [ADR-0419](0419-the-host-configuration-round-trips.md) (2026-12-06): every section round-trips or is declared state, and nothing is "manual". Accepted before that. Builds parts 2 and 3 of [ADR-0206](0206-configuration-as-a-first-class-document.md) (`POST /v1/config` and the diff), partially — the half that can be built honestly today — and records why the other half is a separate problem rather than remaining work of the same kind.
 
 ## Context
 
