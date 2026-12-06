@@ -3333,7 +3333,7 @@ POST /v1/system/factory-reset   {"confirm": "<this install's instance name>"}
 
 The most destructive endpoint here. It destroys every container and its storage, every image and all its versions, every network/route/DNS/PKI/LDAP/NTP/syslog registration, all package state, recipes, build cache and artifacts, the log store, and **every volume along with all data in it**. Volumes are the one category that is genuinely irreplaceable workload data rather than regenerable platform state — and a just-installed box has none, so a reset that kept them would not be a reset.
 
-It keeps the installed OS itself (both root slots, the kernel, the ESP, the install-time config), so the box returns to how `cix-install` left it rather than to nothing. Disks that carried a role are **forgotten, not reformatted** — the filesystems on them are untouched.
+It keeps the installed OS itself (both root slots, the kernel, the ESP, the install-time config), so the box returns to how `cix-install` left it rather than to nothing. Disks that carried a role are **forgotten, not reformatted** — the filesystems on them are untouched. It also keeps the site CA (keys, certificates and serial counters) and the box's signing keys, as a reinstall does (#415), so machines that trust the CA keep trusting the box; issued certificates go (#699).
 
 `confirm` is this install's own instance name, not a boolean. A boolean can be sent by a client that misunderstood the call; a name can only be sent by something that looked it up first.
 

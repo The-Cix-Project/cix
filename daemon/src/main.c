@@ -3752,9 +3752,11 @@ static void factory_reset_sentinel_path(char *out, size_t out_size)
  * startup only, before boot_subsystem_init() reads anything.
  *
  * What is deliberately NOT touched: the OS itself. The two root slots,
- * the kernel, the ESP and the install-time config partition all live
- * outside this base directory, so a reset returns the box to how
- * cix-install left it rather than to nothing.
+ * the kernel, the ESP and the installer's net.conf on the config
+ * partition are outside what is wiped, so a reset returns the box to how
+ * cix-install left it rather than to nothing. The config partition's
+ * state directory IS wiped (#699), except the site CA and the signing
+ * keys a reinstall also keeps (factory_reset_state_dir(), below).
  *
  * What IS destroyed, and worth naming because it is the part that
  * cannot be undone: volumes and everything in them. A just-installed
@@ -3762,11 +3764,75 @@ static void factory_reset_sentinel_path(char *out, size_t out_size)
  * but this is the one category here that is genuinely irreplaceable
  * workload data rather than regenerable platform state.
  */
+/*
+ * #699: what a factory reset keeps of STATE_DIR -- the owner's choice of
+ * 2026-12-06, matching what a reinstall keeps (#415): the site CA, so
+ * every machine that trusts it keeps trusting the box (its keys,
+ * certificates and serial counters, so no serial is issued twice), and
+ * the box's signing keys. Plus the previous cixd's last-fatal note,
+ * which the next start reports. Issued certificates and every other
+ * piece of state go. Relative to STATE_DIR.
+ */
+static const char *const g_factory_reset_keep[] = {
+	"pki/ca.key", "pki/ca.crt", "pki/ca.srl",
+	"pki/intermediate.key", "pki/intermediate.crt", "pki/intermediate.srl",
+	"keys", "last-fatal",
+};
+
+/*
+ * #699: wipes STATE_DIR by its real path, keeping g_factory_reset_keep.
+ * STATE_DIR is CONFIG_DIR/state on an installed host (ADR-0232), not
+ * g_base_dir/state, so the reset used to remove a directory that did not
+ * exist and keep networks, users, PKI, schedules and every registration.
+ * The kept paths are renamed into a sibling on the same filesystem, the
+ * tree is removed, and the sibling takes its place.
+ */
+static void factory_reset_state_dir(void)
+{
+	char keep_root[PATH_MAX];
+	size_t i;
+
+	snprintf(keep_root, sizeof(keep_root), "%s.factory-reset-keep", STATE_DIR);
+	persist_remove_tree(keep_root);
+	if (persist_mkdir_p(keep_root) != 0) {
+		fprintf(stderr, "factory reset: cannot create %s (%s) -- %s is left as it is\n",
+		        keep_root, strerror(errno), STATE_DIR);
+		return;
+	}
+	for (i = 0; i < sizeof(g_factory_reset_keep) / sizeof(g_factory_reset_keep[0]); i++) {
+		char from[PATH_MAX], to[PATH_MAX], parent[PATH_MAX];
+		char *slash;
+		struct stat st;
+
+		snprintf(from, sizeof(from), "%s/%s", STATE_DIR, g_factory_reset_keep[i]);
+		if (lstat(from, &st) != 0)
+			continue;
+		snprintf(to, sizeof(to), "%s/%s", keep_root, g_factory_reset_keep[i]);
+		snprintf(parent, sizeof(parent), "%s", to);
+		slash = strrchr(parent, '/');
+		if (slash != NULL) {
+			*slash = '\0';
+			persist_mkdir_p(parent);
+		}
+		if (rename(from, to) != 0) {
+			fprintf(stderr, "factory reset: cannot keep %s (%s) -- %s is left as it is\n",
+			        from, strerror(errno), STATE_DIR);
+			return;
+		}
+	}
+	persist_remove_tree(STATE_DIR);
+	if (rename(keep_root, STATE_DIR) != 0)
+		fprintf(stderr, "factory reset: the kept CA and keys are in %s, not %s: %s\n",
+		        keep_root, STATE_DIR, strerror(errno));
+	fprintf(stderr, "factory reset: removed %s, keeping the site CA and signing keys\n",
+	        STATE_DIR);
+}
+
 static void factory_reset_apply_if_pending(void)
 {
 	char sentinel[PATH_MAX];
 	struct stat st;
-	const char *trees[] = { "state", "containers", "rebuildable", "logs", "volumes" };
+	const char *trees[] = { "containers", "rebuildable", "logs", "volumes" };
 	size_t i;
 
 	factory_reset_sentinel_path(sentinel, sizeof(sentinel));
@@ -3774,6 +3840,7 @@ static void factory_reset_apply_if_pending(void)
 		return;
 
 	fprintf(stderr, "factory reset: wiping all operator state back to first-boot defaults\n");
+	factory_reset_state_dir();
 	for (i = 0; i < sizeof(trees) / sizeof(trees[0]); i++) {
 		char path[PATH_MAX];
 

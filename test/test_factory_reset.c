@@ -84,6 +84,7 @@ int main(void)
 {
 	struct cix_client client;
 	struct cix_response r;
+	char ca_serial[128] = ""; /* #699 */
 	pid_t pid;
 	int i;
 
@@ -114,6 +115,28 @@ int main(void)
 	check(cix_client_request(&client, "POST", "/v1/images", "{\"name\":\"frimg\"}", &r) == 0 &&
 	          r.status == 201,
 	      "an image exists before the reset");
+	cix_response_free(&r);
+	/* #699: a CA and an ordinary piece of state, before the reset. The
+	 * reset keeps the site CA (a reinstall does too, #415) and wipes the
+	 * rest of the state directory. */
+	memset(&r, 0, sizeof(r));
+	check(cix_client_request(&client, "POST", "/v1/pki/ca",
+	                         "{\"common_name\":\"Reset Test CA\"}", &r) == 0 &&
+	          r.status == 201,
+	      "a CA exists before the reset");
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "GET", "/v1/pki/ca", NULL, &r) == 0 && r.status == 200 &&
+	    json_as_string(json_object_get(r.json, "serial")) != NULL)
+		snprintf(ca_serial, sizeof(ca_serial), "%s",
+		         json_as_string(json_object_get(r.json, "serial")));
+	cix_response_free(&r);
+	check(ca_serial[0] != '\0', "the CA's serial is readable before the reset");
+	memset(&r, 0, sizeof(r));
+	check(cix_client_request(&client, "POST", "/v1/dns/records",
+	                         "{\"name\":\"reset.test\",\"ip\":\"10.7.7.7\"}", &r) == 0 &&
+	          r.status == 201,
+	      "a DNS record exists before the reset");
 	cix_response_free(&r);
 
 	/*
@@ -210,6 +233,20 @@ int main(void)
 	check(cix_client_request(&client, "POST", "/v1/volumes", "{\"name\":\"afterreset\"}", &r) == 0 &&
 	          r.status == 201,
 	      "the box works normally after a reset");
+	cix_response_free(&r);
+
+	/* #699: the state directory is wiped by its real path, keeping the
+	 * site CA. */
+	memset(&r, 0, sizeof(r));
+	check(cix_client_request(&client, "GET", "/v1/dns/records/reset.test", NULL, &r) == 0 &&
+	          r.status == 404,
+	      "the DNS record is gone after the reset -- the state directory was wiped");
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	check(cix_client_request(&client, "GET", "/v1/pki/ca", NULL, &r) == 0 && r.status == 200 &&
+	          json_as_string(json_object_get(r.json, "serial")) != NULL &&
+	          strcmp(json_as_string(json_object_get(r.json, "serial")), ca_serial) == 0,
+	      "the site CA survives the reset, the same one (#699)");
 	cix_response_free(&r);
 
 	check(test_assert_no_drift(&client, NULL) == 0,

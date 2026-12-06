@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A factory reset wipes the state an installed host really keeps (#699)
+
+- **Before:** on an installed host the state directory is `/config/state` (ADR-0232), but a factory reset removed `<data-dir>/state`, a directory that does not exist there. So networks, routes, users, DNS, DHCP and LDAP registrations, issued certificates, schedules and package sources all survived the reset; the owner found the network segments still in place after one.
+- **Now:** the reset wipes the state directory by its real path. As the owner chose on 2026-12-06, it keeps what a reinstall keeps (#415): the site CA (root and intermediate keys, certificates and serial counters), so every machine that trusts it keeps trusting the box, and the box's signing keys. `test_factory_reset` checks that a DNS record is gone and the same CA is still there.
+
 ### A record can be its address's reverse-lookup name, and a name can be an alias (#760)
 
 - **Before:** the DNS servers answered an address's reverse lookup (PTR) with whichever of its records was created first, and nothing could choose otherwise. On the site box nine addresses carry a container's own name and an interface name added later, and the owner's rule is that the interface name answers.

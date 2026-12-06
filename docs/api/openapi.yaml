@@ -16438,6 +16438,12 @@ paths:
         a role are forgotten, NOT reformatted: the filesystems on them
         are untouched.
 
+        Keeps the site CA (root and intermediate keys, certificates and
+        serial counters) and the box's signing keys, as a reinstall does
+        (#415), so every machine that trusts the site CA keeps trusting
+        the box; issued certificates go. `POST /pki/reset` replaces
+        the CA when that is wanted (#699).
+
         The mechanism is a sentinel plus a reboot rather than an inline
         wipe, for two reasons that are both correctness. The daemon
         holds this state in memory and rewrites its files on any change,
