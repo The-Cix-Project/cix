@@ -6,6 +6,13 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### Config apply changes nine more sections through their own operations, and is tested end to end (ADR-0419 stage 1)
+
+- **What changed:** `site`, `resolver`, `time`, `backup`, `dns_forwarders`, `dns_records`, `package_policies`, `package_sources` and `package_repositories` no longer call setters. Each change is the request its section's endpoint takes (`putSystemSite`, `putSystemResolv`, `putSystemNtp`, `putBackupConfig`, `setDnsForwarders`, `createDnsRecord`/`updateDnsRecord`/`deleteDnsRecord`, `setPkgPolicy`/`clearPkgPolicy`, and the source and repository operations), run through `config_apply_run_op()` as #783 did for `ldap_groups` and `ldap`. **So an apply now needs each section's own permission, not only `config:write`.** A name that becomes a path segment is refused if it is not one segment.
+- **A bug the gate found before it ran:** `package_policies` read `pkgpolicy_kind_parse()`'s 0-on-success the wrong way round, so applying a document refused every valid policy and let an invalid one through to the setter. Nothing applied a document in any test until now.
+- **Test:** `test_config_roundtrip` (new, daemon gate) configures daemon A through the endpoints, applies those sections of its export into a fresh daemon B, and requires a diff of the same document against B to find nothing. A second apply drops a policy and a record and checks both are gone through their DELETE operations. Both daemons end with `test_assert_no_drift()`.
+- **#782 follow-up:** `test_hostauth` now also refuses PATCH where PUT is refused: a listed writer's app password adding a member to, renaming onto, or taking the gid of an admin group (ADR-0411), and another admin's session changing or renaming onto an owner's account (ADR-0412). A PATCH that sets a password is served after its hash and leaves `has_password` true through a later mail-only PATCH.
+
 ### A partial edit of an LDAP user or group is a PATCH (#782, ADR-0420)
 
 - **Before:** the only update was `PUT /v1/ldap/users/{name}`, which replaces the whole record, and `cixctl ldap user update --name=X --mail=Y` sent just the flags given. So a one-field update blanked the user's names, shell, home, secondary groups and SSH key; on 2026-12-06 it blanked the site engineer's account. `ldap group update` needed the gidnumber repeated just to rename.

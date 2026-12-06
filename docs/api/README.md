@@ -522,7 +522,12 @@ $ cixctl --host=... config apply --file=c.json --section=resolver
 `deleteLdapGroup` and `updateLdapConfig`, each asking its own permission
 of the caller and refusing what that endpoint refuses: an app password
 writing identities, a protected group, the last group granting
-`identity:write`. The other sections follow under
+`identity:write`. Since ADR-0419 stage 1, `site`, `resolver`, `time`,
+`backup`, `dns_forwarders`, `dns_records`, `package_policies`,
+`package_sources` and `package_repositories` do the same through their own
+operations (`putSystemSite`, `createDnsRecord`, `setPkgPolicy` and so on), so
+an apply needs each section's own permission, not only `config:write`. The
+other sections follow under
 [ADR-0419](../adr/0419-the-host-configuration-round-trips.md). Because an
 apply runs other operations itself, it is not an MCP tool; `getConfig` and
 `diffConfig` are.

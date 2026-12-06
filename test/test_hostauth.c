@@ -2404,6 +2404,10 @@ int main(void)
 								  "\"givenname\":\"Pat\",\"mail\":\"p@example.com\","
 								  "\"loginshell\":\"/usr/bin/bash\"}",
 								  201, "creating patchuser" },
+								/* A password parks on its hash (ADR-0340) and the
+								 * merge is rebuilt when the request is served again. */
+								{ "PATCH", "/v1/ldap/users/patchuser",
+								  "{\"password\":\"patchpassword123\"}", 200, "a password patch" },
 								{ "PATCH", "/v1/ldap/users/patchuser",
 								  "{\"mail\":\"q@example.com\"}", 200, "a one-field patch" },
 								{ "PATCH", "/v1/ldap/users/patchuser", "{\"uidnumber\":null}",
@@ -2414,6 +2418,7 @@ int main(void)
 								  "{\"name\":\"applypatched\"}", 200, "a group rename by patch" },
 							};
 							struct cix_response u;
+							const struct json_value *v;
 							size_t si;
 							const char *s;
 
@@ -2439,9 +2444,12 @@ int main(void)
 							    (s = json_as_string(json_object_get(u.json, "loginshell"))) == NULL ||
 							    strcmp(s, "/usr/bin/bash") != 0 ||
 							    (s = json_as_string(json_object_get(u.json, "mail"))) == NULL ||
-							    strcmp(s, "q@example.com") != 0) {
+							    strcmp(s, "q@example.com") != 0 ||
+							    (v = json_object_get(u.json, "has_password")) == NULL ||
+							    v->type != JSON_BOOL || !v->u.boolean) {
 								fprintf(stderr, "FAIL: ADR-0420 a one-field patch must change "
-								                "the mail and keep the given name and shell\n");
+								                "the mail and keep the given name, shell and "
+								                "password\n");
 								ok = 0;
 							}
 							cix_response_free(&u);
@@ -2634,6 +2642,31 @@ int main(void)
 										        st);
 										ok = 0;
 									}
+									/* ADR-0420: the same three by PATCH. The guards
+									 * match operations by name, so a PATCH missing
+									 * from them would pass all three. */
+									{
+										char pb[3][96];
+										static const char *const pp[3] = {
+											"/v1/ldap/users/plain_user", "/v1/ldap/groups/apppwgroup",
+											"/v1/ldap/groups/apppwgroup"
+										};
+										int pi;
+
+										snprintf(pb[0], sizeof(pb[0]), "{\"secondary_groups\":[%d]}", agid);
+										snprintf(pb[1], sizeof(pb[1]), "{\"name\":\"%s\"}", admin_group);
+										snprintf(pb[2], sizeof(pb[2]), "{\"gidnumber\":%d}", agid);
+										for (pi = 0; pi < 3; pi++) {
+											st = basic_request("PATCH", pp[pi], "root_admin", admin_secret, pb[pi],
+											                   body, sizeof(body));
+											if (st != 403) {
+												fprintf(stderr, "FAIL: ADR-0420 PATCH %s %s by an app password "
+												                "must be refused like PUT, expected 403, got %d\n",
+												        pp[pi], pb[pi], st);
+												ok = 0;
+											}
+										}
+									}
 									/* Permissions' own configuration. */
 									st = basic_request("PUT", "/v1/system/hostauth-config", "root_admin", admin_secret,
 									                   put_named, body, sizeof(body));
@@ -2752,6 +2785,31 @@ int main(void)
 												ok = 0;
 											}
 											cix_response_free(&r);
+											/* ADR-0420: by PATCH too, on the owner's account
+											 * and by renaming another account onto its name. */
+											{
+												static const char *const op_path[2] = {
+													"/v1/ldap/users/root_admin", "/v1/ldap/users/plain_user"
+												};
+												static const char *const op_body[2] = {
+													"{\"mail\":\"taken@example.com\"}", "{\"name\":\"root_admin\"}"
+												};
+												int oi;
+
+												for (oi = 0; oi < 2; oi++) {
+													memset(&r, 0, sizeof(r));
+													if (request_with_token(&client, "PATCH", op_path[oi], token2,
+													                       op_body[oi], &r) != 0 ||
+													    r.status != 403) {
+														fprintf(stderr, "FAIL: ADR-0420 PATCH %s %s by another admin "
+														                "must be refused (ADR-0412), expected 403, "
+														                "got %d\n",
+														        op_path[oi], op_body[oi], r.status);
+														ok = 0;
+													}
+													cix_response_free(&r);
+												}
+											}
 											memset(&r, 0, sizeof(r));
 											if (request_with_token(&client, "POST", "/v1/containers", token2,
 											                       "{\"name\":\"ownedsvc\",\"image\":\"base\"}", &r) != 0 ||

@@ -247,6 +247,92 @@ static int changed(const struct json_value *live, const struct json_value *sup, 
 	return !jsondiff_equal(json_object_get(live, field), json_object_get(sup, field));
 }
 
+/*
+ * ADR-0419 stage 1: a change is sent as its section's own operation,
+ * through config_apply_run_op(), never as a setter call. The body is the
+ * named fields of src that are present, copied as they are, so an
+ * applier states exactly what it sends and nothing rides along. A NULL
+ * fields sends no body (a DELETE).
+ */
+static int cfg_send_fields(const char *method, const char *path, const struct json_value *src,
+                           const char *fields, char *err, size_t errsz)
+{
+	struct json_writer w;
+	char key[64], *body;
+	const char *p = fields;
+	int rc;
+
+	if (fields == NULL)
+		return config_apply_run_op(method, path, NULL, err, errsz);
+	jw_init(&w);
+	jw_obj_open(&w);
+	while (*p != '\0') {
+		const char *e = strchr(p, ',');
+		size_t n = e != NULL ? (size_t)(e - p) : strlen(p);
+		const struct json_value *v;
+
+		if (n >= sizeof(key)) {
+			jw_free(&w);
+			snprintf(err, errsz, "a field name is too long");
+			return -1;
+		}
+		memcpy(key, p, n);
+		key[n] = '\0';
+		v = json_object_get(src, key);
+		if (v != NULL) {
+			jw_key(&w, key);
+			jw_value(&w, v);
+		}
+		p += n;
+		if (*p == ',')
+			p++;
+	}
+	jw_obj_close(&w);
+	body = strndup(w.buf != NULL ? w.buf : "{}", w.buf != NULL ? w.len : 2);
+	jw_free(&w);
+	if (body == NULL) {
+		snprintf(err, errsz, "out of memory");
+		return -1;
+	}
+	rc = config_apply_run_op(method, path, body, err, errsz);
+	free(body);
+	return rc;
+}
+
+/*
+ * A name the document carries that becomes one path segment: it can
+ * never be empty, a dot segment, or hold a character that ends or
+ * escapes a segment, so it can only ever reach its own resource.
+ */
+static int cfg_segment_ok(const char *what, const char *name, char *err, size_t errsz)
+{
+	const char *p;
+
+	if (name[0] == '\0' || strcmp(name, ".") == 0 || strcmp(name, "..") == 0)
+		goto bad;
+	for (p = name; *p != '\0'; p++)
+		if (*p == '/' || *p == '?' || *p == '#' || *p == '%' || *p == '\\' ||
+		    (unsigned char)*p <= ' ' || (unsigned char)*p == 0x7f)
+			goto bad;
+	return 0;
+bad:
+	snprintf(err, errsz, "%s \"%s\" cannot name one resource in a path", what, name);
+	return -1;
+}
+
+/* "<prefix>/<name>", refused when the name is not one path segment. */
+static int cfg_named_path(char *out, size_t out_size, const char *prefix, const char *what,
+                          const char *name, char *err, size_t errsz)
+{
+	if (cfg_segment_ok(what, name, err, errsz) != 0)
+		return -1;
+	if ((size_t)snprintf(out, out_size, "%s/%s", prefix, name) >= out_size) {
+		snprintf(err, errsz, "%s \"%s\" is too long", what, name);
+		return -1;
+	}
+	return 0;
+}
+
 /* ---- the appliers, one per `replace` section ----
  *
  * Declared from the generated list, so a section the schema calls
@@ -274,24 +360,13 @@ static int cfg_apply_site(const struct json_value *live, const struct json_value
 	    need_string(sup, "site_name", &site, err, errsz) != 0 ||
 	    need_string(sup, "domain_suffix", &domain, err, errsz) != 0)
 		return -1;
+	(void)instance;
+	(void)site;
+	(void)domain;
 	if (dry_run)
 		return 0;
-	switch (siteconfig_set(instance, site, domain)) {
-	case SITECONFIG_OK:
-		return 0;
-	case SITECONFIG_ERR_INVALID_INSTANCE_NAME:
-		snprintf(err, errsz, "invalid instance_name");
-		return -1;
-	case SITECONFIG_ERR_INVALID_SITE_NAME:
-		snprintf(err, errsz, "invalid site_name");
-		return -1;
-	case SITECONFIG_ERR_INVALID_DOMAIN_SUFFIX:
-		snprintf(err, errsz, "invalid domain_suffix");
-		return -1;
-	default:
-		snprintf(err, errsz, "the site configuration could not be persisted");
-		return -1;
-	}
+	return cfg_send_fields("PUT", "/v1/system/site", sup, "instance_name,site_name,domain_suffix",
+	                       err, errsz);
 }
 
 static int daemon_set_err(enum daemon_config_error e, const char *field, char *err, size_t errsz)
@@ -383,19 +458,7 @@ static int cfg_apply_resolver(const struct json_value *live, const struct json_v
 		return -1;
 	if (dry_run)
 		return 0;
-	switch (resolv_set(ns, count)) {
-	case RESOLV_OK:
-		return 0;
-	case RESOLV_ERR_INVALID_IP:
-		snprintf(err, errsz, "a nameserver is not a dotted-quad IPv4 address");
-		return -1;
-	case RESOLV_ERR_TOO_MANY:
-		snprintf(err, errsz, "at most %d nameservers", RESOLV_MAX_NAMESERVERS);
-		return -1;
-	default:
-		snprintf(err, errsz, "/etc/resolv.conf could not be written");
-		return -1;
-	}
+	return cfg_send_fields("PUT", "/v1/system/resolv", sup, "nameservers", err, errsz);
 }
 
 static int cfg_apply_time(const struct json_value *live, const struct json_value *sup,
@@ -412,19 +475,7 @@ static int cfg_apply_time(const struct json_value *live, const struct json_value
 		return -1;
 	if (dry_run)
 		return 0;
-	switch (ntp_set_upstream(addrs, count)) {
-	case NTP_OK:
-		return 0;
-	case NTP_ERR_INVALID_IP:
-		snprintf(err, errsz, "an upstream address is not a dotted-quad IPv4 address");
-		return -1;
-	case NTP_ERR_TOO_MANY:
-		snprintf(err, errsz, "at most %d upstream addresses", NTP_MAX_UPSTREAM);
-		return -1;
-	default:
-		snprintf(err, errsz, "the upstream list could not be persisted");
-		return -1;
-	}
+	return cfg_send_fields("PUT", "/v1/system/ntp", sup, "upstream", err, errsz);
 }
 
 static int cfg_apply_zswap(const struct json_value *live, const struct json_value *sup,
@@ -622,13 +673,11 @@ static int cfg_apply_backup(const struct json_value *live, const struct json_val
 	if (need_string_or_null(sup, "disk", &disk, err, errsz) != 0 ||
 	    need_bool(sup, "enabled", &enabled, err, errsz) != 0)
 		return -1;
+	(void)disk;
+	(void)enabled;
 	if (dry_run)
 		return 0;
-	if (backupconfig_set(disk, enabled) != BACKUPCONFIG_OK) {
-		snprintf(err, errsz, "the backup configuration could not be persisted");
-		return -1;
-	}
-	return 0;
+	return cfg_send_fields("PUT", "/v1/system/backup-config", sup, "disk,enabled", err, errsz);
 }
 
 /*
@@ -743,10 +792,11 @@ static int cfg_apply_dns_forwarders(const struct json_value *live, const struct 
                                     const char *state_fields, int dry_run, char *err,
                                     size_t errsz)
 {
-	char list[DNS_FORWARDERS_MAX][DNS_FORWARDER_LEN];
 	const char *ptrs[DNS_FORWARDERS_MAX];
+	struct json_writer w;
+	char *body;
 	int count = 0;
-	int i;
+	int i, rc;
 
 	(void)live;
 	(void)state_fields; /* a list of addresses has no observed members */
@@ -761,23 +811,21 @@ static int cfg_apply_dns_forwarders(const struct json_value *live, const struct 
 	}
 	if (dry_run)
 		return 0;
-	memset(list, 0, sizeof(list));
-	for (i = 0; i < count; i++)
-		snprintf(list[i], DNS_FORWARDER_LEN, "%s", ptrs[i]);
-	/*
-	 * One message for the one failure: read before writing it,
-	 * dns_forwarders_set() returns non-OK only for a count out of
-	 * range or an address inet_pton() rejects (both spelled
-	 * DNS_SERVER_ERR_INVALID_PATH, reusing an existing code), and the
-	 * count is already bounded above. It does not report a persist
-	 * failure at all. So naming the address is accurate here, where
-	 * for the other setters a single message would not have been.
-	 */
-	if (dns_forwarders_set(list, count) != DNS_SERVER_OK) {
-		snprintf(err, errsz, "a forwarder is not a dotted-quad IPv4 address");
+	/* The section is the bare list; its operation takes {"forwarders": [...]}. */
+	jw_init(&w);
+	jw_obj_open(&w);
+	jw_key(&w, "forwarders");
+	jw_value(&w, sup);
+	jw_obj_close(&w);
+	body = strndup(w.buf, w.len);
+	jw_free(&w);
+	if (body == NULL) {
+		snprintf(err, errsz, "out of memory");
 		return -1;
 	}
-	return 0;
+	rc = config_apply_run_op("PUT", "/v1/dns/forwarders", body, err, errsz);
+	free(body);
+	return rc;
 }
 
 
@@ -1285,22 +1333,20 @@ static int cfg_package_policies_create(const struct json_value *el, int dry_run,
 {
 	enum pkg_policy_kind kind;
 	const char *name, *policy, *version;
+	char path[320];
 
 	if (need_string(el, "name", &name, err, errsz) != 0 ||
 	    need_string(el, "policy", &policy, err, errsz) != 0 ||
-	    need_string_or_null(el, "version", &version, err, errsz) != 0)
+	    need_string_or_null(el, "version", &version, err, errsz) != 0 ||
+	    cfg_named_path(path, sizeof(path), "/v1/pkg/policies", "package", name, err, errsz) != 0)
 		return -1;
-	if (!pkgpolicy_kind_parse(policy, &kind)) {
+	if (pkgpolicy_kind_parse(policy, &kind) != 0) {
 		snprintf(err, errsz, "\"%s\" is not a package policy", policy);
 		return -1;
 	}
 	if (dry_run)
 		return 0;
-	if (pkgpolicy_set(name, kind, version) != 0) {
-		snprintf(err, errsz, "the policy for %s was refused", name);
-		return -1;
-	}
-	return 0;
+	return cfg_send_fields("PUT", path, el, "policy,version", err, errsz);
 }
 
 static int cfg_package_policies_update(const struct json_value *live_el,
@@ -1315,16 +1361,14 @@ static int cfg_package_policies_remove(const struct json_value *el, int dry_run,
                                        size_t errsz)
 {
 	const char *name;
+	char path[320];
 
-	if (need_string(el, "name", &name, err, errsz) != 0)
+	if (need_string(el, "name", &name, err, errsz) != 0 ||
+	    cfg_named_path(path, sizeof(path), "/v1/pkg/policies", "package", name, err, errsz) != 0)
 		return -1;
 	if (dry_run)
 		return 0;
-	if (pkgpolicy_clear(name) != 0) {
-		snprintf(err, errsz, "the policy for %s could not be removed", name);
-		return -1;
-	}
-	return 0;
+	return cfg_send_fields("DELETE", path, el, NULL, err, errsz);
 }
 
 static const struct cfg_elem_ops cfg_ops_package_policies = { cfg_package_policies_create,
@@ -1380,7 +1424,8 @@ static int cfg_package_sources_create(const struct json_value *el, int dry_run, 
 	}
 	if (dry_run)
 		return 0;
-	return pkgsource_add(&s, err, errsz) == PKGSOURCE_OK ? 0 : -1;
+	return cfg_send_fields("POST", "/v1/pkg/sources", el,
+	                       "name,url,kind,ref,write,trust_keys,catalogue_key", err, errsz);
 }
 
 static int cfg_package_sources_update(const struct json_value *live_el,
@@ -1389,10 +1434,12 @@ static int cfg_package_sources_update(const struct json_value *live_el,
 {
 	struct pkg_source s;
 	int live_token = 0, sup_token = 0;
+	char path[320];
 
 	if (cfg_package_sources_fields(sup_el, &s, err, errsz) != 0 ||
 	    need_bool(sup_el, "token_set", &sup_token, err, errsz) != 0 ||
-	    need_bool(live_el, "token_set", &live_token, err, errsz) != 0)
+	    need_bool(live_el, "token_set", &live_token, err, errsz) != 0 ||
+	    cfg_named_path(path, sizeof(path), "/v1/pkg/sources", "source", s.name, err, errsz) != 0)
 		return -1;
 	if (sup_token != live_token) {
 		snprintf(err, errsz,
@@ -1403,22 +1450,23 @@ static int cfg_package_sources_update(const struct json_value *live_el,
 	}
 	if (dry_run)
 		return 0;
-	if (pkgsource_update(s.name, s.url, s.kind, s.ref, NULL, s.write, s.trust_keys, err, errsz) !=
-	    PKGSOURCE_OK)
-		return -1;
-	return pkgsource_set_catalogue_key(s.name, s.catalogue_key, err, errsz) == PKGSOURCE_OK ? 0 : -1;
+	/* No token: the document never carries one, and absent keeps it. */
+	return cfg_send_fields("PUT", path, sup_el, "url,kind,ref,write,trust_keys,catalogue_key",
+	                       err, errsz);
 }
 
 static int cfg_package_sources_remove(const struct json_value *el, int dry_run, char *err,
                                       size_t errsz)
 {
 	const char *name;
+	char path[320];
 
-	if (need_string(el, "name", &name, err, errsz) != 0)
+	if (need_string(el, "name", &name, err, errsz) != 0 ||
+	    cfg_named_path(path, sizeof(path), "/v1/pkg/sources", "source", name, err, errsz) != 0)
 		return -1;
 	if (dry_run)
 		return 0;
-	return pkgsource_remove(name, err, errsz) == PKGSOURCE_OK ? 0 : -1;
+	return cfg_send_fields("DELETE", path, el, NULL, err, errsz);
 }
 
 static const struct cfg_elem_ops cfg_ops_package_sources = { cfg_package_sources_create,
@@ -1465,7 +1513,7 @@ static int cfg_package_repositories_create(const struct json_value *el, int dry_
 	}
 	if (dry_run)
 		return 0;
-	return pkgrepo_add(&r, err, errsz) == PKGSOURCE_OK ? 0 : -1;
+	return cfg_send_fields("POST", "/v1/pkg/repositories", el, "name,url,push", err, errsz);
 }
 
 static int cfg_package_repositories_update(const struct json_value *live_el,
@@ -1474,10 +1522,13 @@ static int cfg_package_repositories_update(const struct json_value *live_el,
 {
 	struct pkg_repository r;
 	int live_token = 0, sup_token = 0;
+	char path[320];
 
 	if (cfg_package_repositories_fields(sup_el, &r, err, errsz) != 0 ||
 	    need_bool(sup_el, "token_set", &sup_token, err, errsz) != 0 ||
-	    need_bool(live_el, "token_set", &live_token, err, errsz) != 0)
+	    need_bool(live_el, "token_set", &live_token, err, errsz) != 0 ||
+	    cfg_named_path(path, sizeof(path), "/v1/pkg/repositories", "repository", r.name, err,
+	                   errsz) != 0)
 		return -1;
 	if (sup_token != live_token) {
 		snprintf(err, errsz,
@@ -1488,19 +1539,23 @@ static int cfg_package_repositories_update(const struct json_value *live_el,
 	}
 	if (dry_run)
 		return 0;
-	return pkgrepo_update(r.name, r.url, NULL, r.push, err, errsz) == PKGSOURCE_OK ? 0 : -1;
+	/* No token: the document never carries one, and absent keeps it. */
+	return cfg_send_fields("PUT", path, sup_el, "url,push", err, errsz);
 }
 
 static int cfg_package_repositories_remove(const struct json_value *el, int dry_run, char *err,
                                            size_t errsz)
 {
 	const char *name;
+	char path[320];
 
-	if (need_string(el, "name", &name, err, errsz) != 0)
+	if (need_string(el, "name", &name, err, errsz) != 0 ||
+	    cfg_named_path(path, sizeof(path), "/v1/pkg/repositories", "repository", name, err,
+	                   errsz) != 0)
 		return -1;
 	if (dry_run)
 		return 0;
-	return pkgrepo_remove(name, err, errsz) == PKGSOURCE_OK ? 0 : -1;
+	return cfg_send_fields("DELETE", path, el, NULL, err, errsz);
 }
 
 static const struct cfg_elem_ops cfg_ops_package_repositories = {
@@ -1613,28 +1668,6 @@ static int record_ip(const struct json_value *el, uint32_t *out, char *err, size
 }
 
 /*
- * #760: a record's `ptr` from the document, applied through the same
- * setter the API uses, so a second PTR for one address is refused here
- * as there. Absent means leave it as it is.
- */
-static int cfg_dns_record_ptr(const struct json_value *el, const char *name, char *err,
-                              size_t errsz)
-{
-	const struct json_value *p = json_object_get(el, "ptr");
-	enum dns_error derr;
-
-	if (p == NULL || p->type != JSON_BOOL)
-		return 0;
-	derr = dns_record_set_ptr(name, p->u.boolean);
-	if (derr == DNS_OK)
-		return 0;
-	snprintf(err, errsz, "the record %s could not be %s as its address's PTR name%s", name,
-	         p->u.boolean ? "marked" : "unmarked",
-	         derr == DNS_ERR_PTR_TAKEN ? ": another record already is" : "");
-	return -1;
-}
-
-/*
  * `owner` is observed -- it records which container's lifecycle a
  * record is tied to, which only the creating container can establish.
  * A record created from this document belongs to the operator, so the
@@ -1647,15 +1680,11 @@ static int cfg_dns_records_create(const struct json_value *el, int dry_run, char
 	uint32_t ip;
 
 	if (need_string(el, "name", &name, err, errsz) != 0 ||
-	    record_ip(el, &ip, err, errsz) != 0)
+	    record_ip(el, &ip, err, errsz) != 0 || cfg_segment_ok("record", name, err, errsz) != 0)
 		return -1;
 	if (dry_run)
 		return 0;
-	if (dns_record_create(name, ip, NULL, NULL) != DNS_OK) {
-		snprintf(err, errsz, "the record %s was refused", name);
-		return -1;
-	}
-	return cfg_dns_record_ptr(el, name, err, errsz);
+	return cfg_send_fields("POST", "/v1/dns/records", el, "name,ip,ptr", err, errsz);
 }
 
 static int cfg_dns_records_update(const struct json_value *live_el,
@@ -1663,35 +1692,31 @@ static int cfg_dns_records_update(const struct json_value *live_el,
                                   size_t errsz)
 {
 	const char *name;
+	char path[320];
 	uint32_t ip;
 
 	(void)live_el;
 	if (need_string(sup_el, "name", &name, err, errsz) != 0 ||
-	    record_ip(sup_el, &ip, err, errsz) != 0)
+	    record_ip(sup_el, &ip, err, errsz) != 0 ||
+	    cfg_named_path(path, sizeof(path), "/v1/dns/records", "record", name, err, errsz) != 0)
 		return -1;
 	if (dry_run)
 		return 0;
-	if (dns_record_update(name, ip, NULL) != DNS_OK) {
-		snprintf(err, errsz, "the record %s could not be updated", name);
-		return -1;
-	}
-	return cfg_dns_record_ptr(sup_el, name, err, errsz);
+	return cfg_send_fields("PUT", path, sup_el, "ip,ptr", err, errsz);
 }
 
 static int cfg_dns_records_remove(const struct json_value *el, int dry_run, char *err,
                                   size_t errsz)
 {
 	const char *name;
+	char path[320];
 
-	if (need_string(el, "name", &name, err, errsz) != 0)
+	if (need_string(el, "name", &name, err, errsz) != 0 ||
+	    cfg_named_path(path, sizeof(path), "/v1/dns/records", "record", name, err, errsz) != 0)
 		return -1;
 	if (dry_run)
 		return 0;
-	if (dns_record_delete(name) != DNS_OK) {
-		snprintf(err, errsz, "the record %s could not be removed", name);
-		return -1;
-	}
-	return 0;
+	return cfg_send_fields("DELETE", path, el, NULL, err, errsz);
 }
 
 static const struct cfg_elem_ops cfg_ops_dns_records = { cfg_dns_records_create,
