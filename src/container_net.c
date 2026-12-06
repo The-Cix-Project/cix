@@ -96,33 +96,51 @@ int container_net_name_record_read(int fd, char out[CONTAINER_NET_NAME_RECORD])
 	return 0;
 }
 
+/*
+ * #757: measured on the site box (2026-11-27), a create failed here with
+ * only "Input/output error", after the kernel had made and moved the
+ * veths of interfaces 0 to 4 and none for 5. Which call failed, for
+ * which interface, was not recorded, so the cause could not be found.
+ * Every failure now names them in step, and errno is that call's.
+ */
 int container_net_host_setup(const struct network_spec *nets, int net_count, pid_t child_pid,
-                              int ready_pipe_write)
+                              int ready_pipe_write, char *step, size_t step_size)
 {
 	int fd;
 	int idx;
 
+	step[0] = '\0';
 	fd = rtnl_open();
-	if (fd < 0)
+	if (fd < 0) {
+		snprintf(step, step_size, "rtnl_open");
 		return -1;
+	}
 
 	for (idx = 0; idx < net_count; idx++) {
 		char veth_host[16];
 		char veth_ctr[CONTAINER_NET_NAME_RECORD];
+		const char *call = NULL;
+		int saved;
 
 		snprintf(veth_host, sizeof(veth_host), "vh%d-%d", (int)child_pid, idx);
 		snprintf(veth_ctr, sizeof(veth_ctr), "vc%d-%d", (int)child_pid, idx);
 
-		if (rtnl_veth_create(fd, veth_host, veth_ctr) != 0 ||
-		    rtnl_link_set_netns_pid(fd, veth_ctr, child_pid) != 0 ||
-		    rtnl_link_set_master(fd, veth_host, nets[idx].bridge) != 0 ||
-		    rtnl_link_set_up(fd, veth_host) != 0) {
+		if (rtnl_veth_create(fd, veth_host, veth_ctr) != 0)
+			call = "rtnl_veth_create";
+		else if (rtnl_link_set_netns_pid(fd, veth_ctr, child_pid) != 0)
+			call = "rtnl_link_set_netns_pid";
+		else if (rtnl_link_set_master(fd, veth_host, nets[idx].bridge) != 0)
+			call = "rtnl_link_set_master";
+		else if (rtnl_link_set_up(fd, veth_host) != 0)
+			call = "rtnl_link_set_up";
+		else if (container_net_name_record_write(ready_pipe_write, veth_ctr) != 0)
+			call = "the name record to the child";
+		if (call != NULL) {
+			saved = errno;
+			snprintf(step, step_size, "interface %d of %d (%s, bridge %s): %s", idx, net_count,
+			         veth_host, nets[idx].bridge != NULL ? nets[idx].bridge : "none", call);
 			rtnl_close(fd);
-			return -1;
-		}
-
-		if (container_net_name_record_write(ready_pipe_write, veth_ctr) != 0) {
-			rtnl_close(fd);
+			errno = saved;
 			return -1;
 		}
 	}

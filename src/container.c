@@ -134,7 +134,7 @@ static void child_diag_mountns_pivot(int fd, int mountns_pivot_ret)
  * concurrently. See container_create_last_error_step()'s own doc
  * comment in container.h for the production regression this closes.
  */
-static char g_last_error_step[256];
+static char g_last_error_step[384];
 
 void container_set_last_error_step(const char *prefix)
 {
@@ -1380,8 +1380,11 @@ int container_create(const struct container_spec *spec, struct container_handle 
 	}
 
 	if (want_net) {
+		char net_step[160];
+
 		close(net_pipe[0]);
-		if (container_net_host_setup(spec->nets, spec->net_count, (pid_t)ret, net_pipe[1]) != 0) {
+		if (container_net_host_setup(spec->nets, spec->net_count, (pid_t)ret, net_pipe[1],
+		                             net_step, sizeof(net_step)) != 0) {
 			/*
 			 * The child is already blocked reading net_pipe[0]
 			 * waiting for the veth name; closing our write end
@@ -1390,9 +1393,15 @@ int container_create(const struct container_spec *spec, struct container_handle 
 			 */
 			int saved_errno = errno;
 			siginfo_t info;
+			char prefix[224];
 
-			perror("container_create: container_net_host_setup");
-			container_set_last_error_step("container_create: container_net_host_setup");
+			/* #757: the interface and the call that failed, with
+			 * that call's errno. */
+			snprintf(prefix, sizeof(prefix), "container_create: container_net_host_setup: %s",
+			         net_step);
+			perror(prefix);
+			errno = saved_errno;
+			container_set_last_error_step(prefix);
 			close(net_pipe[1]);
 			waitid(P_PIDFD, pidfd, &info, WEXITED);
 			close(diag_pipe[0]);

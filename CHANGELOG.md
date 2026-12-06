@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A failed network setup names its interface and call (#757)
+
+- **Before:** a container create that failed while attaching its networks reported only `container_create: container_net_host_setup: Input/output error`. On the site box (2026-11-27) that was all there was to go on, for a failure the kernel log placed between a container's fifth and sixth interface.
+- **Now:** the error names the interface (its index and count), its host veth, its bridge and the call that failed (creating the veth pair, moving it into the container, attaching it to the bridge, bringing it up, or handing its name to the container), with that call's errno.
+
 ### A roll whose create is refused is retried, not rolled back (#756, ADR-0417)
 
 - **Before:** a container rolled onto a new image version whose create failed was rolled back, and every package the new version added was marked bad. On the site box (2026-11-27) a host-side network setup error did that to a router container: two good packages were marked bad and held from every follower until an operator cleared them. Clearing a mark then did nothing until some unrelated package job ended.

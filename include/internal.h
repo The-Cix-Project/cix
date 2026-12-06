@@ -129,8 +129,10 @@ int mountns_bind_into(pid_t child_pid, const char *host_dir, const char *contain
 int container_net_name_record_write(int fd, const char *name);
 int container_net_name_record_read(int fd, char out[CONTAINER_NET_NAME_RECORD]);
 
+/* #757: on failure, step names the interface, its veth, its bridge and the
+ * call that failed, for the create's error step; errno is that call's. */
 int container_net_host_setup(const struct network_spec *nets, int net_count, pid_t child_pid,
-                              int ready_pipe_write);
+                              int ready_pipe_write, char *step, size_t step_size);
 
 /*
  * Child side, called after mount/root setup and sethostname(), before
