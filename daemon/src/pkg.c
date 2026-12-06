@@ -134,6 +134,15 @@ struct pkg_entry {
 	char name[PKG_NAME_MAX];
 	char image[PKG_IMAGE_NAME_MAX];
 	char version[PKG_VERSION_MAX];
+	/*
+	 * #744: the version this entry's open run is building, set when its
+	 * job's recipe resolves and cleared when the run closes. version is
+	 * what is installed until the job installs, so an upgrade in flight,
+	 * and one that fails, would otherwise read and be recorded as the
+	 * version it was leaving. One source for the run record, its
+	 * checkpoint and the API's building_version.
+	 */
+	char run_version[PKG_VERSION_MAX];
 	char depends[PKG_DEPENDS_MAX];
 	enum pkg_state state;
 	char error[PKG_ERROR_MAX];
@@ -7920,6 +7929,13 @@ static void write_pkg_json(const struct pkg_entry *e, struct json_writer *w)
 		jw_str(w, available_version);
 	else
 		jw_null(w);
+	/* #744: the version a job in flight is building; null when none is.
+	 * version stays the installed one until the job installs. */
+	jw_key(w, "building_version");
+	if (e->run_started_at > 0 && e->run_version[0] != '\0')
+		jw_str(w, e->run_version);
+	else
+		jw_null(w);
 	jw_key(w, "files");
 	jw_arr_open(w);
 	for (i = 0; i < e->file_count; i++)
@@ -12533,6 +12549,7 @@ static enum pkg_error start_fetch_for(const char *name, int chain_idx, pid_t *ou
 	 */
 	snprintf(g_chains[chain_idx].fetch_resolved_version,
 	         sizeof(g_chains[chain_idx].fetch_resolved_version), "%s", recipe.version);
+	snprintf(e->run_version, sizeof(e->run_version), "%s", recipe.version); /* #744 */
 	snprintf(g_chains[chain_idx].fetch_resolved_recipe_path,
 	         sizeof(g_chains[chain_idx].fetch_resolved_recipe_path), "%s", recipe_path);
 	snprintf(g_chains[chain_idx].fetch_resolved_depends,
@@ -15446,6 +15463,7 @@ enum pkg_error pkg_resume_build(const char *name, const char *image, const char 
 	 */
 	snprintf(g_chains[chain_idx].fetch_resolved_version,
 	         sizeof(g_chains[chain_idx].fetch_resolved_version), "%s", recipe.version);
+	snprintf(e->run_version, sizeof(e->run_version), "%s", recipe.version); /* #744 */
 	snprintf(g_chains[chain_idx].fetch_resolved_recipe_path,
 	         sizeof(g_chains[chain_idx].fetch_resolved_recipe_path), "%s", recipe_path);
 	snprintf(g_chains[chain_idx].fetch_resolved_depends,
@@ -16037,7 +16055,9 @@ static void pkg_run_close(struct pkg_entry *e)
 	memset(r, 0, sizeof(*r));
 	snprintf(r->name, sizeof(r->name), "%s", e->name);
 	snprintf(r->image, sizeof(r->image), "%s", e->image);
-	snprintf(r->version, sizeof(r->version), "%s", e->version);
+	/* #744: the version the run built or tried to build. */
+	snprintf(r->version, sizeof(r->version), "%s",
+	         e->run_version[0] != '\0' ? e->run_version : e->version);
 	snprintf(r->trigger, sizeof(r->trigger), "%s",
 	         e->run_trigger[0] != '\0' ? e->run_trigger : PKG_RUN_TRIGGER_REQUEST);
 	base = strrchr(e->build_log_path, '/');
@@ -16080,6 +16100,7 @@ static void pkg_run_close(struct pkg_entry *e)
 	}
 	e->run_started_at = 0;
 	e->run_trigger[0] = '\0';
+	e->run_version[0] = '\0';
 	pkg_runs_trim();
 	/* #375: the run is closed and in the store, so the checkpoint has
 	 * nothing left to say. Cleared here rather than at every caller,
@@ -16383,9 +16404,10 @@ static void pkg_open_runs_save(void)
 		 * recipe resolved to (#326), so prefer it and fall back only
 		 * when no chain owns this entry any more.
 		 */
-		jw_str(&w, ci >= 0 && g_chains[ci].fetch_resolved_version[0] != '\0'
-		              ? g_chains[ci].fetch_resolved_version
-		              : e->version);
+		jw_str(&w, e->run_version[0] != '\0' ? e->run_version /* #744 */
+		           : ci >= 0 && g_chains[ci].fetch_resolved_version[0] != '\0'
+		                   ? g_chains[ci].fetch_resolved_version
+		                   : e->version);
 		jw_key(&w, "trigger");
 		jw_str(&w, e->run_trigger[0] != '\0' ? e->run_trigger : PKG_RUN_TRIGGER_REQUEST);
 		jw_key(&w, "started_at");

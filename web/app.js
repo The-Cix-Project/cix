@@ -15391,7 +15391,11 @@ async function refreshBuildOverview() {
 			}
 			add("state", e.state || "?");
 			add("image", e.image || image);
-			add("version", e.version || e.available_version || "\u2014");
+			/* #744: the version the job is building; version is the
+			 * installed one until it installs, so an upgrade names both. */
+			add("version", e.building_version || e.version || e.available_version || "\u2014");
+			if (e.building_version && e.version && e.version !== e.building_version)
+				add("installed", e.version);
 			add("container", e.build_container || "\u2014 (not started)");
 			/*
 			 * #423: when it started, and how long it has been going.

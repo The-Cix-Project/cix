@@ -5230,6 +5230,72 @@ int main(void)
 		}
 	}
 
+	/* #744: a failed upgrade's run is recorded under the version it tried
+	 * to build, not the installed version it was leaving. */
+	{
+		const char *install = "        mkdir \"${dest}/usr/share\" chmod 0755\n"
+		                      "        write \"${dest}/usr/share/upbv.txt\" \"\"\"\n"
+		                      "            upbv\n"
+		                      "            \"\"\"\n";
+
+		if (publish_cpdl_recipe(&client, "upbv", "1.0", tarball_path, sha256, NULL, CPDL_STD_TOOLS,
+		                        NULL, "        run \"true\" {\n        }\n", install) != 0) {
+			fprintf(stderr, "FAIL: #744 could not publish upbv 1.0\n");
+			ok = 0;
+		}
+		memset(&r, 0, sizeof(r));
+		if (ok && (cix_client_request(&client, "POST", "/v1/pkg/install", "{\"name\":\"upbv\"}", &r) !=
+		                   0 ||
+		           r.status != 202))
+			ok = 0;
+		cix_response_free(&r);
+		if (ok && (poll_pkg_state_appearing(&client, "upbv", state, sizeof(state)) != 0 ||
+		           strcmp(state, "installed") != 0)) {
+			fprintf(stderr, "FAIL: #744 upbv 1.0 ended '%s'\n", state);
+			ok = 0;
+		}
+		if (ok && publish_cpdl_recipe(&client, "upbv", "1.1", tarball_path, sha256, NULL,
+		                              CPDL_STD_TOOLS, NULL, "        run \"false\" {\n        }\n",
+		                              install) != 0) {
+			fprintf(stderr, "FAIL: #744 could not publish upbv 1.1\n");
+			ok = 0;
+		}
+		memset(&r, 0, sizeof(r));
+		if (ok && (cix_client_request(&client, "POST", "/v1/pkg/install",
+		                              "{\"name\":\"upbv\",\"upgrade\":true}", &r) != 0 ||
+		           r.status != 202)) {
+			fprintf(stderr, "FAIL: #744 upgrade upbv, status=%d\n", r.status);
+			ok = 0;
+		}
+		cix_response_free(&r);
+		/* A failed upgrade keeps the installed version: state "installed",
+		 * with the build's error set (ADR-0323). */
+		if (ok && poll_pkg_state_appearing(&client, "upbv", state, sizeof(state)) != 0) {
+			fprintf(stderr, "FAIL: #744 upbv's 1.1 upgrade never settled\n");
+			ok = 0;
+		}
+		memset(&r, 0, sizeof(r));
+		if (ok && (cix_client_request(&client, "GET", "/v1/pkg/upbv", NULL, &r) != 0 ||
+		           r.status != 200 || json_str_field(r.json, "error") == NULL ||
+		           json_str_field(r.json, "version") == NULL ||
+		           strcmp(json_str_field(r.json, "version"), "1.0-1") != 0)) {
+			fprintf(stderr, "FAIL: #744 upbv should stay on 1.0-1 with its upgrade's error set\n");
+			ok = 0;
+		}
+		cix_response_free(&r);
+		memset(&r, 0, sizeof(r));
+		if (ok && (cix_client_request(&client, "GET", "/v1/pipeline/runs?name=upbv&limit=1", NULL,
+		                              &r) != 0 ||
+		           r.status != 200 || r.body == NULL ||
+		           strstr(r.body, "\"version\":\"1.1-1\"") == NULL)) {
+			fprintf(stderr,
+			        "FAIL: #744 the failed upgrade's run is not recorded under 1.1-1: %.400s\n",
+			        r.body != NULL ? r.body : "(none)");
+			ok = 0;
+		}
+		cix_response_free(&r);
+	}
+
 	/* 15. multi-source recipes (ADR-0036): a real install with one main
 	 * tarball plus two extra plain files, proving (a) the whole thing
 	 * installs end to end exactly like every single-source recipe

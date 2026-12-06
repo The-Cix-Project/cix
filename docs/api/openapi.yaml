@@ -26437,6 +26437,15 @@ components:
             matches the recipe currently on disk, otherwise the recipe's current
             version -- re-read fresh on every response, not cached. The concrete
             answer to "is this out of date."
+        building_version:
+          type: string
+          nullable: true
+          description: >
+            The version a job in flight for this entry is building, or null
+            when none is (#744). version stays the installed one until the job
+            installs, so an upgrade in flight reads its target here. A run in
+            GET /pipeline/runs is recorded under this version, so a failed or
+            cancelled upgrade is recorded under the version it tried to build.
         files:
           type: array
           items:

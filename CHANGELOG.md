@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A job in flight shows the version it is building (#744)
+
+- **Before:** a package's `version` is the installed one until a job installs, and nothing else named the job's own version. On the site box (2026-11-26) the In Flight card for an upgrade of `gcc-libs` building 16.2.0-22 said 16.2.0-20, and a cancelled 16.2.0-21 build was recorded in the build history as 16.2.0-20.
+- **Now:** `GET /v1/pkg/{name}` carries `building_version` while a job is in flight, the In Flight card shows it (with the installed version beside it during an upgrade), and a run in `GET /v1/pipeline/runs` is recorded under the version it built or tried to build.
+
 ### A failed network setup names its interface and call (#757)
 
 - **Before:** a container create that failed while attaching its networks reported only `container_create: container_net_host_setup: Input/output error`. On the site box (2026-11-27) that was all there was to go on, for a failure the kernel log placed between a container's fifth and sixth interface.
