@@ -81,12 +81,6 @@
 
 #define CFG_ERR_MAX 320
 
-/*
- * diskrole needs to know where containers live, which is main.c's to
- * know and arrives with the request. Same split config.c already has
- * for the renderers.
- */
-static const char *g_containers_dir;
 
 /* ---- reading fields out of a supplied section ---- */
 
@@ -482,7 +476,6 @@ static int cfg_apply_zswap(const struct json_value *live, const struct json_valu
                            const char *state_fields, int dry_run, char *err,
                            size_t errsz)
 {
-	struct zswap_config next;
 	const char *compressor;
 	long long pct;
 	int enabled;
@@ -504,29 +497,12 @@ static int cfg_apply_zswap(const struct json_value *live, const struct json_valu
 		snprintf(err, errsz, "\"compressor\" is too long");
 		return -1;
 	}
+	(void)enabled;
+	(void)pct;
 	if (dry_run)
 		return 0;
-	memset(&next, 0, sizeof(next));
-	next.enabled = enabled;
-	next.max_pool_percent = (int)pct;
-	snprintf(next.compressor, sizeof(next.compressor), "%s", compressor);
-	switch (zswap_set(&next)) {
-	case ZSWAP_OK:
-		return 0;
-	case ZSWAP_ERR_INVALID:
-		snprintf(err, errsz, "max_pool_percent must be 1-100 and compressor one this "
-		                     "kernel offers");
-		return -1;
-	case ZSWAP_ERR_UNSUPPORTED:
-		snprintf(err, errsz, "this kernel has no zswap");
-		return -1;
-	case ZSWAP_ERR_APPLY_FAILED:
-		snprintf(err, errsz, "the kernel refused the zswap parameters");
-		return -1;
-	default:
-		snprintf(err, errsz, "the zswap configuration could not be persisted");
-		return -1;
-	}
+	return cfg_send_fields("PUT", "/v1/system/zswap", sup, "enabled,max_pool_percent,compressor",
+	                       err, errsz);
 }
 
 static int cfg_apply_wireless(const struct json_value *live, const struct json_value *sup,
@@ -556,11 +532,7 @@ static int cfg_apply_wireless(const struct json_value *live, const struct json_v
 		return 0;
 	if (dry_run)
 		return 0;
-	if (wireless_set(country) != WIRELESS_OK) {
-		snprintf(err, errsz, "the wireless country could not be persisted");
-		return -1;
-	}
-	return 0;
+	return cfg_send_fields("PUT", "/v1/system/wireless", sup, "country", err, errsz);
 }
 
 /*
@@ -585,18 +557,13 @@ static int cfg_apply_storage_quota(const struct json_value *live, const struct j
 	}
 	if (mode == quotamode_get() || dry_run)
 		return 0;
-	if (quotamode_set(mode) != QUOTAMODE_OK) {
-		snprintf(err, errsz, "the quota mode could not be persisted");
-		return -1;
-	}
-	return 0;
+	return cfg_send_fields("PUT", "/v1/storage/quota", sup, "mode", err, errsz);
 }
 
 static int cfg_apply_swap(const struct json_value *live, const struct json_value *sup,
                           const char *state_fields, int dry_run, char *err,
                           size_t errsz)
 {
-	enum swap_error e;
 	long long size_mb;
 	int enabled;
 
@@ -635,30 +602,15 @@ static int cfg_apply_swap(const struct json_value *live, const struct json_value
 			snprintf(err, errsz, "\"size_mb\" means nothing while swap is disabled");
 		return -1;
 	}
+	(void)size_mb;
 	if (dry_run)
 		return 0;
-	e = enabled ? swap_enable(size_mb) : swap_disable();
-	switch (e) {
-	case SWAP_OK:
-		return 0;
-	case SWAP_ERR_ALREADY_ENABLED:
-	case SWAP_ERR_NOT_ENABLED:
-		/* The plan said `enabled` was flipping and the shape check
-		 * above passed, so reaching here means something else moved
-		 * swap between the plan and the apply. That is now the only
-		 * way to get this message, which is what makes it true. */
-		snprintf(err, errsz, "swap is no longer in the state this plan was computed from");
-		return -1;
-	case SWAP_ERR_INVALID_SIZE:
-		snprintf(err, errsz, "\"size_mb\" is not a usable swap size");
-		return -1;
-	case SWAP_ERR_IO:
-		snprintf(err, errsz, "the swap file could not be written or activated");
-		return -1;
-	default:
-		snprintf(err, errsz, "the swap configuration could not be persisted");
-		return -1;
-	}
+	/* postSystemSwap enables at a size, deleteSystemSwap disables. A
+	 * 409 from either means something else moved swap between the plan
+	 * and the apply, and its own message says so. */
+	if (enabled)
+		return cfg_send_fields("POST", "/v1/system/swap", sup, "size_mb", err, errsz);
+	return cfg_send_fields("DELETE", "/v1/system/swap", sup, NULL, err, errsz);
 }
 
 static int cfg_apply_backup(const struct json_value *live, const struct json_value *sup,
@@ -969,44 +921,41 @@ static int reconcile_list(const struct json_value *live, const struct json_value
  * chooses, so there is no update: a difference can only be in an
  * observed member, which is never compared.
  */
-#define CFG_REGISTRATION_OPS(section, field, reg_call, unreg_call, what)                        \
+/*
+ * ADR-0419 stage 1: registering is a POST of the element's container to
+ * `collection`, and unregistering a DELETE of `collection/<container>`,
+ * each the section's own operation.
+ */
+#define CFG_REGISTRATION_OPS(section, field, collection, what)                                  \
 	static int cfg_##section##_create(const struct json_value *el, int dry_run, char *err,      \
 	                                  size_t errsz)                                             \
 	{                                                                                           \
 		const char *name;                                                                      \
                                                                                                 \
-		if (need_string(el, field, &name, err, errsz) != 0)                                    \
+		if (need_string(el, field, &name, err, errsz) != 0 ||                                  \
+		    cfg_segment_ok(what, name, err, errsz) != 0)                                       \
 			return -1;                                                                         \
 		if (dry_run)                                                                           \
 			return 0;                                                                          \
-		if (reg_call != 0) {                                                                   \
-			snprintf(err, errsz, "could not register %s as " what, name);                      \
-			return -1;                                                                         \
-		}                                                                                       \
-		return 0;                                                                               \
+		return cfg_send_fields("POST", collection, el, field, err, errsz);                     \
 	}                                                                                           \
 	static int cfg_##section##_remove(const struct json_value *el, int dry_run, char *err,      \
 	                                  size_t errsz)                                             \
 	{                                                                                           \
 		const char *name;                                                                      \
+		char path[320];                                                                        \
                                                                                                 \
-		if (need_string(el, field, &name, err, errsz) != 0)                                    \
+		if (need_string(el, field, &name, err, errsz) != 0 ||                                  \
+		    cfg_named_path(path, sizeof(path), collection, what, name, err, errsz) != 0)       \
 			return -1;                                                                         \
 		if (dry_run)                                                                           \
 			return 0;                                                                          \
-		if (unreg_call != 0) {                                                                 \
-			snprintf(err, errsz, "could not unregister %s as " what, name);                    \
-			return -1;                                                                         \
-		}                                                                                       \
-		return 0;                                                                               \
+		return cfg_send_fields("DELETE", path, el, NULL, err, errsz);                          \
 	}
 
-CFG_REGISTRATION_OPS(ntp_servers, "container", ntp_server_register(name),
-                     ntp_server_unregister(name), "an NTP server")
-CFG_REGISTRATION_OPS(syslog_targets, "container", syslogfwd_target_register(name),
-                     syslogfwd_target_unregister(name), "a syslog target")
-CFG_REGISTRATION_OPS(dhcp_servers, "container", dhcp_server_register(name),
-                     dhcp_server_unregister(name), "a DHCP server")
+CFG_REGISTRATION_OPS(ntp_servers, "container", "/v1/ntp/servers", "an NTP server")
+CFG_REGISTRATION_OPS(syslog_targets, "container", "/v1/syslog/targets", "a syslog target")
+CFG_REGISTRATION_OPS(dhcp_servers, "container", "/v1/dhcp/servers", "a DHCP server")
 
 static const struct cfg_elem_ops cfg_ops_ntp_servers = { cfg_ntp_servers_create, NULL,
                                                          cfg_ntp_servers_remove };
@@ -1020,34 +969,29 @@ static const struct cfg_elem_ops cfg_ops_dhcp_servers = { cfg_dhcp_servers_creat
 static int cfg_dhcp_relays_create(const struct json_value *el, int dry_run, char *err,
                                   size_t errsz)
 {
-	const char *name, *service;
+	const char *name;
 
-	if (need_string(el, "container", &name, err, errsz) != 0)
+	if (need_string(el, "container", &name, err, errsz) != 0 ||
+	    cfg_segment_ok("a DHCP relay", name, err, errsz) != 0)
 		return -1;
-	service = json_as_string(json_object_get(el, "service"));
 	if (dry_run)
 		return 0;
-	if (dhcp_relay_register(name, service) != DHCP_OK) {
-		snprintf(err, errsz, "could not register %s as a DHCP relay", name);
-		return -1;
-	}
-	return 0;
+	return cfg_send_fields("POST", "/v1/dhcp/relays", el, "container,service", err, errsz);
 }
 
 static int cfg_dhcp_relays_remove(const struct json_value *el, int dry_run, char *err,
                                   size_t errsz)
 {
 	const char *name;
+	char path[320];
 
-	if (need_string(el, "container", &name, err, errsz) != 0)
+	if (need_string(el, "container", &name, err, errsz) != 0 ||
+	    cfg_named_path(path, sizeof(path), "/v1/dhcp/relays", "a DHCP relay", name, err,
+	                   errsz) != 0)
 		return -1;
 	if (dry_run)
 		return 0;
-	if (dhcp_relay_unregister(name) != DHCP_OK) {
-		snprintf(err, errsz, "could not unregister %s as a DHCP relay", name);
-		return -1;
-	}
-	return 0;
+	return cfg_send_fields("DELETE", path, el, NULL, err, errsz);
 }
 
 static const struct cfg_elem_ops cfg_ops_dhcp_relays = { cfg_dhcp_relays_create, NULL,
@@ -1062,31 +1006,27 @@ static int cfg_ldap_servers_create(const struct json_value *el, int dry_run, cha
 	const char *name, *config_path;
 
 	if (need_string(el, "container", &name, err, errsz) != 0 ||
-	    need_string(el, "config_path", &config_path, err, errsz) != 0)
+	    need_string(el, "config_path", &config_path, err, errsz) != 0 ||
+	    cfg_segment_ok("an LDAP server", name, err, errsz) != 0)
 		return -1;
 	if (dry_run)
 		return 0;
-	if (ldap_server_register(name, config_path) != LDAP_SERVER_OK) {
-		snprintf(err, errsz, "could not register %s as an LDAP server", name);
-		return -1;
-	}
-	return 0;
+	return cfg_send_fields("POST", "/v1/ldap/servers", el, "container,config_path", err, errsz);
 }
 
 static int cfg_ldap_servers_remove(const struct json_value *el, int dry_run, char *err,
                                    size_t errsz)
 {
 	const char *name;
+	char path[320];
 
-	if (need_string(el, "container", &name, err, errsz) != 0)
+	if (need_string(el, "container", &name, err, errsz) != 0 ||
+	    cfg_named_path(path, sizeof(path), "/v1/ldap/servers", "an LDAP server", name, err,
+	                   errsz) != 0)
 		return -1;
 	if (dry_run)
 		return 0;
-	if (ldap_server_unregister(name) != LDAP_SERVER_OK) {
-		snprintf(err, errsz, "could not unregister the LDAP server %s", name);
-		return -1;
-	}
-	return 0;
+	return cfg_send_fields("DELETE", path, el, NULL, err, errsz);
 }
 
 static const struct cfg_elem_ops cfg_ops_ldap_servers = { cfg_ldap_servers_create, NULL,
@@ -1113,30 +1053,26 @@ static int cfg_dns_servers_create(const struct json_value *el, int dry_run, char
 		snprintf(err, errsz, "%s is not a running container", name);
 		return -1;
 	}
+	if (cfg_segment_ok("a DNS server", name, err, errsz) != 0)
+		return -1;
 	if (dry_run)
 		return 0;
-	if (dns_server_register(name, hosts_path) !=
-	    DNS_SERVER_OK) {
-		snprintf(err, errsz, "could not register %s as a DNS server", name);
-		return -1;
-	}
-	return 0;
+	return cfg_send_fields("POST", "/v1/dns/servers", el, "container,hosts_path", err, errsz);
 }
 
 static int cfg_dns_servers_remove(const struct json_value *el, int dry_run, char *err,
                                   size_t errsz)
 {
 	const char *name;
+	char path[320];
 
-	if (need_string(el, "container", &name, err, errsz) != 0)
+	if (need_string(el, "container", &name, err, errsz) != 0 ||
+	    cfg_named_path(path, sizeof(path), "/v1/dns/servers", "a DNS server", name, err,
+	                   errsz) != 0)
 		return -1;
 	if (dry_run)
 		return 0;
-	if (dns_server_unregister(name) != DNS_SERVER_OK) {
-		snprintf(err, errsz, "could not unregister the DNS server %s", name);
-		return -1;
-	}
-	return 0;
+	return cfg_send_fields("DELETE", path, el, NULL, err, errsz);
 }
 
 static const struct cfg_elem_ops cfg_ops_dns_servers = { cfg_dns_servers_create, NULL,
@@ -1196,16 +1132,35 @@ static int cfg_sysctl_create(const struct json_value *el, int dry_run, char *err
 	char value[SYSCTL_VALUE_MAX];
 	const char *key;
 
+	struct json_writer w;
+	char path[320], *body;
+	int rc;
+
 	if (need_string(el, "key", &key, err, errsz) != 0 ||
-	    sysctl_value_text(el, value, sizeof(value), err, errsz) != 0)
+	    sysctl_value_text(el, value, sizeof(value), err, errsz) != 0 ||
+	    cfg_named_path(path, sizeof(path), "/v1/system/sysctl", "a sysctl key", key, err,
+	                   errsz) != 0)
 		return -1;
 	if (dry_run)
 		return 0;
-	if (sysctlconfig_set(key, value) != SYSCTLCONFIG_OK) {
-		snprintf(err, errsz, "%s could not be set to \"%s\"", key, value);
+	/* putSystemSysctl sets the kernel's value now and persists it, so
+	 * an applied document is in force, not only saved. */
+	jw_init(&w);
+	jw_obj_open(&w);
+	jw_key(&w, "value");
+	jw_str(&w, value);
+	jw_key(&w, "persist");
+	jw_bool(&w, 1);
+	jw_obj_close(&w);
+	body = strndup(w.buf, w.len);
+	jw_free(&w);
+	if (body == NULL) {
+		snprintf(err, errsz, "out of memory");
 		return -1;
 	}
-	return 0;
+	rc = config_apply_run_op("PUT", path, body, err, errsz);
+	free(body);
+	return rc;
 }
 
 static int cfg_sysctl_update(const struct json_value *live_el, const struct json_value *sup_el,
@@ -1218,16 +1173,15 @@ static int cfg_sysctl_update(const struct json_value *live_el, const struct json
 static int cfg_sysctl_remove(const struct json_value *el, int dry_run, char *err, size_t errsz)
 {
 	const char *key;
+	char path[320];
 
-	if (need_string(el, "key", &key, err, errsz) != 0)
+	if (need_string(el, "key", &key, err, errsz) != 0 ||
+	    cfg_named_path(path, sizeof(path), "/v1/system/sysctl", "a sysctl key", key, err,
+	                   errsz) != 0)
 		return -1;
 	if (dry_run)
 		return 0;
-	if (sysctlconfig_delete(key) != SYSCTLCONFIG_OK) {
-		snprintf(err, errsz, "%s could not be removed", key);
-		return -1;
-	}
-	return 0;
+	return cfg_send_fields("DELETE", path, el, NULL, err, errsz);
 }
 
 static const struct cfg_elem_ops cfg_ops_sysctl = { cfg_sysctl_create, cfg_sysctl_update,
@@ -1280,24 +1234,21 @@ static int cfg_kernel_modules_create(const struct json_value *el, int dry_run, c
 	char options[KMOD_OPTIONS_MAX];
 	const struct json_value *jauto;
 	const char *name;
-	int autoload = 0;
+	char path[320];
 
 	if (need_string(el, "name", &name, err, errsz) != 0 ||
-	    kmod_options_text(el, options, sizeof(options), err, errsz) != 0)
+	    kmod_options_text(el, options, sizeof(options), err, errsz) != 0 ||
+	    cfg_named_path(path, sizeof(path), "/v1/system/kmod-config", "a module", name, err,
+	                   errsz) != 0)
 		return -1;
 	jauto = json_object_get(el, "autoload");
 	if (jauto == NULL || jauto->type != JSON_BOOL) {
 		snprintf(err, errsz, "\"autoload\" must be true or false");
 		return -1;
 	}
-	autoload = jauto->u.boolean;
 	if (dry_run)
 		return 0;
-	if (kmodconfig_set(name, options, 1, autoload) != KMODCONFIG_OK) {
-		snprintf(err, errsz, "the configuration for module %s was refused", name);
-		return -1;
-	}
-	return 0;
+	return cfg_send_fields("PUT", path, el, "default_options,autoload", err, errsz);
 }
 
 static int cfg_kernel_modules_update(const struct json_value *live_el,
@@ -1312,16 +1263,15 @@ static int cfg_kernel_modules_remove(const struct json_value *el, int dry_run, c
                                      size_t errsz)
 {
 	const char *name;
+	char path[320];
 
-	if (need_string(el, "name", &name, err, errsz) != 0)
+	if (need_string(el, "name", &name, err, errsz) != 0 ||
+	    cfg_named_path(path, sizeof(path), "/v1/system/kmod-config", "a module", name, err,
+	                   errsz) != 0)
 		return -1;
 	if (dry_run)
 		return 0;
-	if (kmodconfig_delete(name) != KMODCONFIG_OK) {
-		snprintf(err, errsz, "the configuration for module %s could not be removed", name);
-		return -1;
-	}
-	return 0;
+	return cfg_send_fields("DELETE", path, el, NULL, err, errsz);
 }
 
 static const struct cfg_elem_ops cfg_ops_kernel_modules = { cfg_kernel_modules_create,
@@ -1572,27 +1522,20 @@ static int cfg_disk_roles_create(const struct json_value *el, int dry_run, char 
 		return -1;
 	if (dry_run)
 		return 0;
-	if (diskrole_create(disk, role, g_containers_dir) != DISKROLE_OK) {
-		snprintf(err, errsz, "the role \"%s\" was refused for %s", role, disk);
-		return -1;
-	}
-	diskrole_mount_assigned(disk, g_containers_dir);
-	return 0;
+	return cfg_send_fields("POST", "/v1/storage-roles", el, "disk_name,role", err, errsz);
 }
 
 static int cfg_disk_roles_remove(const struct json_value *el, int dry_run, char *err, size_t errsz)
 {
 	const char *disk;
+	char path[320];
 
-	if (need_string(el, "disk_name", &disk, err, errsz) != 0)
+	if (need_string(el, "disk_name", &disk, err, errsz) != 0 ||
+	    cfg_named_path(path, sizeof(path), "/v1/storage-roles", "a disk", disk, err, errsz) != 0)
 		return -1;
 	if (dry_run)
 		return 0;
-	if (diskrole_delete(disk) != DISKROLE_OK) {
-		snprintf(err, errsz, "the role assignment for %s could not be removed", disk);
-		return -1;
-	}
-	return 0;
+	return cfg_send_fields("DELETE", path, el, NULL, err, errsz);
 }
 
 /*
@@ -1609,7 +1552,6 @@ static int cfg_trust_anchors_create(const struct json_value *el, int dry_run, ch
 {
 	struct pkicrypto_anchor info;
 	const char *pem, *fp;
-	char added[65];
 
 	if (need_string(el, "fingerprint", &fp, err, errsz) != 0 ||
 	    need_string(el, "pem", &pem, err, errsz) != 0)
@@ -1627,23 +1569,22 @@ static int cfg_trust_anchors_create(const struct json_value *el, int dry_run, ch
 	}
 	if (dry_run)
 		return 0;
-	return trustanchor_add(pem, strlen(pem), added, err, errsz) == TRUSTANCHOR_OK ? 0 : -1;
+	return cfg_send_fields("POST", "/v1/system/trust-anchors", el, "pem", err, errsz);
 }
 
 static int cfg_trust_anchors_remove(const struct json_value *el, int dry_run, char *err,
                                     size_t errsz)
 {
 	const char *fp;
+	char path[320];
 
-	if (need_string(el, "fingerprint", &fp, err, errsz) != 0)
+	if (need_string(el, "fingerprint", &fp, err, errsz) != 0 ||
+	    cfg_named_path(path, sizeof(path), "/v1/system/trust-anchors", "a trust anchor", fp,
+	                   err, errsz) != 0)
 		return -1;
 	if (dry_run)
 		return 0;
-	if (trustanchor_remove(fp) != TRUSTANCHOR_OK) {
-		snprintf(err, errsz, "trust anchor %.16s... could not be removed", fp);
-		return -1;
-	}
-	return 0;
+	return cfg_send_fields("DELETE", path, el, NULL, err, errsz);
 }
 
 static const struct cfg_elem_ops cfg_ops_trust_anchors = { cfg_trust_anchors_create, NULL,
@@ -1954,7 +1895,6 @@ static int build_plan(const struct json_value *doc, const char *containers_dir,
 			return -1;
 		}
 	}
-	g_containers_dir = containers_dir;
 	plans = calloc((size_t)config_section_count(), sizeof(*plans));
 	if (plans == NULL) {
 		snprintf(err, errsz, "out of memory");

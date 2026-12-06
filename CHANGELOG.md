@@ -6,6 +6,12 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### Config apply changes every section but `daemon` through its own operations (ADR-0419 stage 1, part 2)
+
+- **What changed:** the registrations (`dns_servers`, `dhcp_servers`, `dhcp_relays`, `ldap_servers`, `ntp_servers`, `syslog_targets`), `sysctl`, `kernel_modules`, `disk_roles`, `trust_anchors`, `zswap`, `wireless`, `storage_quota` and `swap` now send each change as their section's own request, as part 1 did for nine others. An applied `sysctl` entry is now set in the kernel as well as saved, which is what `putSystemSysctl` does; before, an apply only saved it until the next boot.
+- **`daemon` is the one left** (#789): the box renders `"port":0`, which `putDaemonConfig` refuses, so it still applies through its setters until the contract says what 0 means.
+- **Test:** `test_config_roundtrip` also round-trips `storage_quota`. The other sections in this part act on the host, so they are not exercised in a build container.
+
 ### Config apply changes nine more sections through their own operations, and is tested end to end (ADR-0419 stage 1)
 
 - **What changed:** `site`, `resolver`, `time`, `backup`, `dns_forwarders`, `dns_records`, `package_policies`, `package_sources` and `package_repositories` no longer call setters. Each change is the request its section's endpoint takes (`putSystemSite`, `putSystemResolv`, `putSystemNtp`, `putBackupConfig`, `setDnsForwarders`, `createDnsRecord`/`updateDnsRecord`/`deleteDnsRecord`, `setPkgPolicy`/`clearPkgPolicy`, and the source and repository operations), run through `config_apply_run_op()` as #783 did for `ldap_groups` and `ldap`. **So an apply now needs each section's own permission, not only `config:write`.** A name that becomes a path segment is refused if it is not one segment.

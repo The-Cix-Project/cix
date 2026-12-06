@@ -38,7 +38,7 @@ extern char **environ;
 static const char *const SECTIONS[] = {
 	"site",          "resolver",        "time",           "backup",
 	"dns_forwarders", "dns_records",    "package_policies", "package_sources",
-	"package_repositories",
+	"package_repositories", "storage_quota",
 };
 #define N_SECTIONS ((int)(sizeof(SECTIONS) / sizeof(SECTIONS[0])))
 
@@ -230,6 +230,20 @@ int main(void)
 	       201, "a recipe source");
 	expect(&a, "POST", "/v1/pkg/repositories",
 	       "{\"name\":\"rtrepo\",\"url\":\"http://192.0.2.80:8080\"}", 201, "a repository");
+	/* The quota mode only persists (ADR-0359): flip A to whichever mode
+	 * it is not in, so the test does not depend on the default. */
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&a, "GET", "/v1/storage/quota", NULL, &r) == 0 && r.status == 200) {
+		const char *m = json_as_string(json_object_get(r.json, "mode"));
+
+		expect(&a, "PUT", "/v1/storage/quota",
+		       m != NULL && strcmp(m, "full") == 0 ? "{\"mode\":\"simple\"}"
+		                                           : "{\"mode\":\"full\"}",
+		       200, "the quota mode");
+	} else {
+		check(0, "A's quota mode reads");
+	}
+	cix_response_free(&r);
 
 	memset(&r, 0, sizeof(r));
 	if (cix_client_request(&a, "GET", "/v1/config", NULL, &r) != 0 || r.status != 200 ||

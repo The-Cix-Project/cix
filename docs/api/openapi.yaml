@@ -184,9 +184,10 @@ paths:
         so whatever those endpoints refuse -- an app password writing
         identities, a protected group, the last group granting
         identity:write -- an apply refuses too. ADR-0419 stage 1 moves
-        site, resolver, time, backup, dns_forwarders, dns_records,
-        package_policies, package_sources and package_repositories onto
-        their own operations the same way. Because an apply runs
+        every other section onto its own operations the same way,
+        except `daemon`, which still applies through its setters. An
+        applied sysctl entry is set in the kernel as well as saved, as
+        putSystemSysctl does. Because an apply runs
         other operations itself, it is not an MCP tool (ADR-0368);
         getConfig and diffConfig are.
       operationId: applyConfig
