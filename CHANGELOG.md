@@ -6,6 +6,12 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A record can be its address's reverse-lookup name (#760)
+
+- **Before:** the DNS servers answered an address's reverse lookup (PTR) with whichever of its records was created first, and nothing could choose otherwise. On the site box nine addresses carry a container's own name and an interface name added later, and the owner's rule is that the interface name answers.
+- **Now:** a record with `ptr: true` (`cixctl dns record create|update --ptr=on`) is its address's PTR name, listed first for that address in the servers' hosts file; one per address, and a second is refused with 409 before anything changes. `cixctl dns record ls` marks it. A configuration apply sets it the same way.
+- **Also fixed:** applying a configuration that adds or changes a DNS record dereferenced a NULL pointer in `dns_record_create()` and `dns_record_update()`.
+
 ### A job in flight shows the version it is building (#744)
 
 - **Before:** a package's `version` is the installed one until a job installs, and nothing else named the job's own version. On the site box (2026-11-26) the In Flight card for an upgrade of `gcc-libs` building 16.2.0-22 said 16.2.0-20, and a cancelled 16.2.0-21 build was recorded in the build history as 16.2.0-20.

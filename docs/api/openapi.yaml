@@ -10165,7 +10165,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: A record with this name already exists
+          description: >-
+            A record with this name already exists, or (#760) ptr is true and
+            another record is already this address's PTR name.
           content:
             application/json:
               schema:
@@ -10227,6 +10229,13 @@ paths:
                   title: Address
                   format: ipv4
                   description: The IPv4 address this name should now resolve to.
+                ptr:
+                  type: boolean
+                  title: Reverse-lookup name
+                  description: >
+                    Mark or unmark this name as its address's PTR name (#760);
+                    absent leaves it as it is. A second record for one address
+                    is 409.
       responses:
         "200":
           description: Record updated
@@ -10242,6 +10251,12 @@ paths:
                 $ref: "#/components/schemas/Error"
         "404":
           description: No record with this name
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: ptr is true and another record is already this address's PTR name (#760)
           content:
             application/json:
               schema:
@@ -23883,6 +23898,12 @@ components:
           title: Address
           format: ipv4
           description: The IPv4 address this name resolves to.
+        ptr:
+          type: boolean
+          title: Reverse-lookup name
+          description: >
+            Make this name what its address's PTR answers with (#760). A
+            second record for one address is 409.
 
     DnsRecord:
       type: object
@@ -23903,6 +23924,14 @@ components:
             "__host" is a reserved sentinel (never a real container
             name, ADR-0128): the daemon's own auto-maintained instance
             DNS record for its own FQDN (ADR-0053).
+        ptr:
+          type: boolean
+          description: >
+            Whether this record's name is what its address's PTR (reverse
+            lookup) answers with (#760). At most one record per address is;
+            the DNS servers' hosts file lists it first for its address, since
+            dnsmasq answers a PTR with the first name it read. When none is,
+            the oldest record for the address answers.
 
     DnsServerBindingCreateRequest:
       type: object

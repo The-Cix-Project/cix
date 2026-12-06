@@ -258,9 +258,9 @@ Default base URL: `http://127.0.0.1/v1` (port 80, loopback-only by default; see 
 | GET | `/images/{name}/recipe/export` | The live manifest as an image recipe, to commit to cix-recipes (ADR-0320) |
 | POST | `/images/{name}/rename` | Rename an image, moving its package rows with it (issue #124). Refused while a container uses it |
 | GET | `/dns/records` | List all DNS records this daemon knows about |
-| POST | `/dns/records` | Create a DNS record (name -> IP, persisted across restarts) |
+| POST | `/dns/records` | Create a DNS record (name -> IP, persisted across restarts). `ptr: true` makes the name what its address's reverse lookup answers with; one per address, a second is `409` (#760) |
 | GET | `/dns/records/{name}` | Inspect one DNS record |
-| PUT | `/dns/records/{name}` | Edit an existing DNS record's ip in place (task #749) |
+| PUT | `/dns/records/{name}` | Edit an existing DNS record's ip in place (task #749), and mark or unmark it as its address's PTR name with `ptr` (#760) |
 | DELETE | `/dns/records/{name}` | Remove a DNS record |
 | GET | `/dns/servers` | List all registered DNS server bindings |
 | POST | `/dns/servers` | Register a running container as a DNS-serving target |

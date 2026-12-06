@@ -27,6 +27,10 @@ struct dns_record {
 	 * name -- the record is auto-deleted when it's deleted (see
 	 * dns_record_forget_owner()). */
 	char owner_container[DNS_OWNER_NAME_MAX];
+	/* #760: this record's name is what its address's PTR answers with.
+	 * At most one record per address; the hosts file writes it first,
+	 * since dnsmasq answers a PTR with the first name it read. */
+	int ptr;
 };
 
 enum dns_error {
@@ -36,7 +40,8 @@ enum dns_error {
 	DNS_ERR_DUPLICATE,
 	DNS_ERR_FULL,
 	DNS_ERR_NOT_FOUND,
-	DNS_ERR_PERSIST_FAILED
+	DNS_ERR_PERSIST_FAILED,
+	DNS_ERR_PTR_TAKEN /* #760: another record is already its address's PTR */
 };
 
 /* Loads persisted records (if any) at startup. Unlike networks, there
@@ -69,6 +74,12 @@ enum dns_error dns_record_create(const char *name, uint32_t ip_be, const char *o
  * record has; owner_container is never editable via this path. */
 enum dns_error dns_record_update(const char *name, uint32_t ip_be, struct dns_record **out);
 enum dns_error dns_record_delete(const char *name);
+/* #760: the record holding address ip_be's PTR other than except (NULL
+ * for none), or NULL. */
+const struct dns_record *dns_ptr_holder(uint32_t ip_be, const char *except);
+/* #760: marks (ptr 1) or unmarks name as its address's PTR name;
+ * DNS_ERR_PTR_TAKEN when another record already is. */
+enum dns_error dns_record_set_ptr(const char *name, int ptr);
 struct dns_record *dns_record_find(const char *name);
 
 /* Best-effort cleanup on container deletion: deletes name's record iff

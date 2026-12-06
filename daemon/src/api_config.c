@@ -1600,6 +1600,28 @@ static int record_ip(const struct json_value *el, uint32_t *out, char *err, size
 }
 
 /*
+ * #760: a record's `ptr` from the document, applied through the same
+ * setter the API uses, so a second PTR for one address is refused here
+ * as there. Absent means leave it as it is.
+ */
+static int cfg_dns_record_ptr(const struct json_value *el, const char *name, char *err,
+                              size_t errsz)
+{
+	const struct json_value *p = json_object_get(el, "ptr");
+	enum dns_error derr;
+
+	if (p == NULL || p->type != JSON_BOOL)
+		return 0;
+	derr = dns_record_set_ptr(name, p->u.boolean);
+	if (derr == DNS_OK)
+		return 0;
+	snprintf(err, errsz, "the record %s could not be %s as its address's PTR name%s", name,
+	         p->u.boolean ? "marked" : "unmarked",
+	         derr == DNS_ERR_PTR_TAKEN ? ": another record already is" : "");
+	return -1;
+}
+
+/*
  * `owner` is observed -- it records which container's lifecycle a
  * record is tied to, which only the creating container can establish.
  * A record created from this document belongs to the operator, so the
@@ -1620,7 +1642,7 @@ static int cfg_dns_records_create(const struct json_value *el, int dry_run, char
 		snprintf(err, errsz, "the record %s was refused", name);
 		return -1;
 	}
-	return 0;
+	return cfg_dns_record_ptr(el, name, err, errsz);
 }
 
 static int cfg_dns_records_update(const struct json_value *live_el,
@@ -1640,7 +1662,7 @@ static int cfg_dns_records_update(const struct json_value *live_el,
 		snprintf(err, errsz, "the record %s could not be updated", name);
 		return -1;
 	}
-	return 0;
+	return cfg_dns_record_ptr(sup_el, name, err, errsz);
 }
 
 static int cfg_dns_records_remove(const struct json_value *el, int dry_run, char *err,

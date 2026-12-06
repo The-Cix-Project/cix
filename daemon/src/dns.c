@@ -96,6 +96,11 @@ static int parse_persisted_entry(const struct json_value *item, struct dns_recor
 	slot->ip_be = addr.s_addr;
 	if (owner != NULL)
 		strncpy(slot->owner_container, owner, sizeof(slot->owner_container) - 1);
+	{
+		const struct json_value *p = json_object_get(item, "ptr"); /* #760 */
+
+		slot->ptr = p != NULL && p->type == JSON_BOOL && p->u.boolean;
+	}
 	return 0;
 }
 
@@ -328,7 +333,8 @@ enum dns_error dns_record_create(const char *name, uint32_t ip_be, const char *o
 	}
 
 	dns_server_sync_all();
-	*out = e;
+	if (out != NULL) /* api_config.c passes NULL (config apply) */
+		*out = e;
 	return DNS_OK;
 }
 
@@ -354,6 +360,9 @@ enum dns_error dns_record_update(const char *name, uint32_t ip_be, struct dns_re
 
 	if (e == NULL)
 		return DNS_ERR_NOT_FOUND;
+	/* #760: a PTR record cannot move onto an address another answers. */
+	if (e->ptr && ip_be != e->ip_be && dns_ptr_holder(ip_be, name) != NULL)
+		return DNS_ERR_PTR_TAKEN;
 
 	old_ip_be = e->ip_be;
 	e->ip_be = ip_be;
@@ -364,7 +373,40 @@ enum dns_error dns_record_update(const char *name, uint32_t ip_be, struct dns_re
 	}
 
 	dns_server_sync_all();
-	*out = e;
+	if (out != NULL)
+		*out = e;
+	return DNS_OK;
+}
+
+const struct dns_record *dns_ptr_holder(uint32_t ip_be, const char *except)
+{
+	int i;
+
+	for (i = 0; i < DNS_MAX_RECORDS; i++)
+		if (g_records[i].name[0] != '\0' && g_records[i].ptr && g_records[i].ip_be == ip_be &&
+		    (except == NULL || strcmp(g_records[i].name, except) != 0))
+			return &g_records[i];
+	return NULL;
+}
+
+enum dns_error dns_record_set_ptr(const char *name, int ptr)
+{
+	struct dns_record *e = dns_record_find(name);
+	int old;
+
+	if (e == NULL)
+		return DNS_ERR_NOT_FOUND;
+	if (ptr && dns_ptr_holder(e->ip_be, name) != NULL)
+		return DNS_ERR_PTR_TAKEN;
+	if (e->ptr == (ptr != 0))
+		return DNS_OK;
+	old = e->ptr;
+	e->ptr = ptr != 0;
+	if (save_state() != 0) {
+		e->ptr = old;
+		return DNS_ERR_PERSIST_FAILED;
+	}
+	dns_server_sync_all();
 	return DNS_OK;
 }
 
@@ -409,6 +451,8 @@ void dns_write_json_one(const struct dns_record *rec, struct json_writer *w)
 		jw_str(w, rec->owner_container);
 	else
 		jw_null(w);
+	jw_key(w, "ptr");
+	jw_bool(w, rec->ptr);
 	jw_obj_close(w);
 }
 
@@ -553,7 +597,7 @@ void dns_forwarders_sync_all(void)
 int dns_render_hosts(char *buf, size_t buf_size)
 {
 	size_t off = 0;
-	int i;
+	int i, pass, full = 0;
 
 	if (buf_size == 0)
 		return -1;
@@ -569,19 +613,26 @@ int dns_render_hosts(char *buf, size_t buf_size)
 		memcpy(buf, loopback, sizeof(loopback));
 		off = sizeof(loopback) - 1;
 	}
-	for (i = 0; i < DNS_MAX_RECORDS; i++) {
+	/*
+	 * #760: two passes, the PTR records first. dnsmasq answers an
+	 * address's PTR with the first name it read for it, so slot order
+	 * made the oldest record the PTR whatever anyone wanted.
+	 */
+	for (pass = 0; pass < 2 && !full; pass++)
+	for (i = 0; i < DNS_MAX_RECORDS && !full; i++) {
 		struct in_addr a;
 		char ipstr[INET_ADDRSTRLEN];
 		int written;
 
-		if (g_records[i].name[0] == '\0')
+		if (g_records[i].name[0] == '\0' || g_records[i].ptr != (pass == 0))
 			continue;
 		a.s_addr = g_records[i].ip_be;
 		inet_ntop(AF_INET, &a, ipstr, sizeof(ipstr));
 		written = snprintf(buf + off, buf_size - off, "%s %s\n", ipstr, g_records[i].name);
 		if (written < 0 || (size_t)written >= buf_size - off) {
 			buf[off] = '\0';
-			break; /* record set too large for the buffer; truncate gracefully */
+			full = 1; /* record set too large for the buffer; truncate gracefully */
+			break;
 		}
 		off += (size_t)written;
 	}

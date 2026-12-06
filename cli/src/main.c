@@ -262,9 +262,9 @@ static const char USAGE_TEXT[] =
 	        "  devicemap ls  -- each mapping's state: present, absent, or ambiguous (a kind\n"
 	        "               that names one device matched several, so it is refused)\n"
 	        "  devicemap rm NAME\n"
-	        "  dns record create --name=NAME --ip=A.B.C.D\n"
+	        "  dns record create --name=NAME --ip=A.B.C.D [--ptr=on|off]\n"
 	        "  dns record ls\n"
-	        "  dns record update --name=NAME --ip=A.B.C.D\n"
+	        "  dns record update --name=NAME --ip=A.B.C.D [--ptr=on|off]\n"
 	        "  dns record rm NAME\n"
 	        "  dns provision [--replica=NAME ...] [--no-resolver]  -- applies the DNS\n"
 	        "               deployments, registers each server and points the host's\n"
@@ -1830,8 +1830,12 @@ static void fmt_dns_record_line(const struct json_value *v)
 	const char *name = json_str_field(v, "name");
 	const char *ip = json_str_field(v, "ip");
 	const char *owner = json_str_field(v, "owner");
+	const struct json_value *ptr = json_object_get(v, "ptr");
 
-	printf("%-30s %-16s %s\n", name, ip, owner_display(owner));
+	/* #760: "ptr" when this name answers its address's reverse lookup. */
+	printf("%-30s %-16s %-4s %s\n", name, ip,
+	       ptr != NULL && ptr->type == JSON_BOOL && ptr->u.boolean ? "ptr" : "-",
+	       owner_display(owner));
 }
 
 static void fmt_dns_record_list(const struct json_value *v)
@@ -13851,11 +13855,15 @@ static int cmd_dns_record_create(const struct cix_client *c, int json_mode, int 
 	struct json_writer w;
 	struct cix_response r;
 
+	int ptr = -1; /* #760: --ptr=on|off; -1 leaves it out */
+
 	for (i = 0; i < argc; i++) {
 		if (strncmp(argv[i], "--name=", 7) == 0)
 			name = argv[i] + 7;
 		else if (strncmp(argv[i], "--ip=", 5) == 0)
 			ip = argv[i] + 5;
+		else if (strcmp(argv[i], "--ptr=on") == 0 || strcmp(argv[i], "--ptr=off") == 0)
+			ptr = strcmp(argv[i], "--ptr=on") == 0;
 		else {
 			fprintf(stderr, "cixctl: unknown dns record create option '%s'\n", argv[i]);
 			return 2;
@@ -13863,7 +13871,8 @@ static int cmd_dns_record_create(const struct cix_client *c, int json_mode, int 
 	}
 
 	if (name == NULL || ip == NULL) {
-		fprintf(stderr, "usage: cixctl dns record create --name=NAME --ip=A.B.C.D\n");
+		fprintf(stderr,
+		        "usage: cixctl dns record create --name=NAME --ip=A.B.C.D [--ptr=on|off]\n");
 		return 2;
 	}
 
@@ -13873,6 +13882,10 @@ static int cmd_dns_record_create(const struct cix_client *c, int json_mode, int 
 	jw_str(&w, name);
 	jw_key(&w, "ip");
 	jw_str(&w, ip);
+	if (ptr >= 0) {
+		jw_key(&w, "ptr");
+		jw_bool(&w, ptr);
+	}
 	jw_obj_close(&w);
 	w.buf[w.len] = '\0';
 
@@ -13906,11 +13919,15 @@ static int cmd_dns_record_update(const struct cix_client *c, int json_mode, int 
 	struct cix_response r;
 	char path[256];
 
+	int ptr = -1; /* #760: --ptr=on|off; -1 leaves it as it is */
+
 	for (i = 0; i < argc; i++) {
 		if (strncmp(argv[i], "--name=", 7) == 0)
 			name = argv[i] + 7;
 		else if (strncmp(argv[i], "--ip=", 5) == 0)
 			ip = argv[i] + 5;
+		else if (strcmp(argv[i], "--ptr=on") == 0 || strcmp(argv[i], "--ptr=off") == 0)
+			ptr = strcmp(argv[i], "--ptr=on") == 0;
 		else {
 			fprintf(stderr, "cixctl: unknown dns record update option '%s'\n", argv[i]);
 			return 2;
@@ -13918,7 +13935,8 @@ static int cmd_dns_record_update(const struct cix_client *c, int json_mode, int 
 	}
 
 	if (name == NULL || ip == NULL) {
-		fprintf(stderr, "usage: cixctl dns record update --name=NAME --ip=A.B.C.D\n");
+		fprintf(stderr,
+		        "usage: cixctl dns record update --name=NAME --ip=A.B.C.D [--ptr=on|off]\n");
 		return 2;
 	}
 
@@ -13926,6 +13944,10 @@ static int cmd_dns_record_update(const struct cix_client *c, int json_mode, int 
 	jw_obj_open(&w);
 	jw_key(&w, "ip");
 	jw_str(&w, ip);
+	if (ptr >= 0) {
+		jw_key(&w, "ptr");
+		jw_bool(&w, ptr);
+	}
 	jw_obj_close(&w);
 	w.buf[w.len] = '\0';
 

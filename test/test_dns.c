@@ -781,6 +781,80 @@ int main(void)
 	}
 	cix_response_free(&r);
 
+	/* #760: one record per address answers its PTR, and the hosts file
+	 * lists it first for that address, since dnsmasq answers a PTR with
+	 * the first name it read. A second PTR is 409 and writes nothing. */
+	{
+		const char *old_at, *new_at;
+
+		memset(&r, 0, sizeof(r));
+		if (cix_client_request(&client, "POST", "/v1/dns/records",
+		                       "{\"name\":\"ptrold.test\",\"ip\":\"10.8.8.8\"}", &r) != 0 ||
+		    r.status != 201) {
+			fprintf(stderr, "FAIL: #760 POST ptrold.test, status=%d\n", r.status);
+			ok = 0;
+		}
+		cix_response_free(&r);
+		memset(&r, 0, sizeof(r));
+		if (cix_client_request(&client, "POST", "/v1/dns/records",
+		                       "{\"name\":\"ptrnew.test\",\"ip\":\"10.8.8.8\",\"ptr\":true}", &r) != 0 ||
+		    r.status != 201 || r.body == NULL || strstr(r.body, "\"ptr\":true") == NULL) {
+			fprintf(stderr, "FAIL: #760 POST ptrnew.test with ptr, status=%d %s\n", r.status,
+			        r.body != NULL ? r.body : "");
+			ok = 0;
+		}
+		cix_response_free(&r);
+		memset(&r, 0, sizeof(r));
+		if (cix_client_request(&client, "POST", "/v1/dns/records",
+		                       "{\"name\":\"ptrdup.test\",\"ip\":\"10.8.8.8\",\"ptr\":true}", &r) != 0 ||
+		    r.status != 409) {
+			fprintf(stderr, "FAIL: #760 a second PTR for one address expected 409, got %d\n",
+			        r.status);
+			ok = 0;
+		}
+		cix_response_free(&r);
+		memset(&r, 0, sizeof(r));
+		if (cix_client_request(&client, "GET", "/v1/dns/records/ptrdup.test", NULL, &r) != 0 ||
+		    r.status != 404) {
+			fprintf(stderr, "FAIL: #760 the refused PTR record was created anyway (%d)\n", r.status);
+			ok = 0;
+		}
+		cix_response_free(&r);
+		memset(&r, 0, sizeof(r));
+		if (cix_client_request(&client, "PUT", "/v1/dns/records/ptrold.test",
+		                       "{\"ip\":\"10.8.8.8\",\"ptr\":true}", &r) != 0 ||
+		    r.status != 409) {
+			fprintf(stderr, "FAIL: #760 marking a second PTR by update expected 409, got %d\n",
+			        r.status);
+			ok = 0;
+		}
+		cix_response_free(&r);
+		memset(&r, 0, sizeof(r));
+		if (cix_client_request(&client, "GET",
+		                       "/v1/containers/dnsserver/files?path=/etc/dnsmasq-hosts", NULL,
+		                       &r) != 0 ||
+		    r.status != 200 || r.body == NULL) {
+			fprintf(stderr, "FAIL: #760 read dnsmasq-hosts, status=%d\n", r.status);
+			ok = 0;
+		} else {
+			old_at = strstr(r.body, "10.8.8.8 ptrold.test\n");
+			new_at = strstr(r.body, "10.8.8.8 ptrnew.test\n");
+			if (old_at == NULL || new_at == NULL || new_at > old_at) {
+				fprintf(stderr,
+				        "FAIL: #760 the PTR record ptrnew.test must come before ptrold.test: %s\n",
+				        r.body);
+				ok = 0;
+			}
+		}
+		cix_response_free(&r);
+		memset(&r, 0, sizeof(r));
+		cix_client_request(&client, "DELETE", "/v1/dns/records/ptrold.test", NULL, &r);
+		cix_response_free(&r);
+		memset(&r, 0, sizeof(r));
+		cix_client_request(&client, "DELETE", "/v1/dns/records/ptrnew.test", NULL, &r);
+		cix_response_free(&r);
+	}
+
 	/* Round-trip through the endpoint, and the validation rules. */
 	memset(&r, 0, sizeof(r));
 	if (cix_client_request(&client, "GET", "/v1/dns/forwarders", NULL, &r) != 0 ||

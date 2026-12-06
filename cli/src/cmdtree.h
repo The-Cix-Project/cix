@@ -1180,12 +1180,14 @@ static const char *const n_dns_provision_flags[] = {
 static const char *const n_dns_record_create_flags[] = {
 	"--ip=",
 	"--name=",
+	"--ptr=",
 	NULL
 };
 
 static const char *const n_dns_record_update_flags[] = {
 	"--ip=",
 	"--name=",
+	"--ptr=",
 	NULL
 };
 

@@ -33,6 +33,11 @@ static void respond_dns_error(int fd, enum dns_error err)
 	case DNS_ERR_NOT_FOUND:
 		respond_error(fd, 404, "Not Found", "no such DNS record");
 		break;
+	case DNS_ERR_PTR_TAKEN:
+		respond_error(fd, 409, "Conflict",
+		              "another record is already this address's PTR name; unmark it first "
+		              "(#760)");
+		break;
 	case DNS_ERR_PERSIST_FAILED:
 	default:
 		respond_error(fd, 500, "Internal Server Error", "DNS record operation failed");
@@ -48,6 +53,7 @@ void handle_dns_record_create(int fd, const char *body, size_t body_len)
 	struct in_addr addr;
 	struct dns_record *rec;
 	enum dns_error derr;
+	int ptr;
 	struct json_writer w;
 
 	root = json_parse(body, body_len);
@@ -69,9 +75,21 @@ void handle_dns_record_create(int fd, const char *body, size_t body_len)
 	 * appended server-side -- a name that already contains a dot is
 	 * left exactly as typed, no daemon-side override, ever. */
 	siteconfig_qualify(name, qualified_name, sizeof(qualified_name));
+	{
+		const struct json_value *p = json_object_get(root, "ptr"); /* #760 */
+
+		ptr = p != NULL && p->type == JSON_BOOL && p->u.boolean;
+	}
+	json_free(root);
+	/* #760: refused before anything is written. */
+	if (ptr && dns_ptr_holder(addr.s_addr, NULL) != NULL) {
+		respond_dns_error(fd, DNS_ERR_PTR_TAKEN);
+		return;
+	}
 
 	derr = dns_record_create(qualified_name, addr.s_addr, NULL, &rec);
-	json_free(root);
+	if (derr == DNS_OK && ptr)
+		derr = dns_record_set_ptr(qualified_name, 1);
 
 	if (derr != DNS_OK) {
 		respond_dns_error(fd, derr);
@@ -136,6 +154,7 @@ void handle_dns_record_update(int fd, const char *name, const char *body, size_t
 	struct in_addr addr;
 	struct dns_record *rec;
 	enum dns_error derr;
+	int ptr;
 	struct json_writer w;
 
 	root = json_parse(body, body_len);
@@ -150,13 +169,26 @@ void handle_dns_record_update(int fd, const char *name, const char *body, size_t
 		respond_error(fd, 400, "Bad Request", "ip missing or invalid");
 		return;
 	}
+	{
+		/* #760: optional; absent leaves the record's ptr as it is. */
+		const struct json_value *p = json_object_get(root, "ptr");
+
+		ptr = p != NULL && p->type == JSON_BOOL ? p->u.boolean : -1;
+	}
 	json_free(root);
 
 	/* task #760: see handle_dns_record_get_one()'s own comment above --
 	 * same qualify-before-lookup fix, so a record created with a bare
 	 * --name= can be updated back with that same bare name. */
 	siteconfig_qualify(name, qualified_name, sizeof(qualified_name));
+	/* Issue #760: a PTR conflict is refused before anything is written. */
+	if (ptr == 1 && dns_ptr_holder(addr.s_addr, qualified_name) != NULL) {
+		respond_dns_error(fd, DNS_ERR_PTR_TAKEN);
+		return;
+	}
 	derr = dns_record_update(qualified_name, addr.s_addr, &rec);
+	if (derr == DNS_OK && ptr >= 0)
+		derr = dns_record_set_ptr(qualified_name, ptr);
 	if (derr != DNS_OK) {
 		respond_dns_error(fd, derr);
 		return;
