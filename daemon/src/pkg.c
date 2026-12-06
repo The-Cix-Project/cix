@@ -18406,10 +18406,8 @@ static int chain_start_next(int chain_idx, pid_t *out_pid, int *out_pidfd)
 	g_chains[chain_idx].dep_queue_pos++;
 	perr = start_fetch_for(g_chains[chain_idx].dep_queue[g_chains[chain_idx].dep_queue_pos],
 	                        chain_idx, out_pid, out_pidfd);
-	if (perr == PKG_OK) {
-		*out_chain_idx = chain_idx;
-		return 1;
-	}
+	if (perr == PKG_OK)
+		return 1; /* the caller has set *out_chain_idx */
 	/*
 	 * Couldn't start the next dependency: the chain is abandoned,
 	 * and it is said here because nothing else will say it. The
@@ -18450,8 +18448,7 @@ static int install_finish(int chain_idx, struct pkg_entry *e, int is_final, pid_
 		snprintf(out_hostbuild_done_name, PKG_NAME_MAX, "%s", e->name);
 
 	if (!is_final) {
-		/* 1 registers the next member's fetch under *out_chain_idx,
-		 * which a build completion's caller does not set itself. */
+		/* 1 registers the next member's fetch under *out_chain_idx. */
 		*out_chain_idx = chain_idx;
 		return chain_start_next(chain_idx, out_pid, out_pidfd);
 	}
