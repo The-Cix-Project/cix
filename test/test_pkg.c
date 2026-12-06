@@ -5158,6 +5158,45 @@ int main(void)
 					ok = 0;
 				}
 				cix_response_free(&r);
+				/* The refused resume leaves the kept build container,
+				 * and #770 keeps its slot out of use until it is
+				 * deleted, which the tests after this one need. */
+				snprintf(path, sizeof(path), "/v1/pkg/%s@%s", top, img);
+				memset(&dr, 0, sizeof(dr));
+				if (cix_client_request(&client, "GET", path, NULL, &dr) == 0 &&
+				    dr.status == 200 && json_str_field(dr.json, "kept_build_container") != NULL) {
+					char cpath[160];
+					struct cix_response cr;
+					int k;
+
+					snprintf(cpath, sizeof(cpath), "/v1/containers/%s",
+					         json_str_field(dr.json, "kept_build_container"));
+					memset(&cr, 0, sizeof(cr));
+					if (cix_client_request(&client, "DELETE", cpath, NULL, &cr) != 0 ||
+					    cr.status >= 300) {
+						fprintf(stderr, "FAIL: ADR-0416 DELETE %s, status=%d\n", cpath,
+						        cr.status);
+						ok = 0;
+					}
+					cix_response_free(&cr);
+					/* Teardown is asynchronous (#417): the slot is free
+					 * once the container is gone. */
+					for (k = 0; ok && k < 100; k++) {
+						memset(&cr, 0, sizeof(cr));
+						if (cix_client_request(&client, "GET", cpath, NULL, &cr) == 0 &&
+						    cr.status == 404) {
+							cix_response_free(&cr);
+							break;
+						}
+						cix_response_free(&cr);
+						usleep(200000);
+					}
+				} else {
+					fprintf(stderr,
+					        "FAIL: ADR-0416 %s has no kept build container to remove\n", path);
+					ok = 0;
+				}
+				cix_response_free(&dr);
 				break;
 			}
 			if (ok && r.status != 202) {
