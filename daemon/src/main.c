@@ -25599,6 +25599,10 @@ static void handle_pkg_bad_version_delete(int fd, const char *name, const char *
 	logstore_write("cixd", "info", "pkg: bad-version mark %s@%s cleared; rolling may try it again",
 	               name, version);
 	http_write_response(fd, 204, "No Content", "application/json", "", 0);
+	/* #756: the followers a mark held back roll now, through the pass a
+	 * finished package job runs, not at whatever unrelated job ends next.
+	 * After the response: the pass may stop and arm restarts. */
+	apply_rolling_container_restarts();
 }
 
 /* GET /v1/pkg/{name}/upstream-keys (ADR-0318) */
@@ -41164,6 +41168,29 @@ static void restart_was_refused(const char *name, const char *why)
 	arm_restart_timer(name, restart_backoff_delay(def));
 }
 
+/*
+ * #756: a rolled container's create was refused -- by the restart timer
+ * or the rolling-restart replay. That happens before the container's
+ * own process runs (cgroup, network, mounts, staging), so nothing the
+ * rolled image version holds is at fault, and ADR-0323's rollback, which
+ * marks that version's packages bad, is wrong for it: on the site box
+ * (2026-11-27) a host-side network setup error marked two good packages
+ * bad and held them until an operator cleared them. The create is
+ * retried on ADR-0346's backoff with the roll still pending; its
+ * probation starts once a create succeeds. A version that fails once it
+ * runs -- a crash loop, never ready, a failed health check -- still
+ * rolls back and is marked (the roll watch).
+ */
+static void roll_create_refused(const struct container_def *def, const char *name,
+                                const char *why)
+{
+	logstore_write("cixd", "error",
+	               "%s: its create on rolled image version %.12s was refused before it ran: %s "
+	               "-- retried, with nothing marked bad (#756)",
+	               name, def->roll_to, why);
+	restart_was_refused(name, why);
+}
+
 static void arm_restart_timer(const char *name, int delay_seconds)
 {
 	int tfd;
@@ -41277,20 +41304,15 @@ static void handle_restart_timer_event(struct conn *cc)
 		    sizeof(err_msg));
 
 		if (status != 0) {
-			/* ADR-0323 answer 4: a rolled version that can no longer
-			 * be created goes back now; nothing else would restart it. */
-			if (def->roll_to[0] != '\0') {
-				char reason[300];
-
-				logstore_write("cixd", "error", "container %s: restart refused: %s",
-				               cc->restart_name, err_msg);
-				snprintf(reason, sizeof(reason), "could not be restarted: %s", err_msg);
-				roll_back(def, reason);
-				arm_restart_timer(cc->restart_name, 1);
-			} else {
+			/* #756: a refused create is never the rolled version's
+			 * fault, so it is retried, the roll still pending. */
+			if (def->roll_to[0] != '\0')
+				roll_create_refused(def, cc->restart_name, err_msg);
+			else
 				restart_was_refused(cc->restart_name, err_msg);
-			}
 		} else {
+			struct container_def *now = containerdef_find(cc->restart_name);
+
 			if (was_refused) {
 				containerdef_set_restart_refused(cc->restart_name, "");
 				logstore_write("cixd", "info",
@@ -41298,6 +41320,10 @@ static void handle_restart_timer_event(struct conn *cc)
 				               cc->restart_name);
 			}
 			resync_managed_services();
+			/* #756: a roll whose create was refused and is now made has
+			 * not had its probation; it starts here. */
+			if (now != NULL && now->roll_to[0] != '\0' && now->roll_deadline == 0)
+				start_roll_watch(cc->restart_name);
 		}
 		/* else: create_container_from_body() already registered its
 		 * own pidfd -- no separate call needed here either. */
@@ -41412,15 +41438,10 @@ static void rolling_restart_replay(const char *name, struct container_def *def)
 	                                &follow_rolling, &has_follow_rolling_jitter,
 	                                &follow_rolling_jitter_seconds, err_msg,
 	                                sizeof(err_msg)) != 0) {
-		/* A rolled version that cannot even be created has failed its
-		 * probation before it started. */
+		/* #756: a rolled version whose create is refused has not run,
+		 * so nothing it holds failed; retried, the roll still pending. */
 		if (def->roll_to[0] != '\0') {
-			char reason[300];
-
-			logstore_write("cixd", "error", "%s: rolling restart failed: %s", name, err_msg);
-			snprintf(reason, sizeof(reason), "could not be created: %s", err_msg);
-			roll_back(def, reason);
-			arm_rolling_restart_timer(name, 0);
+			roll_create_refused(def, name, err_msg);
 			return;
 		}
 		/*

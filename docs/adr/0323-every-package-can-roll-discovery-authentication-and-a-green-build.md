@@ -188,7 +188,7 @@ Answer 4's runtime half, in `cixd` (main.c, `pkgbad.c`):
 - **The window starts when the rolled incarnation starts.** It lasts `rollback_window_seconds`, set in `PUT /v1/system/rolling-config` (default 300, range 10–3600). The container goes back to `roll_from` on any of:
   - it is not ready when the window closes, where "ready" is the registry's derived readiness, which every container on 192.168.15.95 reported on 2026-10-03, `jump` included;
   - three exits, each within 30 s of starting, before the window closes;
-  - the rolled version cannot be created at all, on the roll or on a crash restart.
+  - the rolled version cannot be created at all, on the roll or on a crash restart. *(Superseded by [ADR-0417](0417-a-roll-whose-create-is-refused-is-retried-not-rolled-back.md): a refused create is retried, not rolled back.)*
 
   Ready at the deadline confirms the roll. An operator stop ends the watch with no verdict.
 - **What is marked.** Every package whose version differs between the two image versions' manifest snapshots is marked bad, because one of them is why and the platform cannot tell which. If none differs (a baseline change), the image version itself is marked, as package `@<image>`. Marks are listed in `GET /v1/pkg/bad-versions` and persisted in `bad_versions.json`.

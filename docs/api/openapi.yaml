@@ -14064,9 +14064,10 @@ paths:
     delete:
       summary: Clear a bad-version mark, so rolling may try that version again (ADR-0323 answer 4)
       description: >
-        The next rolling pass may move containers onto an image version
-        carrying it again. An image mark is cleared with name "@<image>"
-        and the image version.
+        The rolling pass runs at once (#756), so containers the mark held
+        back move onto an image version carrying it now, rather than after
+        the next package job ends. An image mark is cleared with name
+        "@<image>" and the image version.
       operationId: clearPkgBadVersion
       x-cix-invalidates: [getPkgArtifactExport, listPkgBadVersions, listPkgUpstreamKeys, listPkg, getPkg]
       x-cix-permission: packages:write

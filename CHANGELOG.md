@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A roll whose create is refused is retried, not rolled back (#756, ADR-0417)
+
+- **Before:** a container rolled onto a new image version whose create failed was rolled back, and every package the new version added was marked bad. On the site box (2026-11-27) a host-side network setup error did that to a router container: two good packages were marked bad and held from every follower until an operator cleared them. Clearing a mark then did nothing until some unrelated package job ended.
+- **Now:** a refused create, which happens before the container's own process runs, is retried on ADR-0346's backoff with the roll still pending, and nothing is marked bad. The roll's probation starts when a create succeeds; a version that then crash-loops or never becomes ready still rolls back and is marked. Clearing a mark (`DELETE /v1/pkg/bad-versions/{name}/{version}`) runs the rolling pass at once.
+
 ### An install becomes one image version, or none (#752, ADR-0416)
 
 - **Before:** an install or upgrade that added dependencies the image lacked produced a new image version for each package in turn. When the package itself then failed to build, the image kept the half that had installed, and containers following it rolled onto it. On the site box (2026-11-26), dnsmasq@2.90-5 added nftables, its build failed, and the cores and a DNS server restarted onto an image with the new dependencies and the old dnsmasq.
