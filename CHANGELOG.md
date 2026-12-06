@@ -8,10 +8,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 ### Tab completes names from the box, and never stops at a typed word (ADR-0418 stage 1)
 
-- **What changed:** in the cixctl shell (and `__complete`), a positional that is a path parameter completes from what the daemon lists: `container start d<Tab>` offers `dns-1 dns-2 dhcp-1 dhcp-2 dav`, measured against the box. Words already typed are stepped over instead of ending completion, so the flags after a name complete too.
+- **What changed:** in the cixctl shell, a positional that is a path parameter completes from what the daemon lists: `container start d<Tab>` offers `dns-1 dns-2 dhcp-1 dhcp-2 dav`, measured against the box. Words already typed are stepped over instead of ending completion, so the flags after a name complete too.
 - **Generated, not hand-kept:** apigen emits `build/generated/cli_ops.h`, one row per CLI-exposed operation with its command words and each path parameter's value kind: the operationId of the GET that lists its collection, and that GET's path. A kind is an operationId because ADR-0418 moves paths and never renames operations. `x-cix-cli` gives an operation's words where the default rule does not, and apigen refuses one that repeats the default.
 - **Never hangs:** the HTTP client takes an optional `timeout_ms`. A bounded request is one attempt whose connect, sends and receives each give up after it. Completion uses 0.8 s and caches each list for 10 s. Measured: an unreachable host returns no candidates in 0.86 s, where the retrying client took 3.06 s.
-- **Left, and counted by `test_clitree`:** of the 354 CLI operations, 350 distinct generated commands, 199 of which already exist in today's tree. The rest are spelled differently today, often behind a dispatcher (`dhcp`, `pipeline`, `storage`), and converge in ADR-0418's move release. 22 path parameters have no list of their own. Flag values and composite values do not complete yet.
+- **Shell only:** `__complete`, which the bash and zsh scripts call, still makes no HTTP call (ADR-0418 decision 6). A listing that names one thing twice offers it once, and no listing completes a secret: sessions list by user, app passwords by name.
+- **Left, and counted by `test_clitree`:** how many generated commands already exist in today's tree (the rest are spelled differently today, often behind a dispatcher such as `dhcp`, `pipeline` or `storage`, and converge in ADR-0418's move release), and how many path parameters have no list of their own. Flag values and the `@IMAGE` half of `pkg rm` do not complete yet.
 
 ### Config apply changes every section but `daemon` through its own operations (ADR-0419 stage 1, part 2)
 

@@ -21359,6 +21359,10 @@ static struct complete_cache *complete_names(const char *path, const char *param
 			if (s == NULL)
 				s = json_as_string(json_object_get(it, "name"));
 		}
+		/* A listing can name one thing twice (a package per image). */
+		for (k = 0; s != NULL && k < slot->n; k++)
+			if (strcmp(slot->names[k], s) == 0)
+				s = NULL;
 		if (s != NULL && s[0] != '\0' && (slot->names[slot->n] = strdup(s)) != NULL)
 			slot->n++;
 	}
@@ -22046,17 +22050,15 @@ int main(int argc, char **argv)
 	/*
 	 * #151: the completion helper a shell calls. Hidden from usage on
 	 * purpose -- it is an integration point, not a command anyone
-	 * types. Prints one candidate per line. A value candidate is read
-	 * from the daemon the way the shell's Tab reads it (ADR-0418), with
-	 * the same bound, so this never blocks on a slow or unreachable
-	 * daemon either.
+	 * types. Prints one candidate per line and makes no HTTP call:
+	 * values complete from the box only in the interactive shell, where
+	 * the cache lives (ADR-0418 decision 6).
 	 */
 	if (strcmp(cmd, "__complete") == 0) {
 		const char *matches[128];
 		const char *partial = "";
 		int n, k, w = argc - i;
 
-		g_complete_client = &client;
 		/*
 		 * The shell passes every word including the partial one. A
 		 * trailing empty argument is how it says the line ends in a

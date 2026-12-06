@@ -32,7 +32,7 @@ It works in the built-in interactive shell, and in your own shell once you insta
 Both get their candidates from `cixctl __complete`, a hidden helper that reads the CLI's own command tree:
 
 - **Words already typed are stepped over, never stopped at** ([ADR-0418](../adr/0418-the-cli-is-derived-from-the-contract-and-a-resource-family-is-one-name.md) decision 5). After a name, Tab offers the command's flags: `cixctl storage format sda --<TAB>` gives `--fs-type=`.
-- **A name completes from the box.** A positional that is a path parameter completes from its collection's list, with the kind generated from the contract (`build/generated/cli_ops.h`):
+- **A name completes from the box, in the interactive shell** (ADR-0418 decision 6; `__complete` and the shell scripts make no HTTP call). A positional that is a path parameter completes from its collection's list, with the kind generated from the contract (`build/generated/cli_ops.h`). A listing that names one thing twice, such as a package installed in two images, offers it once:
 
   ```
   cixctl container start d<TAB>    -> dns-1  dns-2  dhcp-1  dhcp-2  dav
@@ -40,7 +40,7 @@ Both get their candidates from `cixctl __complete`, a hidden helper that reads t
   ```
 
   It reuses the saved session and never logs in. Each read waits at most 0.8 s per connect, send and receive and is not retried, so a slow or unreachable daemon, or an expired session, means no candidates. A list is kept for 10 s, so a second Tab asks nothing.
-- **Not yet completed:** flag values (a flag's kind needs its own contract annotation), composite values such as `pkg rm NAME@IMAGE`, parameters with no list of their own (a container's services, an image's versions), and commands whose words the generated tree does not give yet. `test_clitree` prints how many of each.
+- **No listing completes a secret:** sessions list by user, app passwords by name. **Not yet completed:** flag values (a flag's kind needs its own contract annotation), the `@IMAGE` half of `pkg rm NAME@IMAGE`, parameters with no list of their own (a container's services, an image's versions), and commands whose words the generated tree does not give yet. `test_clitree` prints how many of each.
 - **The completion scripts define no commands themselves**, so they stay in step with the CLI.
 
 The command tree is data in `cli/src/cmdtree.h`. `test_clitree` re-derives the command surface from `cli/src/main.c` and fails the build when a top-level command, subcommand name or flag one of them names appears nowhere in the other.
