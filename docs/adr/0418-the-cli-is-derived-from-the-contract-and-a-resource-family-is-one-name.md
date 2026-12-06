@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed on 2026-12-06, for the owner. He decided the scope: *"every family + REST paths"*, plus completion *"regardless of number of arguments ... covers names and variables like a container name, or a user id"*. This ADR records the rule, the table and the order. Decisions 1, 3 and 6 below are his to accept or change before any code.
+Accepted by the owner on 2026-12-06. He decided the scope: *"every family + REST paths"*, plus completion *"regardless of number of arguments ... covers names and variables like a container name, or a user id"*. He chose the remaining questions the same day: the CLI is **generated** from the contract (decision 1), completion runs **in the cixctl shell only** (decision 6), and a nested name that would collide with a `{name}` collection is a **reserved word** (decision 4). Decision 3 (operation names stay) went unchallenged.
 
 ## Context
 
@@ -25,7 +25,7 @@ ADR-0152 named `hostauth-sessions` flat *"since there's no other `hostauth` noun
 
 ## Decision
 
-1. **The CLI's command tree is generated from the contract** (owner to accept). The tree, its flags and its value kinds come from `apigen`, the same way the dashboard's shapes do:
+1. **The CLI's command tree is generated from the contract** (the owner's choice). The tree, its flags and its value kinds come from `apigen`, the same way the dashboard's shapes do:
    - Each operation gets a noun path and a verb (`x-cix-cli: {path, verb}` where the default does not fit).
    - Its parameters and request body become flags, with a value kind.
    - Generated: `cmdtree.h`, the usage text, the flag parsing and the JSON body.
@@ -55,7 +55,7 @@ ADR-0152 named `hostauth-sessions` flat *"since there's no other `hostauth` noun
    | `/pkg/recipe-commit`, `recipe-revise` | `/pkg/recipes/commit`, `/revise` (same check) |
    | CLI `hostauth-*`, `kmod-*`, `boot-*`, `storage-role`, `*-key`, `pkg-build-config`, … | `cixctl <family> <member> <verb>`, generated from the table above |
 
-   The rows marked "same check" need a decision: a reserved word inside a `{name}` collection, which would refuse a source or recipe named `catalogue` or `commit`. The alternative is keeping those hyphenated.
+   The rows marked "same check" nest, by the owner's choice: `catalogue`, `ownership`, `policy`, `commit` and `revise` become reserved names, so a source or recipe with one of those names is refused at creation, and `apigen` refuses a nested literal that a sibling `{name}` path could also match unless the word is in that collection's reserved list.
 
 5. **Completion works at every position.**
    - Already-typed words are consumed by the same generated grammar the parser uses, never stopped at.
@@ -63,7 +63,7 @@ ADR-0152 named `hostauth-sessions` flat *"since there's no other `hostauth` noun
    - A value of a secret kind never completes.
    - Unreachable or slow means no candidates, never a hang.
 
-6. **Where completion runs** (owner to decide): the interactive `cixctl` shell, and bash and zsh through one `cixctl __complete` entry point that both call, so there is one implementation.
+6. **Completion runs in the interactive `cixctl` shell** (the owner's choice). No bash or zsh script is shipped.
 
 7. **No aliases, one release.** Old paths answer 404 with the new path named. Old commands print the new command and exit 2.
    - An open dashboard tab does not reload itself: it records the version it loaded (`loadedVersion` in `web/app.js`) and shows the running one in a status-bar button that reloads on click. A tab left open across the release calls the old paths until reloaded, so the release makes a version mismatch reload the tab on its own, or say so plainly in the status bar.

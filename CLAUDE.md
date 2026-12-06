@@ -728,6 +728,24 @@ Stated by the owner on 2026-09-26, in these words: *"we should never ever have a
 - **The queue holds the request exactly** (`installq.c`, `STATE_DIR/pkg-install-queue.json`), survives restarts, and is started by `start_queued_installs()` when a package job ends, before the rolling drain. Never start queued installs from anywhere else, and never turn a queued install into a manifest entry: installing is not declaring (ADR-0320).
 - **A hostbuild is not queued**; the host roll owns when one runs.
 
+## The CLI is generated from the contract, and a family is one name
+
+**cixctl's command tree, flags, usage and completion are generated from `openapi.yaml`, like the dashboard's forms; a family of resources is one name in the API and the CLI** -- [ADR-0418](docs/adr/0418-the-cli-is-derived-from-the-contract-and-a-resource-family-is-one-name.md), the owner on 2026-12-06 (*"every family + REST paths"*, "Generate it").
+
+- **Never hand-write a new command, flag or usage string** once its family is generated; change the contract.
+- **Never add a split family** (`x-config` beside `x-sessions`): nest it (`/system/hostauth/config`, `cixctl hostauth config`). A single hyphenated resource (`factory-reset`) is fine. A nested word that a sibling `{name}` could match is a reserved name of that collection.
+- **Operation names never change for a path move**: they are the MCP tool names, and the host-auth guards match on one.
+- **Completion works at every position, in the cixctl shell only**, completes names from a short-lived cache with a short timeout, never logs in, never hangs, never completes a secret.
+- **No aliases**: an old path or command stops at the release, and the site's engineer gets the table first.
+
+## The host configuration round-trips, and a site declares it in git
+
+**Every section of `GET /v1/config` round-trips through apply, or is declared state; the `running-config` text is an input; a site keeps the document in its own repository** -- [ADR-0419](docs/adr/0419-the-host-configuration-round-trips-and-a-site-declares-it-in-git.md), the owner on 2026-12-06, who chose "fix" over removing or parking apply.
+
+- **No section is "manual".** A new section declares its kind (declared or state), and `test_config_roundtrip` gates it.
+- **The text grammar is generated from the schema**, never hand-kept in a renderer and a parser.
+- **The document in the site repository is the one declaration** of what it covers (the carrier for #758). Never add a second declarative route for a section it declares.
+
 ## One way to make an image
 
 **An image is made by `POST /v1/images` (`cixctl image create --name=NAME`) and by nothing else.** `POST /v1/pkg/install` naming an image that does not exist is a 400 naming that fix, and creates nothing (#500) -- the owner's decision of 2026-09-30, chosen over documenting the implicit create an install used to perform, which is how `--image=jump`, a typo for `jumpbox`, became a new image.
