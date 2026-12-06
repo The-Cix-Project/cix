@@ -429,12 +429,13 @@ int main(void)
 	 * 364 as of ADR-0398: POST /devices/{id}/modeswitch.
 	 * 366 as of ADR-0398 release B: GET and PUT /system/modeswitch.
 	 * 369 as of #760: GET and POST /dns/cnames, DELETE /dns/cnames/{name}.
+	 * 371 as of ADR-0420: PATCH /ldap/users/{name} and /ldap/groups/{name} (#782).
 	 */
 	status = run_apigen("docs/api/openapi.yaml", NULL, out, sizeof(out));
 	if (status != 0)
 		fail("apigen rejected the real spec: %.300s", out);
-	else if (atoi(out) != 369)
-		fail("apigen found %d operations in the real spec, expected 369 -- if the spec "
+	else if (atoi(out) != 371)
+		fail("apigen found %d operations in the real spec, expected 371 -- if the spec "
 		     "genuinely changed, update this number deliberately; a silently different "
 		     "count is how a lost route hides",
 		     atoi(out));
@@ -831,7 +832,7 @@ int main(void)
 	/*
 	 * ADR-0368: every operation says whether MCP clients may call it,
 	 * and only tool or none is a value. The real spec passing above is
-	 * the positive control: all 369 operations declare it.
+	 * the positive control: all 371 operations declare it.
 	 */
 	expect_refusal("an operation with no x-cix-mcp",
 	               VOCAB
@@ -1047,9 +1048,9 @@ int main(void)
 			}
 			fclose(f);
 			unlink(routes_path);
-			if (rows != 369 || with_permission != rows)
+			if (rows != 371 || with_permission != rows)
 				fail("the generated route table has %d rows and %d carry a permission; "
-				     "expected 369 and 369 (ADR-0317)",
+				     "expected 371 and 371 (ADR-0317)",
 				     rows, with_permission);
 		}
 	}
@@ -1238,10 +1239,10 @@ int main(void)
 			fclose(f);
 			unlink(hdr_path);
 		}
-		if (defines != 369)
-			fail("CLI header has %d path defines, expected one per operation (369)", defines);
-		if (methods != 369)
-			fail("CLI header has %d method defines, expected one per operation (369)", methods);
+		if (defines != 371)
+			fail("CLI header has %d path defines, expected one per operation (371)", defines);
+		if (methods != 371)
+			fail("CLI header has %d method defines, expected one per operation (371)", methods);
 		if (braces != 0)
 			fail("%d CLI path define(s) still contain '{' -- a parameter was not converted "
 			     "to %%s and would put a literal brace in the URL",
@@ -1568,8 +1569,8 @@ int main(void)
 			fclose(f);
 			unlink(js_path);
 		}
-		if (shapes != 369)
-			fail("web api.js has %d _SHAPE entries, expected one per operation (369)",
+		if (shapes != 371)
+			fail("web api.js has %d _SHAPE entries, expected one per operation (371)",
 			     shapes);
 		if (!saw_fields)
 			fail("web api.js has no FIELDS table -- the renderers have nothing to render "

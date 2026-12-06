@@ -1006,3 +1006,173 @@ void handle_ldap_app_password_delete(int fd, const char *user, const char *app)
 	http_set_blocking(fd);
 	http_write_response(fd, 204, "No Content", "application/json", "", 0);
 }
+
+/*
+ * ADR-0420 (#782): a JSON merge patch (RFC 7396) laid over a stored
+ * record, written out as the full body PUT takes. PATCH then runs the
+ * PUT handler on that body, so validation, the identity guards and the
+ * password hashing are PUT's own and there is one update path.
+ *
+ * An absent key keeps the stored value, a present key sets it, and null
+ * clears it to empty, an empty list or false. Fields that cannot be
+ * cleared (name, uidnumber, primarygroup, gidnumber) refuse null. 0 on
+ * success; otherwise the HTTP status to answer, with err written.
+ */
+static int patch_str(struct json_writer *w, const struct json_value *p, const char *key,
+                     const char *stored, char *err, size_t errsz)
+{
+	const struct json_value *v = json_object_get(p, key);
+
+	if (v != NULL && v->type != JSON_STRING && v->type != JSON_NULL) {
+		snprintf(err, errsz, "%s must be a string or null", key);
+		return 400;
+	}
+	jw_key(w, key);
+	jw_str(w, v == NULL ? stored : v->type == JSON_NULL ? "" : v->u.string);
+	return 0;
+}
+
+static int patch_bool(struct json_writer *w, const struct json_value *p, const char *key,
+                      int stored, char *err, size_t errsz)
+{
+	const struct json_value *v = json_object_get(p, key);
+
+	if (v != NULL && v->type != JSON_BOOL && v->type != JSON_NULL) {
+		snprintf(err, errsz, "%s must be true, false or null", key);
+		return 400;
+	}
+	jw_key(w, key);
+	jw_bool(w, v == NULL ? stored : v->type == JSON_BOOL && v->u.boolean);
+	return 0;
+}
+
+static int patch_int(struct json_writer *w, const struct json_value *p, const char *key,
+                     int stored, char *err, size_t errsz)
+{
+	const struct json_value *v = json_object_get(p, key);
+
+	if (v != NULL && v->type != JSON_NUMBER) {
+		snprintf(err, errsz, "%s must be a number, and cannot be cleared", key);
+		return 400;
+	}
+	jw_key(w, key);
+	jw_int(w, v == NULL ? stored : (long long)v->u.number);
+	return 0;
+}
+
+int ldap_user_patch_body(const char *name, const char *patch, size_t patch_len,
+                         struct json_writer *w, char *err, size_t errsz)
+{
+	const struct ldap_user *u = ldap_user_find(name);
+	struct json_value *p;
+	const struct json_value *v;
+	int st = 0, i;
+
+	if (u == NULL) {
+		snprintf(err, errsz, "no such user");
+		return 404;
+	}
+	p = json_parse(patch, patch_len);
+	if (p == NULL || p->type != JSON_OBJECT) {
+		json_free(p);
+		snprintf(err, errsz, "the body must be a JSON object (a merge patch, ADR-0420)");
+		return 400;
+	}
+	jw_obj_open(w);
+	v = json_object_get(p, "name");
+	if (v != NULL && v->type != JSON_STRING) {
+		snprintf(err, errsz, "name must be a string, and cannot be cleared");
+		st = 400;
+	}
+	if (st == 0) {
+		jw_key(w, "name");
+		jw_str(w, v != NULL ? v->u.string : u->name);
+		st = patch_int(w, p, "uidnumber", u->uidnumber, err, errsz);
+	}
+	if (st == 0)
+		st = patch_int(w, p, "primarygroup", u->primarygroup, err, errsz);
+	if (st == 0) {
+		v = json_object_get(p, "secondary_groups");
+		if (v != NULL && v->type != JSON_ARRAY && v->type != JSON_NULL) {
+			snprintf(err, errsz, "secondary_groups must be a list or null");
+			st = 400;
+		} else {
+			jw_key(w, "secondary_groups");
+			jw_arr_open(w);
+			if (v == NULL) {
+				for (i = 0; i < u->secondary_group_count; i++)
+					jw_int(w, u->secondary_groups[i]);
+			} else if (v->type == JSON_ARRAY) {
+				size_t k;
+
+				for (k = 0; k < v->u.array.count; k++)
+					jw_int(w, (long long)json_as_number(v->u.array.items[k]));
+			}
+			jw_arr_close(w);
+		}
+	}
+	if (st == 0)
+		st = patch_str(w, p, "givenname", u->givenname, err, errsz);
+	if (st == 0)
+		st = patch_str(w, p, "sn", u->sn, err, errsz);
+	if (st == 0)
+		st = patch_str(w, p, "mail", u->mail, err, errsz);
+	if (st == 0)
+		st = patch_str(w, p, "loginshell", u->loginshell, err, errsz);
+	if (st == 0)
+		st = patch_str(w, p, "homedirectory", u->homedirectory, err, errsz);
+	if (st == 0)
+		st = patch_str(w, p, "ssh_public_key", u->ssh_public_key, err, errsz);
+	if (st == 0)
+		st = patch_bool(w, p, "disabled", u->disabled, err, errsz);
+	if (st == 0)
+		st = patch_bool(w, p, "can_search", u->can_search, err, errsz);
+	if (st == 0) {
+		/* Never cleared: set, or absent from the PUT body, which keeps it. */
+		v = json_object_get(p, "password");
+		if (v != NULL && v->type != JSON_STRING && v->type != JSON_NULL) {
+			snprintf(err, errsz, "password must be a string or null");
+			st = 400;
+		} else if (v != NULL && v->type == JSON_STRING) {
+			jw_key(w, "password");
+			jw_str(w, v->u.string);
+		}
+	}
+	jw_obj_close(w);
+	json_free(p);
+	return st;
+}
+
+int ldap_group_patch_body(const char *name, const char *patch, size_t patch_len,
+                          struct json_writer *w, char *err, size_t errsz)
+{
+	const struct ldap_group *g = ldap_group_find(name);
+	struct json_value *p;
+	const struct json_value *v;
+	int st = 0;
+
+	if (g == NULL) {
+		snprintf(err, errsz, "no such group");
+		return 404;
+	}
+	p = json_parse(patch, patch_len);
+	if (p == NULL || p->type != JSON_OBJECT) {
+		json_free(p);
+		snprintf(err, errsz, "the body must be a JSON object (a merge patch, ADR-0420)");
+		return 400;
+	}
+	jw_obj_open(w);
+	v = json_object_get(p, "name");
+	if (v != NULL && v->type != JSON_STRING) {
+		snprintf(err, errsz, "name must be a string, and cannot be cleared");
+		st = 400;
+	}
+	if (st == 0) {
+		jw_key(w, "name");
+		jw_str(w, v != NULL ? v->u.string : g->name);
+		st = patch_int(w, p, "gidnumber", g->gidnumber, err, errsz);
+	}
+	jw_obj_close(w);
+	json_free(p);
+	return st;
+}

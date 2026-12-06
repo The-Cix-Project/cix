@@ -36,4 +36,15 @@ void handle_ldap_app_password_delete(int fd, const char *user, const char *app);
 void handle_ldap_user_list(int fd);
 void handle_ldap_user_update(int fd, const char *name, const char *body, size_t body_len);
 
+/*
+ * ADR-0420 (#782): the full PUT body for a PATCH, the merge patch laid
+ * over the stored user or group. 0 on success, else the HTTP status to
+ * answer (400 or 404) with err written. w holds an object either way.
+ */
+struct json_writer;
+int ldap_user_patch_body(const char *name, const char *patch, size_t patch_len,
+                         struct json_writer *w, char *err, size_t errsz);
+int ldap_group_patch_body(const char *name, const char *patch, size_t patch_len,
+                          struct json_writer *w, char *err, size_t errsz);
+
 #endif /* API_LDAP_H */

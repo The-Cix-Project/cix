@@ -14737,16 +14737,19 @@ static int cmd_ldap_group_update(const struct cix_client *c, int json_mode, int 
 		}
 	}
 
-	if (name == NULL || gidnumber == NULL) {
+	/* ADR-0420: a PATCH, so only what is given changes. */
+	if (name == NULL || (gidnumber == NULL && new_name == NULL)) {
 		fprintf(stderr,
-		        "usage: cixctl ldap group update --name=NAME --gidnumber=N [--new-name=NEWNAME]\n");
+		        "usage: cixctl ldap group update --name=NAME [--gidnumber=N] [--new-name=NEWNAME]\n");
 		return 2;
 	}
 
 	jw_init(&w);
 	jw_obj_open(&w);
-	jw_key(&w, "gidnumber");
-	jw_int(&w, strtol(gidnumber, NULL, 10));
+	if (gidnumber != NULL) {
+		jw_key(&w, "gidnumber");
+		jw_int(&w, strtol(gidnumber, NULL, 10));
+	}
 	if (new_name != NULL) {
 		/* ADR-0147: renames the group -- if it's currently an admin
 		 * group (hostauth-config's own admin_groups), the daemon side
@@ -14758,8 +14761,8 @@ static int cmd_ldap_group_update(const struct cix_client *c, int json_mode, int 
 	jw_obj_close(&w);
 	w.buf[w.len] = '\0';
 
-	snprintf(path, sizeof(path), CIX_API_updateLdapGroup, name);
-	if (cix_client_request(c, "PUT", path, w.buf, &r) != 0) {
+	snprintf(path, sizeof(path), CIX_API_patchLdapGroup, name);
+	if (cix_client_request(c, CIX_API_patchLdapGroup_METHOD, path, w.buf, &r) != 0) {
 		jw_free(&w);
 		fprintf(stderr, "cixctl: could not reach daemon\n");
 		return 1;
@@ -14876,15 +14879,18 @@ static void build_ldap_user_body(struct json_writer *w, int argc, char **argv, i
 		} else if (strncmp(argv[i], "--password=", 11) == 0) {
 			jw_key(w, "password");
 			jw_str(w, argv[i] + 11);
-		} else if (strcmp(argv[i], "--disabled") == 0) {
+		} else if (strcmp(argv[i], "--disabled") == 0 || strcmp(argv[i], "--disabled=on") == 0 ||
+		           strcmp(argv[i], "--disabled=off") == 0) {
+			/* =off matters to an update (ADR-0420): absent keeps the flag. */
 			jw_key(w, "disabled");
-			jw_bool(w, 1);
+			jw_bool(w, strcmp(argv[i], "--disabled=off") != 0);
 		} else if (strncmp(argv[i], "--ssh-key=", 10) == 0) {
 			jw_key(w, "ssh_public_key");
 			jw_str(w, argv[i] + 10);
-		} else if (strcmp(argv[i], "--can-search") == 0) {
+		} else if (strcmp(argv[i], "--can-search") == 0 || strcmp(argv[i], "--can-search=on") == 0 ||
+		           strcmp(argv[i], "--can-search=off") == 0) {
 			jw_key(w, "can_search");
-			jw_bool(w, 1);
+			jw_bool(w, strcmp(argv[i], "--can-search=off") != 0);
 		}
 	}
 	jw_obj_close(w);
@@ -14920,9 +14926,9 @@ static int cmd_ldap_user_add(const struct cix_client *c, int json_mode, int argc
 	return emit(&r, json_mode, fmt_ldap_user_line);
 }
 
-/* PUT is full-field-replacement (see handle_ldap_user_update()'s own doc
- * comment) -- an omitted field here resets to empty/0 on the server, same
- * as "ldap group update". */
+/* ADR-0420 (#782): a PATCH, so only the flags given change. It used to be
+ * the full-replacement PUT, and a one-flag update blanked every other
+ * field of the account. */
 static int cmd_ldap_user_update(const struct cix_client *c, int json_mode, int argc, char **argv)
 {
 	struct json_writer w;
@@ -14937,14 +14943,14 @@ static int cmd_ldap_user_update(const struct cix_client *c, int json_mode, int a
 		fprintf(stderr,
 		        "usage: cixctl ldap user update --name=NAME [--new-name=NEWNAME] "
 		        "[--uidnumber=N] [--primarygroup=N] [--givenname=S] [--sn=S] [--mail=S] "
-		        "[--loginshell=S] [--homedirectory=S] [--password=S] [--disabled] "
-		        "[--ssh-key=S] [--can-search]\n");
+		        "[--loginshell=S] [--homedirectory=S] [--password=S] [--disabled[=on|off]] "
+		        "[--ssh-key=S] [--can-search[=on|off]]\n");
 		return 2;
 	}
 	w.buf[w.len] = '\0';
 
-	snprintf(path, sizeof(path), CIX_API_updateLdapUser, name);
-	if (cix_client_request(c, "PUT", path, w.buf, &r) != 0) {
+	snprintf(path, sizeof(path), CIX_API_patchLdapUser, name);
+	if (cix_client_request(c, CIX_API_patchLdapUser_METHOD, path, w.buf, &r) != 0) {
 		jw_free(&w);
 		fprintf(stderr, "cixctl: could not reach daemon\n");
 		return 1;

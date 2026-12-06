@@ -10811,7 +10811,7 @@ paths:
       x-cix-invalidates: [listLdapGroups, getLdapGroup, getWhoami, getHostauthPermissions]
       x-cix-permission: identity:write
       x-cix-mcp: tool
-      x-cix-expose: [cli, web]
+      x-cix-expose: [web]
       parameters:
         - $ref: "#/components/parameters/LdapGroupName"
       requestBody:
@@ -10863,6 +10863,59 @@ paths:
             ADR-0414: a RENAME is refused while a login list names the group
             (a host default, or a container's ldap_allow_groups /
             ldap_deny_groups), since it would change who may log in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    patch:
+      summary: Change an LDAP group's gidnumber or name, keeping the other (ADR-0420, #782)
+      description: >
+        A JSON merge patch over the stored group (RFC 7396): an absent key keeps
+        its value, a present key sets it. Neither field can be cleared. The
+        merged record then goes through exactly what PUT runs, guards included.
+      operationId: patchLdapGroup
+      x-cix-invalidates: [listLdapGroups, getLdapGroup, getWhoami, getHostauthPermissions]
+      x-cix-permission: identity:write
+      x-cix-mcp: tool
+      x-cix-expose: [cli]
+      parameters:
+        - $ref: "#/components/parameters/LdapGroupName"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                gidnumber:
+                  type: integer
+                  title: GID number
+                  description: The group's numeric id.
+                name:
+                  type: string
+                  title: New name
+                  description: A real, different name renames the group (ADR-0147).
+      responses:
+        "200":
+          description: Group updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LdapGroup"
+        "400":
+          description: Not a JSON object, a null field, or a merged record PUT would refuse
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: No such group
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: The same conflicts as PUT, judged on the merged record.
           content:
             application/json:
               schema:
@@ -11056,7 +11109,7 @@ paths:
       x-cix-invalidates: [listLdapUsers, getLdapUser, listLdapUserAppPasswords, getWhoami]
       x-cix-permission: identity:write
       x-cix-mcp: none
-      x-cix-expose: [cli, web]
+      x-cix-expose: [web]
       parameters:
         - $ref: "#/components/parameters/LdapUserName"
       requestBody:
@@ -11101,6 +11154,70 @@ paths:
             A new password could not be hashed yet (ADR-0340): a hash is made
             off the event loop, at most half the host's CPUs at a time with
             32 more waiting, and this request arrived beyond that. Nothing was
+            changed. Retry after the header's interval.
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+                enum: [1]
+              description: Seconds to wait before retrying.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    patch:
+      summary: Change some fields of an LDAP user, keeping the rest (ADR-0420, #782)
+      description: >
+        A JSON merge patch over the stored user (RFC 7396): an absent key keeps
+        its value, a present key sets it, null clears it. The merged record then
+        goes through exactly what PUT runs: the same validation, the identity
+        guards (#370, ADR-0411 to ADR-0413) and the password hashing (ADR-0340).
+        A different `name` renames the user (ADR-0147). PUT stays full
+        replacement.
+      operationId: patchLdapUser
+      x-cix-invalidates: [listLdapUsers, getLdapUser, listLdapUserAppPasswords, getWhoami]
+      x-cix-permission: identity:write
+      x-cix-mcp: none
+      x-cix-expose: [cli]
+      parameters:
+        - $ref: "#/components/parameters/LdapUserName"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LdapUserPatchRequest"
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LdapUser"
+        "400":
+          description: >
+            Not a JSON object, a field of the wrong type, null for a field that
+            cannot be cleared (name, uidnumber, primarygroup), or a merged record
+            PUT would refuse
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: No such user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: The same conflicts as PUT, judged on the merged record.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: >
+            A new password could not be hashed yet (ADR-0340). Nothing was
             changed. Retry after the header's interval.
           headers:
             Retry-After:
@@ -24471,6 +24588,73 @@ components:
           type: boolean
           title: Disabled
           default: false
+
+    LdapUserPatchRequest:
+      type: object
+      description: >
+        A JSON merge patch (RFC 7396, ADR-0420) over an LDAP user: a key that
+        is absent keeps the stored value, a key that is present sets it, and
+        null clears it to empty, an empty list or false. The fields mean what
+        they mean in LdapUserCreateRequest. password cannot be cleared: it is
+        set, or left unchanged when absent, null or empty.
+      properties:
+        name:
+          type: string
+          title: New username
+          pattern: '^[a-z_][a-z0-9_\-]*$'
+          description: A different name renames the user (ADR-0147).
+        uidnumber:
+          type: integer
+          title: UID number
+          minimum: 1
+        primarygroup:
+          type: integer
+          title: Primary group
+          description: Must name an existing group's gidnumber.
+        secondary_groups:
+          type: array
+          title: Secondary groups
+          nullable: true
+          items:
+            type: integer
+        givenname:
+          type: string
+          title: First name
+          nullable: true
+        sn:
+          type: string
+          title: Surname
+          nullable: true
+        mail:
+          type: string
+          title: Email
+          nullable: true
+        loginshell:
+          type: string
+          title: Login shell
+          nullable: true
+        homedirectory:
+          type: string
+          title: Home directory
+          nullable: true
+        password:
+          type: string
+          title: Password
+          format: password
+          maxLength: 511
+          nullable: true
+        ssh_public_key:
+          type: string
+          title: SSH public key
+          nullable: true
+        can_search:
+          type: boolean
+          title: May search the directory
+          nullable: true
+        disabled:
+          type: boolean
+          title: Disabled
+          nullable: true
 
     LdapUser:
       type: object

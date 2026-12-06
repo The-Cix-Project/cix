@@ -32,7 +32,8 @@
  * stay `none` and callMcp is the one in-process run. Since #783
  * (2026-12-06) applyConfig runs each change as the caller's own
  * operation through config_apply_run_op(), two levels below its handler,
- * so it is `none` too: 15, with two in-process runs.
+ * so it is `none` too: 15, with two in-process runs. ADR-0420 adds
+ * patchLdapUser, which hashes a password through PUT's handler: 16.
  *
  * In SELFTESTS: it reads files and runs nothing.
  */

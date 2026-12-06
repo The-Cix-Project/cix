@@ -33463,24 +33463,50 @@ static int login_group_named(const char *group, char *who, size_t who_size)
 	return 0;
 }
 
-static void op_updateLdapGroup(const struct api_ctx *ctx)
+/* PUT's group update, and PATCH's once its merged body is built (ADR-0420). */
+static void ldap_group_update_checked(int fd, const char *name, const char *body, size_t body_len)
 {
-	struct json_value *root = json_parse(ctx->req->body, ctx->req->body_len);
+	struct json_value *root = json_parse(body, body_len);
 	const char *nn = root != NULL ? json_as_string(json_object_get(root, "name")) : NULL;
 	char who[128], msg[256];
 
 	/* ADR-0414: a rename moves memberOf away from a login rule. */
-	if (nn != NULL && strcmp(nn, ctx->p[0]) != 0 && login_group_named(ctx->p[0], who, sizeof(who))) {
+	if (nn != NULL && strcmp(nn, name) != 0 && login_group_named(name, who, sizeof(who))) {
 		json_free(root);
 		snprintf(msg, sizeof(msg),
 		         "group %s is named by %s, so renaming it would change who may log in -- "
 		         "remove it there first (ADR-0414)",
-		         ctx->p[0], who);
-		respond_error(ctx->fd, 409, "Conflict", msg);
+		         name, who);
+		respond_error(fd, 409, "Conflict", msg);
 		return;
 	}
 	json_free(root);
-	handle_ldap_group_update(ctx->fd, ctx->p[0], ctx->req->body, ctx->req->body_len);
+	handle_ldap_group_update(fd, name, body, body_len);
+}
+
+static void op_updateLdapGroup(const struct api_ctx *ctx)
+{
+	ldap_group_update_checked(ctx->fd, ctx->p[0], ctx->req->body, ctx->req->body_len);
+}
+
+/*
+ * ADR-0420 (#782): a merge patch over the stored group, then PUT's own
+ * path. The identity guards already judged the request in dispatch()
+ * or api_run(), by this operation's name.
+ */
+static void op_patchLdapGroup(const struct api_ctx *ctx)
+{
+	struct json_writer w;
+	char err[160];
+	int st;
+
+	jw_init(&w);
+	st = ldap_group_patch_body(ctx->p[0], ctx->req->body, ctx->req->body_len, &w, err, sizeof(err));
+	if (st != 0)
+		respond_error(ctx->fd, st, st == 404 ? "Not Found" : "Bad Request", err);
+	else
+		ldap_group_update_checked(ctx->fd, ctx->p[0], w.buf, w.len);
+	jw_free(&w);
 }
 
 static void op_deleteLdapGroup(const struct api_ctx *ctx)
@@ -33507,6 +33533,26 @@ static void op_getLdapUser(const struct api_ctx *ctx)
 static void op_updateLdapUser(const struct api_ctx *ctx)
 {
 	handle_ldap_user_update(ctx->fd, ctx->p[0], ctx->req->body, ctx->req->body_len);
+}
+
+/*
+ * ADR-0420 (#782): a merge patch over the stored user, then PUT's own
+ * handler. A password parks the request (ADR-0340); it is served again
+ * from the start and the merge is rebuilt from the same stored record.
+ */
+static void op_patchLdapUser(const struct api_ctx *ctx)
+{
+	struct json_writer w;
+	char err[160];
+	int st;
+
+	jw_init(&w);
+	st = ldap_user_patch_body(ctx->p[0], ctx->req->body, ctx->req->body_len, &w, err, sizeof(err));
+	if (st != 0)
+		respond_error(ctx->fd, st, st == 404 ? "Not Found" : "Bad Request", err);
+	else
+		handle_ldap_user_update(ctx->fd, ctx->p[0], w.buf, w.len);
+	jw_free(&w);
 }
 
 static void op_deleteLdapUser(const struct api_ctx *ctx)
@@ -34454,7 +34500,8 @@ static int owner_only_refuses(const struct api_route *route, char params[][APIRO
 		    hostauth_list_contains(HOSTAUTH_LIST_OWNER_USERS, params[0]))
 			owner_hit = params[0];
 		if (owner_hit == NULL &&
-		    (strcmp(op, "createLdapUser") == 0 || strcmp(op, "updateLdapUser") == 0)) {
+		    (strcmp(op, "createLdapUser") == 0 || strcmp(op, "updateLdapUser") == 0 ||
+		     strcmp(op, "patchLdapUser") == 0)) {
 			root = body != NULL ? json_parse(body, body_len) : NULL;
 			if (root != NULL &&
 			    hostauth_list_contains(HOSTAUTH_LIST_OWNER_USERS,
@@ -34602,6 +34649,7 @@ static int identity_app_password_refuses(const struct api_route *route,
 	static const char *const allowed[] = {
 		"createLdapUser", "updateLdapUser",  "deleteLdapUser",  "createLdapUserAppPassword",
 		"deleteLdapUserAppPassword", "createLdapGroup", "updateLdapGroup", "deleteLdapGroup",
+		"patchLdapUser", "patchLdapGroup", /* ADR-0420 */
 	};
 	const char *op = route->op_id;
 	int is_user_op, k, ok = 0;
@@ -34638,7 +34686,8 @@ static int identity_app_password_refuses(const struct api_route *route,
 	}
 	/* A group's proposed name and gid: a rename carries the name's
 	 * permission entry (ADR-0147), so neither may be a protected one. */
-	if (strcmp(op, "createLdapGroup") == 0 || strcmp(op, "updateLdapGroup") == 0) {
+	if (strcmp(op, "createLdapGroup") == 0 || strcmp(op, "updateLdapGroup") == 0 ||
+	    strcmp(op, "patchLdapGroup") == 0) {
 		struct json_value *root = body != NULL ? json_parse(body, body_len) : NULL;
 		const char *nn = root != NULL ? json_as_string(json_object_get(root, "name")) : NULL;
 		const struct json_value *jg = root != NULL ? json_object_get(root, "gidnumber") : NULL;
@@ -34661,7 +34710,8 @@ static int identity_app_password_refuses(const struct api_route *route,
 			return 1;
 	}
 	/* A user's groups, as proposed by the body: none may be protected. */
-	if (strcmp(op, "createLdapUser") == 0 || strcmp(op, "updateLdapUser") == 0) {
+	if (strcmp(op, "createLdapUser") == 0 || strcmp(op, "updateLdapUser") == 0 ||
+	    strcmp(op, "patchLdapUser") == 0) {
 		struct json_value *root = body != NULL ? json_parse(body, body_len) : NULL;
 		const struct json_value *jp = root != NULL ? json_object_get(root, "primarygroup") : NULL;
 		const struct json_value *js =

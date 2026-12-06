@@ -6,6 +6,13 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A partial edit of an LDAP user or group is a PATCH (#782, ADR-0420)
+
+- **Before:** the only update was `PUT /v1/ldap/users/{name}`, which replaces the whole record, and `cixctl ldap user update --name=X --mail=Y` sent just the flags given. So a one-field update blanked the user's names, shell, home, secondary groups and SSH key; on 2026-12-06 it blanked the site engineer's account. `ldap group update` needed the gidnumber repeated just to rename.
+- **Now:** `PATCH /v1/ldap/users/{name}` and `PATCH /v1/ldap/groups/{name}` take a JSON merge patch (RFC 7396), as the owner chose: absent keeps, present sets, `null` clears. The daemon lays the patch over the stored record and hands the result to PUT's own handler, so validation, the identity guards and password hashing are one path. Every guard that matches operations by name names the PATCH too, and an app password is refused by PATCH as by PUT. `PUT` keeps meaning full replacement.
+- **cixctl:** `ldap user update` and `ldap group update` send PATCH; `--disabled` and `--can-search` take `=on|off`, so an update can turn them off.
+- **Test:** `test_hostauth` (daemon gate): a one-field patch changes the mail and keeps the given name and shell; `null` for `uidnumber` is a 400; a missing user is a 404; a rename by patch keeps the gidnumber; a patch from an app password is refused and changes nothing.
+
 ### A factory reset runs before the first state load, and keeps the resolver file's inode (#699)
 
 - **Before (0.2.57-762 to -764):** the reset ran after at least seventeen subsystems had loaded their state from the state directory: schedules, trust anchors, package, image and source policies, bad versions, wireless, MCP, KSM, DHCP and more. It deleted their files while their state stayed in memory, ready to be written back on the next change, and it deleted `trust_bundle.pem`, which cixd hands to every HTTPS fetch. Before 762 the reset never reached the state directory, so this did not show. Separately, `boot_init()` has already bind-mounted `state/resolv.conf` onto `/etc/resolv.conf` when the reset runs, so removing it left the mount on the deleted file, and `PUT /v1/system/resolv` had no effect until the next reboot.

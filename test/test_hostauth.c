@@ -2388,6 +2388,96 @@ int main(void)
 							cix_response_free(&r);
 						}
 						/*
+						 * ADR-0420 (#782): PATCH changes only what it names.
+						 * Before it, the only update was the full-replacement
+						 * PUT, and a one-field update blanked the rest of the
+						 * account. Uses applysession (gid 7811), made above.
+						 */
+						{
+							static const struct {
+								const char *method, *path, *body;
+								int want;
+								const char *what;
+							} steps[] = {
+								{ "POST", "/v1/ldap/users",
+								  "{\"name\":\"patchuser\",\"primarygroup\":7811,"
+								  "\"givenname\":\"Pat\",\"mail\":\"p@example.com\","
+								  "\"loginshell\":\"/usr/bin/bash\"}",
+								  201, "creating patchuser" },
+								{ "PATCH", "/v1/ldap/users/patchuser",
+								  "{\"mail\":\"q@example.com\"}", 200, "a one-field patch" },
+								{ "PATCH", "/v1/ldap/users/patchuser", "{\"uidnumber\":null}",
+								  400, "null for a field that cannot be cleared" },
+								{ "PATCH", "/v1/ldap/users/nosuchpatchuser", "{}", 404,
+								  "a patch of a missing user" },
+								{ "PATCH", "/v1/ldap/groups/applysession",
+								  "{\"name\":\"applypatched\"}", 200, "a group rename by patch" },
+							};
+							struct cix_response u;
+							size_t si;
+							const char *s;
+
+							for (si = 0; si < sizeof(steps) / sizeof(steps[0]); si++) {
+								memset(&u, 0, sizeof(u));
+								st = request_with_token(&client, steps[si].method, steps[si].path,
+								                        token, steps[si].body, &u) == 0
+								         ? u.status
+								         : -1;
+								cix_response_free(&u);
+								if (st != steps[si].want) {
+									fprintf(stderr, "FAIL: ADR-0420 %s: expected %d, got %d\n",
+									        steps[si].what, steps[si].want, st);
+									ok = 0;
+								}
+							}
+							memset(&u, 0, sizeof(u));
+							if (request_with_token(&client, "GET", "/v1/ldap/users/patchuser",
+							                       token, NULL, &u) != 0 ||
+							    u.status != 200 ||
+							    (s = json_as_string(json_object_get(u.json, "givenname"))) == NULL ||
+							    strcmp(s, "Pat") != 0 ||
+							    (s = json_as_string(json_object_get(u.json, "loginshell"))) == NULL ||
+							    strcmp(s, "/usr/bin/bash") != 0 ||
+							    (s = json_as_string(json_object_get(u.json, "mail"))) == NULL ||
+							    strcmp(s, "q@example.com") != 0) {
+								fprintf(stderr, "FAIL: ADR-0420 a one-field patch must change "
+								                "the mail and keep the given name and shell\n");
+								ok = 0;
+							}
+							cix_response_free(&u);
+							memset(&u, 0, sizeof(u));
+							if (request_with_token(&client, "GET", "/v1/ldap/groups/applypatched",
+							                       token, NULL, &u) != 0 ||
+							    u.status != 200 ||
+							    json_as_number(json_object_get(u.json, "gidnumber")) != 7811) {
+								fprintf(stderr, "FAIL: ADR-0420 a rename by patch must keep "
+								                "the group's gidnumber\n");
+								ok = 0;
+							}
+							cix_response_free(&u);
+							/* An app password never writes identities (ADR-0370),
+							 * by PATCH as by PUT: refused, and nothing changed. */
+							st = basic_request("PATCH", "/v1/ldap/users/patchuser", "root_admin",
+							                   admin_secret, "{\"mail\":\"r@example.com\"}", body,
+							                   sizeof(body));
+							memset(&u, 0, sizeof(u));
+							if ((st >= 200 && st <= 299) ||
+							    request_with_token(&client, "GET", "/v1/ldap/users/patchuser",
+							                       token, NULL, &u) != 0 ||
+							    (s = json_as_string(json_object_get(u.json, "mail"))) == NULL ||
+							    strcmp(s, "q@example.com") != 0) {
+								fprintf(stderr, "FAIL: ADR-0420 a patch from an app password "
+								                "must be refused and change nothing (got %d)\n",
+								        st);
+								ok = 0;
+							}
+							cix_response_free(&u);
+							memset(&u, 0, sizeof(u));
+							request_with_token(&client, "DELETE", "/v1/ldap/users/patchuser", token,
+							                   NULL, &u);
+							cix_response_free(&u);
+						}
+						/*
 						 * ADR-0410: a user named in
 						 * app_password_identity_writers has identity:write
 						 * decided by its groups, app passwords included;

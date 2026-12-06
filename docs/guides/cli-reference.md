@@ -462,10 +462,10 @@ See [`networking.md`](networking.md).
 | `ldap server register --container=NAME --config-path=PATH` | Register a running glauth container as the LDAP server; `--config-path` is its own path to glauth's config file |
 | `ldap server ls` / `ldap server unregister CONTAINER` | List / unregister |
 | `ldap group add --name=NAME [--gidnumber=N]` | Create a group; the gid is allocated when omitted |
-| `ldap group update --name=NAME --gidnumber=N [--new-name=NEWNAME]` | Change a group; a renamed admin group stays in `hostauth-config`'s `admin_groups` |
+| `ldap group update --name=NAME [--gidnumber=N] [--new-name=NEWNAME]` | Change only what is given (a PATCH, ADR-0420); a renamed admin group stays in `hostauth-config`'s `admin_groups` |
 | `ldap group ls` / `ldap group rm NAME` | List / remove |
 | `ldap user add --name=NAME [--uidnumber=N] --primarygroup=N [--secondary-groups=N,N,...] [--givenname=S] [--sn=S] [--mail=S] [--loginshell=S] [--homedirectory=S] [--password=S] [--disabled] [--ssh-key=S] [--can-search]` | Create a user; the uid is allocated when omitted. `--ssh-key=` is served as glauth's `sshkeys` attribute; `--can-search` grants the search right a bind/service account needs |
-| `ldap user update --name=NAME [--new-name=NEWNAME] ...` | Replace a user's fields (same flags as `add`) |
+| `ldap user update --name=NAME [--new-name=NEWNAME] ...` | Change only the fields given (a PATCH, ADR-0420); same flags as `add`, and `--disabled` and `--can-search` take `=on\|off` |
 | `ldap user ls` / `ldap user rm NAME` | List / remove |
 | `ldap user app-password ls USER` / `add USER NAME` / `rm USER NAME` | Anyone's app passwords (needs `identity:read` / `identity:write`). Revoking takes effect on the next request |
 | `ldap config show` | The uid/gid allocation floor, the client login settings, `effective_client_uri` (what `--ldap-client` containers receive now), and the listeners the servers serve |
