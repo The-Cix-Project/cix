@@ -10,7 +10,8 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 - **What changed:** the registrations (`dns_servers`, `dhcp_servers`, `dhcp_relays`, `ldap_servers`, `ntp_servers`, `syslog_targets`), `sysctl`, `kernel_modules`, `disk_roles`, `trust_anchors`, `zswap`, `wireless`, `storage_quota` and `swap` now send each change as their section's own request, as part 1 did for nine others. An applied `sysctl` entry is now set in the kernel as well as saved, which is what `putSystemSysctl` does; before, an apply only saved it until the next boot.
 - **`daemon` is the one left** (#789): the box renders `"port":0`, which `putDaemonConfig` refuses, so it still applies through its setters until the contract says what 0 means.
-- **Test:** `test_config_roundtrip` also round-trips `storage_quota`. The other sections in this part act on the host, so they are not exercised in a build container.
+- **Every path the applier sends is its operation's generated `CIX_API_<operationId>`**, never a literal, so a path the contract moves (ADR-0418) moves here too. cixd now depends on `cix_api.h`.
+- **Test:** `test_config_roundtrip` also round-trips `storage_quota`, `sysctl` (`net.ipv4.ip_forward` at the value the kernel already holds, as `test_sysctl` does) and `kernel_modules` (a saved configuration, which loads nothing, as `test_kmod` does). The rest of this part acts on the host's devices, disks or containers and is not exercised in a build container.
 
 ### Config apply changes nine more sections through their own operations, and is tested end to end (ADR-0419 stage 1)
 

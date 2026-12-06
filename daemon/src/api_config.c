@@ -72,6 +72,7 @@
 #include "wireless.h"
 #include "quotamode.h"
 
+#include "generated/cix_api.h"
 #include "generated/config_sections.h"
 
 #include <arpa/inet.h>
@@ -314,13 +315,18 @@ bad:
 	return -1;
 }
 
-/* "<prefix>/<name>", refused when the name is not one path segment. */
-static int cfg_named_path(char *out, size_t out_size, const char *prefix, const char *what,
+/*
+ * An operation's path with its one parameter filled in. `fmt` is that
+ * operation's CIX_API_<operationId> (generated, one %s), so a path the
+ * contract moves moves here too. Refused when the name is not one path
+ * segment.
+ */
+static int cfg_named_path(char *out, size_t out_size, const char *fmt, const char *what,
                           const char *name, char *err, size_t errsz)
 {
 	if (cfg_segment_ok(what, name, err, errsz) != 0)
 		return -1;
-	if ((size_t)snprintf(out, out_size, "%s/%s", prefix, name) >= out_size) {
+	if ((size_t)snprintf(out, out_size, fmt, name) >= out_size) {
 		snprintf(err, errsz, "%s \"%s\" is too long", what, name);
 		return -1;
 	}
@@ -359,7 +365,7 @@ static int cfg_apply_site(const struct json_value *live, const struct json_value
 	(void)domain;
 	if (dry_run)
 		return 0;
-	return cfg_send_fields("PUT", "/v1/system/site", sup, "instance_name,site_name,domain_suffix",
+	return cfg_send_fields("PUT", CIX_API_putSystemSite, sup, "instance_name,site_name,domain_suffix",
 	                       err, errsz);
 }
 
@@ -452,7 +458,7 @@ static int cfg_apply_resolver(const struct json_value *live, const struct json_v
 		return -1;
 	if (dry_run)
 		return 0;
-	return cfg_send_fields("PUT", "/v1/system/resolv", sup, "nameservers", err, errsz);
+	return cfg_send_fields("PUT", CIX_API_putSystemResolv, sup, "nameservers", err, errsz);
 }
 
 static int cfg_apply_time(const struct json_value *live, const struct json_value *sup,
@@ -469,7 +475,7 @@ static int cfg_apply_time(const struct json_value *live, const struct json_value
 		return -1;
 	if (dry_run)
 		return 0;
-	return cfg_send_fields("PUT", "/v1/system/ntp", sup, "upstream", err, errsz);
+	return cfg_send_fields("PUT", CIX_API_putSystemNtp, sup, "upstream", err, errsz);
 }
 
 static int cfg_apply_zswap(const struct json_value *live, const struct json_value *sup,
@@ -501,7 +507,7 @@ static int cfg_apply_zswap(const struct json_value *live, const struct json_valu
 	(void)pct;
 	if (dry_run)
 		return 0;
-	return cfg_send_fields("PUT", "/v1/system/zswap", sup, "enabled,max_pool_percent,compressor",
+	return cfg_send_fields("PUT", CIX_API_setZswap, sup, "enabled,max_pool_percent,compressor",
 	                       err, errsz);
 }
 
@@ -532,7 +538,7 @@ static int cfg_apply_wireless(const struct json_value *live, const struct json_v
 		return 0;
 	if (dry_run)
 		return 0;
-	return cfg_send_fields("PUT", "/v1/system/wireless", sup, "country", err, errsz);
+	return cfg_send_fields("PUT", CIX_API_setWireless, sup, "country", err, errsz);
 }
 
 /*
@@ -557,7 +563,7 @@ static int cfg_apply_storage_quota(const struct json_value *live, const struct j
 	}
 	if (mode == quotamode_get() || dry_run)
 		return 0;
-	return cfg_send_fields("PUT", "/v1/storage/quota", sup, "mode", err, errsz);
+	return cfg_send_fields("PUT", CIX_API_setStorageQuota, sup, "mode", err, errsz);
 }
 
 static int cfg_apply_swap(const struct json_value *live, const struct json_value *sup,
@@ -609,8 +615,8 @@ static int cfg_apply_swap(const struct json_value *live, const struct json_value
 	 * 409 from either means something else moved swap between the plan
 	 * and the apply, and its own message says so. */
 	if (enabled)
-		return cfg_send_fields("POST", "/v1/system/swap", sup, "size_mb", err, errsz);
-	return cfg_send_fields("DELETE", "/v1/system/swap", sup, NULL, err, errsz);
+		return cfg_send_fields("POST", CIX_API_postSystemSwap, sup, "size_mb", err, errsz);
+	return cfg_send_fields("DELETE", CIX_API_deleteSystemSwap, sup, NULL, err, errsz);
 }
 
 static int cfg_apply_backup(const struct json_value *live, const struct json_value *sup,
@@ -629,7 +635,7 @@ static int cfg_apply_backup(const struct json_value *live, const struct json_val
 	(void)enabled;
 	if (dry_run)
 		return 0;
-	return cfg_send_fields("PUT", "/v1/system/backup-config", sup, "disk,enabled", err, errsz);
+	return cfg_send_fields("PUT", CIX_API_putBackupConfig, sup, "disk,enabled", err, errsz);
 }
 
 /*
@@ -728,7 +734,7 @@ static int cfg_apply_ldap(const struct json_value *live, const struct json_value
 			snprintf(err, errsz, "out of memory");
 			return -1;
 		}
-		rc = config_apply_run_op("PUT", "/v1/ldap/config", body, err, errsz);
+		rc = config_apply_run_op("PUT", CIX_API_updateLdapConfig, body, err, errsz);
 		free(body);
 		return rc;
 	}
@@ -775,7 +781,7 @@ static int cfg_apply_dns_forwarders(const struct json_value *live, const struct 
 		snprintf(err, errsz, "out of memory");
 		return -1;
 	}
-	rc = config_apply_run_op("PUT", "/v1/dns/forwarders", body, err, errsz);
+	rc = config_apply_run_op("PUT", CIX_API_setDnsForwarders, body, err, errsz);
 	free(body);
 	return rc;
 }
@@ -923,10 +929,10 @@ static int reconcile_list(const struct json_value *live, const struct json_value
  */
 /*
  * ADR-0419 stage 1: registering is a POST of the element's container to
- * `collection`, and unregistering a DELETE of `collection/<container>`,
+ * `create_op`'s path, and unregistering a DELETE of `delete_op`'s path,
  * each the section's own operation.
  */
-#define CFG_REGISTRATION_OPS(section, field, collection, what)                                  \
+#define CFG_REGISTRATION_OPS(section, field, create_op, delete_op, what)                                \
 	static int cfg_##section##_create(const struct json_value *el, int dry_run, char *err,      \
 	                                  size_t errsz)                                             \
 	{                                                                                           \
@@ -937,7 +943,7 @@ static int reconcile_list(const struct json_value *live, const struct json_value
 			return -1;                                                                         \
 		if (dry_run)                                                                           \
 			return 0;                                                                          \
-		return cfg_send_fields("POST", collection, el, field, err, errsz);                     \
+		return cfg_send_fields("POST", CIX_API_##create_op, el, field, err, errsz);                     \
 	}                                                                                           \
 	static int cfg_##section##_remove(const struct json_value *el, int dry_run, char *err,      \
 	                                  size_t errsz)                                             \
@@ -946,16 +952,19 @@ static int reconcile_list(const struct json_value *live, const struct json_value
 		char path[320];                                                                        \
                                                                                                 \
 		if (need_string(el, field, &name, err, errsz) != 0 ||                                  \
-		    cfg_named_path(path, sizeof(path), collection, what, name, err, errsz) != 0)       \
+		    cfg_named_path(path, sizeof(path), CIX_API_##delete_op, what, name, err, errsz) != 0)\
 			return -1;                                                                         \
 		if (dry_run)                                                                           \
 			return 0;                                                                          \
 		return cfg_send_fields("DELETE", path, el, NULL, err, errsz);                          \
 	}
 
-CFG_REGISTRATION_OPS(ntp_servers, "container", "/v1/ntp/servers", "an NTP server")
-CFG_REGISTRATION_OPS(syslog_targets, "container", "/v1/syslog/targets", "a syslog target")
-CFG_REGISTRATION_OPS(dhcp_servers, "container", "/v1/dhcp/servers", "a DHCP server")
+CFG_REGISTRATION_OPS(ntp_servers, "container", createNtpServer, deleteNtpServer,
+                     "an NTP server")
+CFG_REGISTRATION_OPS(syslog_targets, "container", createSyslogTarget, deleteSyslogTarget,
+                     "a syslog target")
+CFG_REGISTRATION_OPS(dhcp_servers, "container", registerDhcpServer, unregisterDhcpServer,
+                     "a DHCP server")
 
 static const struct cfg_elem_ops cfg_ops_ntp_servers = { cfg_ntp_servers_create, NULL,
                                                          cfg_ntp_servers_remove };
@@ -976,7 +985,7 @@ static int cfg_dhcp_relays_create(const struct json_value *el, int dry_run, char
 		return -1;
 	if (dry_run)
 		return 0;
-	return cfg_send_fields("POST", "/v1/dhcp/relays", el, "container,service", err, errsz);
+	return cfg_send_fields("POST", CIX_API_registerDhcpRelay, el, "container,service", err, errsz);
 }
 
 static int cfg_dhcp_relays_remove(const struct json_value *el, int dry_run, char *err,
@@ -986,7 +995,7 @@ static int cfg_dhcp_relays_remove(const struct json_value *el, int dry_run, char
 	char path[320];
 
 	if (need_string(el, "container", &name, err, errsz) != 0 ||
-	    cfg_named_path(path, sizeof(path), "/v1/dhcp/relays", "a DHCP relay", name, err,
+	    cfg_named_path(path, sizeof(path), CIX_API_unregisterDhcpRelay, "a DHCP relay", name, err,
 	                   errsz) != 0)
 		return -1;
 	if (dry_run)
@@ -1011,7 +1020,7 @@ static int cfg_ldap_servers_create(const struct json_value *el, int dry_run, cha
 		return -1;
 	if (dry_run)
 		return 0;
-	return cfg_send_fields("POST", "/v1/ldap/servers", el, "container,config_path", err, errsz);
+	return cfg_send_fields("POST", CIX_API_createLdapServer, el, "container,config_path", err, errsz);
 }
 
 static int cfg_ldap_servers_remove(const struct json_value *el, int dry_run, char *err,
@@ -1021,7 +1030,7 @@ static int cfg_ldap_servers_remove(const struct json_value *el, int dry_run, cha
 	char path[320];
 
 	if (need_string(el, "container", &name, err, errsz) != 0 ||
-	    cfg_named_path(path, sizeof(path), "/v1/ldap/servers", "an LDAP server", name, err,
+	    cfg_named_path(path, sizeof(path), CIX_API_deleteLdapServer, "an LDAP server", name, err,
 	                   errsz) != 0)
 		return -1;
 	if (dry_run)
@@ -1057,7 +1066,7 @@ static int cfg_dns_servers_create(const struct json_value *el, int dry_run, char
 		return -1;
 	if (dry_run)
 		return 0;
-	return cfg_send_fields("POST", "/v1/dns/servers", el, "container,hosts_path", err, errsz);
+	return cfg_send_fields("POST", CIX_API_createDnsServer, el, "container,hosts_path", err, errsz);
 }
 
 static int cfg_dns_servers_remove(const struct json_value *el, int dry_run, char *err,
@@ -1067,7 +1076,7 @@ static int cfg_dns_servers_remove(const struct json_value *el, int dry_run, char
 	char path[320];
 
 	if (need_string(el, "container", &name, err, errsz) != 0 ||
-	    cfg_named_path(path, sizeof(path), "/v1/dns/servers", "a DNS server", name, err,
+	    cfg_named_path(path, sizeof(path), CIX_API_deleteDnsServer, "a DNS server", name, err,
 	                   errsz) != 0)
 		return -1;
 	if (dry_run)
@@ -1138,7 +1147,7 @@ static int cfg_sysctl_create(const struct json_value *el, int dry_run, char *err
 
 	if (need_string(el, "key", &key, err, errsz) != 0 ||
 	    sysctl_value_text(el, value, sizeof(value), err, errsz) != 0 ||
-	    cfg_named_path(path, sizeof(path), "/v1/system/sysctl", "a sysctl key", key, err,
+	    cfg_named_path(path, sizeof(path), CIX_API_putSystemSysctl, "a sysctl key", key, err,
 	                   errsz) != 0)
 		return -1;
 	if (dry_run)
@@ -1176,7 +1185,7 @@ static int cfg_sysctl_remove(const struct json_value *el, int dry_run, char *err
 	char path[320];
 
 	if (need_string(el, "key", &key, err, errsz) != 0 ||
-	    cfg_named_path(path, sizeof(path), "/v1/system/sysctl", "a sysctl key", key, err,
+	    cfg_named_path(path, sizeof(path), CIX_API_deleteSystemSysctl, "a sysctl key", key, err,
 	                   errsz) != 0)
 		return -1;
 	if (dry_run)
@@ -1238,7 +1247,7 @@ static int cfg_kernel_modules_create(const struct json_value *el, int dry_run, c
 
 	if (need_string(el, "name", &name, err, errsz) != 0 ||
 	    kmod_options_text(el, options, sizeof(options), err, errsz) != 0 ||
-	    cfg_named_path(path, sizeof(path), "/v1/system/kmod-config", "a module", name, err,
+	    cfg_named_path(path, sizeof(path), CIX_API_putKmodConfig, "a module", name, err,
 	                   errsz) != 0)
 		return -1;
 	jauto = json_object_get(el, "autoload");
@@ -1266,7 +1275,7 @@ static int cfg_kernel_modules_remove(const struct json_value *el, int dry_run, c
 	char path[320];
 
 	if (need_string(el, "name", &name, err, errsz) != 0 ||
-	    cfg_named_path(path, sizeof(path), "/v1/system/kmod-config", "a module", name, err,
+	    cfg_named_path(path, sizeof(path), CIX_API_deleteKmodConfig, "a module", name, err,
 	                   errsz) != 0)
 		return -1;
 	if (dry_run)
@@ -1288,7 +1297,7 @@ static int cfg_package_policies_create(const struct json_value *el, int dry_run,
 	if (need_string(el, "name", &name, err, errsz) != 0 ||
 	    need_string(el, "policy", &policy, err, errsz) != 0 ||
 	    need_string_or_null(el, "version", &version, err, errsz) != 0 ||
-	    cfg_named_path(path, sizeof(path), "/v1/pkg/policies", "package", name, err, errsz) != 0)
+	    cfg_named_path(path, sizeof(path), CIX_API_setPkgPolicy, "package", name, err, errsz) != 0)
 		return -1;
 	if (pkgpolicy_kind_parse(policy, &kind) != 0) {
 		snprintf(err, errsz, "\"%s\" is not a package policy", policy);
@@ -1314,7 +1323,7 @@ static int cfg_package_policies_remove(const struct json_value *el, int dry_run,
 	char path[320];
 
 	if (need_string(el, "name", &name, err, errsz) != 0 ||
-	    cfg_named_path(path, sizeof(path), "/v1/pkg/policies", "package", name, err, errsz) != 0)
+	    cfg_named_path(path, sizeof(path), CIX_API_clearPkgPolicy, "package", name, err, errsz) != 0)
 		return -1;
 	if (dry_run)
 		return 0;
@@ -1374,7 +1383,7 @@ static int cfg_package_sources_create(const struct json_value *el, int dry_run, 
 	}
 	if (dry_run)
 		return 0;
-	return cfg_send_fields("POST", "/v1/pkg/sources", el,
+	return cfg_send_fields("POST", CIX_API_addPkgSource, el,
 	                       "name,url,kind,ref,write,trust_keys,catalogue_key", err, errsz);
 }
 
@@ -1389,7 +1398,7 @@ static int cfg_package_sources_update(const struct json_value *live_el,
 	if (cfg_package_sources_fields(sup_el, &s, err, errsz) != 0 ||
 	    need_bool(sup_el, "token_set", &sup_token, err, errsz) != 0 ||
 	    need_bool(live_el, "token_set", &live_token, err, errsz) != 0 ||
-	    cfg_named_path(path, sizeof(path), "/v1/pkg/sources", "source", s.name, err, errsz) != 0)
+	    cfg_named_path(path, sizeof(path), CIX_API_updatePkgSource, "source", s.name, err, errsz) != 0)
 		return -1;
 	if (sup_token != live_token) {
 		snprintf(err, errsz,
@@ -1412,7 +1421,7 @@ static int cfg_package_sources_remove(const struct json_value *el, int dry_run, 
 	char path[320];
 
 	if (need_string(el, "name", &name, err, errsz) != 0 ||
-	    cfg_named_path(path, sizeof(path), "/v1/pkg/sources", "source", name, err, errsz) != 0)
+	    cfg_named_path(path, sizeof(path), CIX_API_deletePkgSource, "source", name, err, errsz) != 0)
 		return -1;
 	if (dry_run)
 		return 0;
@@ -1463,7 +1472,7 @@ static int cfg_package_repositories_create(const struct json_value *el, int dry_
 	}
 	if (dry_run)
 		return 0;
-	return cfg_send_fields("POST", "/v1/pkg/repositories", el, "name,url,push", err, errsz);
+	return cfg_send_fields("POST", CIX_API_addPkgRepository, el, "name,url,push", err, errsz);
 }
 
 static int cfg_package_repositories_update(const struct json_value *live_el,
@@ -1477,7 +1486,7 @@ static int cfg_package_repositories_update(const struct json_value *live_el,
 	if (cfg_package_repositories_fields(sup_el, &r, err, errsz) != 0 ||
 	    need_bool(sup_el, "token_set", &sup_token, err, errsz) != 0 ||
 	    need_bool(live_el, "token_set", &live_token, err, errsz) != 0 ||
-	    cfg_named_path(path, sizeof(path), "/v1/pkg/repositories", "repository", r.name, err,
+	    cfg_named_path(path, sizeof(path), CIX_API_updatePkgRepository, "repository", r.name, err,
 	                   errsz) != 0)
 		return -1;
 	if (sup_token != live_token) {
@@ -1500,7 +1509,7 @@ static int cfg_package_repositories_remove(const struct json_value *el, int dry_
 	char path[320];
 
 	if (need_string(el, "name", &name, err, errsz) != 0 ||
-	    cfg_named_path(path, sizeof(path), "/v1/pkg/repositories", "repository", name, err,
+	    cfg_named_path(path, sizeof(path), CIX_API_deletePkgRepository, "repository", name, err,
 	                   errsz) != 0)
 		return -1;
 	if (dry_run)
@@ -1522,7 +1531,7 @@ static int cfg_disk_roles_create(const struct json_value *el, int dry_run, char 
 		return -1;
 	if (dry_run)
 		return 0;
-	return cfg_send_fields("POST", "/v1/storage-roles", el, "disk_name,role", err, errsz);
+	return cfg_send_fields("POST", CIX_API_createStorageRole, el, "disk_name,role", err, errsz);
 }
 
 static int cfg_disk_roles_remove(const struct json_value *el, int dry_run, char *err, size_t errsz)
@@ -1531,7 +1540,7 @@ static int cfg_disk_roles_remove(const struct json_value *el, int dry_run, char 
 	char path[320];
 
 	if (need_string(el, "disk_name", &disk, err, errsz) != 0 ||
-	    cfg_named_path(path, sizeof(path), "/v1/storage-roles", "a disk", disk, err, errsz) != 0)
+	    cfg_named_path(path, sizeof(path), CIX_API_deleteStorageRole, "a disk", disk, err, errsz) != 0)
 		return -1;
 	if (dry_run)
 		return 0;
@@ -1569,7 +1578,7 @@ static int cfg_trust_anchors_create(const struct json_value *el, int dry_run, ch
 	}
 	if (dry_run)
 		return 0;
-	return cfg_send_fields("POST", "/v1/system/trust-anchors", el, "pem", err, errsz);
+	return cfg_send_fields("POST", CIX_API_addTrustAnchor, el, "pem", err, errsz);
 }
 
 static int cfg_trust_anchors_remove(const struct json_value *el, int dry_run, char *err,
@@ -1579,7 +1588,7 @@ static int cfg_trust_anchors_remove(const struct json_value *el, int dry_run, ch
 	char path[320];
 
 	if (need_string(el, "fingerprint", &fp, err, errsz) != 0 ||
-	    cfg_named_path(path, sizeof(path), "/v1/system/trust-anchors", "a trust anchor", fp,
+	    cfg_named_path(path, sizeof(path), CIX_API_removeTrustAnchor, "a trust anchor", fp,
 	                   err, errsz) != 0)
 		return -1;
 	if (dry_run)
@@ -1625,7 +1634,7 @@ static int cfg_dns_records_create(const struct json_value *el, int dry_run, char
 		return -1;
 	if (dry_run)
 		return 0;
-	return cfg_send_fields("POST", "/v1/dns/records", el, "name,ip,ptr", err, errsz);
+	return cfg_send_fields("POST", CIX_API_createDnsRecord, el, "name,ip,ptr", err, errsz);
 }
 
 static int cfg_dns_records_update(const struct json_value *live_el,
@@ -1639,7 +1648,7 @@ static int cfg_dns_records_update(const struct json_value *live_el,
 	(void)live_el;
 	if (need_string(sup_el, "name", &name, err, errsz) != 0 ||
 	    record_ip(sup_el, &ip, err, errsz) != 0 ||
-	    cfg_named_path(path, sizeof(path), "/v1/dns/records", "record", name, err, errsz) != 0)
+	    cfg_named_path(path, sizeof(path), CIX_API_updateDnsRecord, "record", name, err, errsz) != 0)
 		return -1;
 	if (dry_run)
 		return 0;
@@ -1653,7 +1662,7 @@ static int cfg_dns_records_remove(const struct json_value *el, int dry_run, char
 	char path[320];
 
 	if (need_string(el, "name", &name, err, errsz) != 0 ||
-	    cfg_named_path(path, sizeof(path), "/v1/dns/records", "record", name, err, errsz) != 0)
+	    cfg_named_path(path, sizeof(path), CIX_API_deleteDnsRecord, "record", name, err, errsz) != 0)
 		return -1;
 	if (dry_run)
 		return 0;
@@ -1731,7 +1740,7 @@ static int cfg_ldap_groups_create(const struct json_value *el, int dry_run, char
 		snprintf(err, errsz, "out of memory");
 		return -1;
 	}
-	rc = config_apply_run_op("POST", "/v1/ldap/groups", body, err, errsz);
+	rc = config_apply_run_op("POST", CIX_API_createLdapGroup, body, err, errsz);
 	free(body);
 	return rc;
 }
@@ -1756,7 +1765,7 @@ static int cfg_ldap_groups_update(const struct json_value *live_el,
 	/* The name is the identity this element was matched by, so it is
 	 * never the thing being changed here -- a renamed group is an
 	 * addition and a removal, which is what the plan shows. */
-	snprintf(path, sizeof(path), "/v1/ldap/groups/%s", name);
+	snprintf(path, sizeof(path), CIX_API_updateLdapGroup, name);
 	body = cfg_group_body(name, gid);
 	if (body == NULL) {
 		snprintf(err, errsz, "out of memory");
@@ -1778,7 +1787,7 @@ static int cfg_ldap_groups_remove(const struct json_value *el, int dry_run, char
 		return -1;
 	if (dry_run)
 		return 0;
-	snprintf(path, sizeof(path), "/v1/ldap/groups/%s", name);
+	snprintf(path, sizeof(path), CIX_API_deleteLdapGroup, name);
 	return config_apply_run_op("DELETE", path, NULL, err, errsz);
 }
 

@@ -38,7 +38,7 @@ extern char **environ;
 static const char *const SECTIONS[] = {
 	"site",          "resolver",        "time",           "backup",
 	"dns_forwarders", "dns_records",    "package_policies", "package_sources",
-	"package_repositories", "storage_quota",
+	"package_repositories", "storage_quota", "sysctl", "kernel_modules",
 };
 #define N_SECTIONS ((int)(sizeof(SECTIONS) / sizeof(SECTIONS[0])))
 
@@ -244,6 +244,25 @@ int main(void)
 		check(0, "A's quota mode reads");
 	}
 	cix_response_free(&r);
+	/* A sysctl, persisted at the value the kernel already has, so the
+	 * apply into B writes the host's kernel a value it already holds
+	 * (test_sysctl's own pattern); and a module's saved configuration,
+	 * which loads nothing (test_kmod's). */
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&a, "GET", "/v1/system/sysctl/net.ipv4.ip_forward", NULL, &r) == 0 &&
+	    r.status == 200 && json_as_string(json_object_get(r.json, "value")) != NULL) {
+		char body[96];
+
+		snprintf(body, sizeof(body), "{\"value\":\"%s\"}",
+		         json_as_string(json_object_get(r.json, "value")));
+		expect(&a, "PUT", "/v1/system/sysctl/net.ipv4.ip_forward", body, 200, "a sysctl");
+	} else {
+		check(0, "A reads net.ipv4.ip_forward");
+	}
+	cix_response_free(&r);
+	expect(&a, "PUT", "/v1/system/kmod-config/e1000e",
+	       "{\"default_options\":{\"debug\":\"1\"},\"autoload\":true}", 200,
+	       "a module's configuration");
 
 	memset(&r, 0, sizeof(r));
 	if (cix_client_request(&a, "GET", "/v1/config", NULL, &r) != 0 || r.status != 200 ||
