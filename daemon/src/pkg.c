@@ -1265,6 +1265,18 @@ static int build_job_can_still_report(const struct pkg_entry *e)
 static void install_keep_prev_version(struct pkg_entry *e, int is_upgrade,
                                       const char *prev_version, const char *prev_depends);
 
+/* ADR-0416: the slot whose pending set holds e, or -1. */
+static int pkg_pending_chain_of(const struct pkg_entry *e)
+{
+	int c, k;
+
+	for (c = 0; c < PKG_MAX_CONCURRENT_JOBS; c++)
+		for (k = 0; k < g_chains[c].pending_count; k++)
+			if (g_chains[c].pending[k].e == e)
+				return c;
+	return -1;
+}
+
 /*
  * ADR-0416: where member k of slot chain_idx's pending set is kept --
  * beside the slot's own tree in CONTAINER_ROOTFS_DIR, so setting a
@@ -7843,11 +7855,24 @@ static void write_pkg_json(const struct pkg_entry *e, struct json_writer *w)
 	 * Null during PKG_STATE_FETCHING too: the container does not exist
 	 * until pkg_fetch_completed() creates it.
 	 */
+	/*
+	 * ADR-0416: a pending member has built and given its slot to the
+	 * next member of its own chain, so its claim on the name is gone. Its
+	 * job is still running, in that same slot, building what it waits
+	 * for, and that container is the one to watch: the slot is its own
+	 * chain's, never somebody else's.
+	 */
 	jw_key(w, "build_container");
-	if (e->state == PKG_STATE_BUILDING && e->build_container_name[0] != '\0')
+	if (e->state == PKG_STATE_BUILDING && e->build_container_name[0] != '\0') {
 		jw_str(w, e->build_container_name);
-	else
+	} else if (e->state == PKG_STATE_BUILDING && pkg_pending_chain_of(e) >= 0) {
+		char slot[PKG_NAME_MAX];
+
+		pkg_build_container_name(pkg_pending_chain_of(e), slot, sizeof(slot));
+		jw_str(w, slot);
+	} else {
 		jw_null(w);
+	}
 	/* ADR-0175/issue #35: the exited, still-registered build
 	 * container's name, exactly when keep_on_failure preserved one for
 	 * this entry's most recent failed attempt -- null otherwise. */
