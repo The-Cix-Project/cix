@@ -1671,13 +1671,17 @@ static size_t render_users_groups_toml(char *buf, size_t bufsize)
 			toml_append_bcrypt_hex(buf, bufsize, &off, u->passbcrypt);
 		} else {
 			/*
-			 * #784: glauth's bind tries a user's app passwords, then
-			 * compares the main password only when one is configured,
-			 * and answers success when none is. So a user with app
-			 * passwords and no main password bound with ANY password
-			 * (measured on the site's directory, 2026-12-06: a wrong
-			 * password for app-password-only accounts was accepted,
-			 * an unknown DN refused). A user with no main password
+			 * #784: a user with no main password bound with ANY
+			 * password. Measured on the site's directory, 2026-12-06,
+			 * before 0.2.57-763: a wrong password bound for every
+			 * app-password-only account and was refused (49) for an
+			 * account with a main password; an unknown DN got 49.
+			 * glauth logs "Bind success using app pw" for an app
+			 * password, so it compares app passwords first; that it
+			 * then answers success when no main password is set is
+			 * the measured behaviour, not read from its source.
+			 * After 0.2.57-763 a wrong password got 49 on both
+			 * servers and real app passwords bound. A user with no main password
 			 * gets a stored hash no password can match: "00" hex-
 			 * decodes to one zero byte, which bcrypt rejects as a
 			 * malformed hash, and glauth refuses the bind ("incorrect

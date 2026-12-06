@@ -603,6 +603,13 @@ Stated by the owner on 2026-09-26, in these words: *"we should never ever have a
 - **Never put a login restriction in an image's `sshd_config` instead**; it is invisible to the platform and SSH-only.
 - **A login shell and home, from highest to lowest** ([ADR-0415](docs/adr/0415-a-login-shell-and-home-have-host-defaults-and-container-overrides.md), the owner's order): a container's own `ldap_login_shell` / `ldap_login_home` (constant `map passwd` lines), the user's record, then the directory default `login_shell` / `login_home`, which cixd writes into glauth's config for users with none (glauth's own `/bin/bash` does not exist on Cix). Never copy the default into a user's record, and never widen a value beyond a path with `$uid`.
 
+## A directory user with no main password must never bind
+
+**glauth binds a user with any password when the user has no main password; cixd renders `passbcrypt = "00"` for every such user, so the bind is refused while app passwords keep working** -- #784, fixed in 0.2.57-763 with the owner's go, 2026-12-06. Measured before the fix on the site's directory: every app-password-only account (37 of 45) bound with a wrong password; after it, a wrong password gets 49 on both servers.
+
+- **Never render a user without a `passbcrypt` line.** App passwords alone are not a password as far as glauth is concerned.
+- **Verify a directory change with a wrong-password bind as well as a right one**, on each server by its own address; a right password binding proves nothing about refusal.
+
 ## A container's LDAP account is staged before it starts
 
 **`ldap_provision` makes the container's own search-only account, and stages its secret, before `clone3()`; a file in `files[]` names it as `{{LDAP:PROVISIONED_DN}}` / `{{LDAP:PROVISIONED_SECRET}}`** -- [ADR-0389](docs/adr/0389-a-containers-ldap-account-is-staged-before-it-starts.md), the owner's go-ahead of 2026-11-22 for #733.
