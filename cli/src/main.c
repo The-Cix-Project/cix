@@ -20884,7 +20884,7 @@ static int cmd_logout(const struct cix_client *c, int json_mode)
 /*
  * ADR-0418: a family is one name. Each of these commands moved under its
  * family's word in the release that moved the API's paths the same way
- * (0.2.57-769). An old command is refused with the new one named, exit
+ * (0.2.57-768). An old command is refused with the new one named, exit
  * 2, and never runs: ADR-0418 keeps no aliases. This table is also the
  * cli-reference guide's table.
  */

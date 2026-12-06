@@ -6,7 +6,12 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
-### A family is one name, in the API and the CLI (ADR-0418, 0.2.57-769)
+### A schedule that has never run reads the same until it runs (ADR-0339)
+
+- **What changed:** a periodic schedule that has never run reported `next_run_at` as the current time, so `GET /v1/schedules` changed every second with nothing having happened. It now reports the instant the schedule was made, when it became due. The scheduler still runs such a job at once.
+- **Found by:** the daemon's own drift check, in `test_factory_reset` (compile probe 901): since #699 a factory reset wipes the loaded schedules and the restarted daemon seeds `recipe-sync` and `discover` anew, and a read across a second boundary saw `listSchedules` change unannounced.
+
+### A family is one name, in the API and the CLI (ADR-0418, 0.2.57-768)
 
 - **What changed:** the 31 REST paths that split a family moved under its word, as ADR-0418's table lists (`/system/hostauth-config` is `/system/hostauth/config`, `/pkg/source-policy` is `/pkg/sources/policy`), and cixctl's commands moved the same way (`cixctl hostauth config`, `kmod scan run`, `storage partition add`, `pkg build logs`). Old paths are 404 and old commands exit 2 naming the new one. There are no aliases.
 - **Unchanged:** operation names, so MCP tool names, the host-auth guards and every generated client (`web/api.js`, `cix_api.h`). Arguments and flags are unchanged too, and a command whose family did not move keeps its name until the generation stage.

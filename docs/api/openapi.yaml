@@ -21943,7 +21943,7 @@ components:
               title: Next run
               type: [integer, "null"]
               format: unix-seconds
-              description: Null when the job is disabled -- a disabled job has no next run.
+              description: Null when the job is disabled -- a disabled job has no next run. A periodic job that has never run reports the instant it was made, when it became due, so this can be in the past until the scheduler reaches it.
             last_run_at:
               title: Last run
               type: [integer, "null"]

@@ -214,8 +214,18 @@ long schedule_next_run(const struct schedule *s, long now)
 		 * instant the daemon starts whenever the box has been down
 		 * longer than one period, turning every reboot into a burst.
 		 */
+		/*
+		 * A job that has never run has been due since it was made, so
+		 * its next run is that instant, not `now`: a read reporting
+		 * `now` changes every second with nothing having happened, and
+		 * the daemon's own drift check (ADR-0339) caught it after a
+		 * factory reset reseeded recipe-sync and discover (probe 901,
+		 * 2026-12-06). The tick and the timer treat a past instant as
+		 * due at once, exactly as they treated `now`. A record from
+		 * before anchor_at existed has none, and stays due now.
+		 */
 		if (s->last_run_at == 0)
-			return now;
+			return s->anchor_at > 0 ? s->anchor_at : now;
 		return s->last_run_at + s->every_seconds;
 	case SCHEDULE_DAILY:
 		return next_wallclock(now, s->hour, s->minute, -1);

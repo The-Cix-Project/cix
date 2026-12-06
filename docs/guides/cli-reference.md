@@ -47,7 +47,7 @@ The command tree is data in `cli/src/cmdtree.h`. `test_clitree` re-derives the c
 
 ## A family is one name
 
-Since 0.2.57-769 a family of commands is one word, the way the API's paths are one ([ADR-0418](../adr/0418-the-cli-is-derived-from-the-contract-and-a-resource-family-is-one-name.md)). An old command is refused and names its replacement, with exit 2; nothing runs under the old name. Arguments and flags are unchanged.
+Since 0.2.57-768 a family of commands is one word, the way the API's paths are one ([ADR-0418](../adr/0418-the-cli-is-derived-from-the-contract-and-a-resource-family-is-one-name.md)). An old command is refused and names its replacement, with exit 2; nothing runs under the old name. Arguments and flags are unchanged.
 
 | Before | Now |
 |---|---|
@@ -63,7 +63,7 @@ Since 0.2.57-769 a family of commands is one word, the way the API's paths are o
 | `pkg cache-config`, `cache-status`, `cache-clear` | `pkg cache config`, `status`, `clear` |
 | `pkg source-catalogue`, `pkg source-policy` | `pkg source catalogue`, `pkg source policy` |
 
-The REST paths moved in the same release; the API README's [path table](../api/README.md#paths-moved-in-0257-769-adr-0418) lists them. Operation names, and so MCP tool names, did not change.
+The REST paths moved in the same release; the API README's [path table](../api/README.md#paths-moved-in-0257-768-adr-0418) lists them. Operation names, and so MCP tool names, did not change.
 
 ## The pager
 

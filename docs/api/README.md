@@ -418,9 +418,9 @@ Every error response is `{"error": "message"}` with an appropriate 4xx/5xx statu
 
 The stage is set in the one function that records a failure, `pkg_fail()`, and it is a required parameter of that function — a failure cannot be recorded without saying where it happened.
 
-## Paths moved in 0.2.57-769 (ADR-0418)
+## Paths moved in 0.2.57-768 (ADR-0418)
 
-A family of resources is one name ([ADR-0418](../adr/0418-the-cli-is-derived-from-the-contract-and-a-resource-family-is-one-name.md) rule 2). In 0.2.57-769 the 31 paths that split a family moved under its word, with no alias: an old path is a 404. Operation names did not change, so MCP tool names and every generated client are unaffected; a hand-written client changes its paths.
+A family of resources is one name ([ADR-0418](../adr/0418-the-cli-is-derived-from-the-contract-and-a-resource-family-is-one-name.md) rule 2). In 0.2.57-768 the 31 paths that split a family moved under its word, with no alias: an old path is a 404. Operation names did not change, so MCP tool names and every generated client are unaffected; a hand-written client changes its paths.
 
 | Before | Now |
 |---|---|

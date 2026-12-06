@@ -147,14 +147,17 @@ int main(void)
 		bad("describes rendered \"%s\"", described);
 
 	/*
-	 * ANCHORED ON THE LAST RUN. A job that has never run is due now; one
-	 * that ran a minute ago is due one period after THAT, not at the
-	 * next multiple of some epoch.
+	 * ANCHORED ON THE LAST RUN. A job that has never run has been due
+	 * since it was made -- a fixed instant, never `now`, which would make
+	 * the read change every second with no state change; one that ran a
+	 * minute ago is due one period after THAT, not at the next multiple
+	 * of some epoch.
 	 */
 	now = (long)time(NULL);
 	s = scheduler_find("hourly-ish");
-	if (schedule_next_run(s, now) != now)
-		bad("a never-run periodic job is not due now%s", "");
+	if (s->anchor_at <= 0 || schedule_next_run(s, now) != s->anchor_at ||
+	    schedule_next_run(s, now + 5) != s->anchor_at || s->anchor_at > now)
+		bad("a never-run periodic job is not due at the fixed instant it was made%s", "");
 	g_action_runs = 0;
 	scheduler_run_due(now, 0);
 	if (g_action_runs != 1)
