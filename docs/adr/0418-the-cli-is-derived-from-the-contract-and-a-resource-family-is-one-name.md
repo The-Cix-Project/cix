@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted by the owner on 2026-12-06, except the table in decision 4, which goes to him and to the site's engineer before any path moves. He decided the scope: *"every family + REST paths"*, plus completion *"regardless of number of arguments ... covers names and variables like a container name, or a user id"*. He chose the remaining questions the same day: the CLI is **generated** from the contract (decision 1), completion runs **in the cixctl shell only** (decision 6), and a nested name that would collide with a `{name}` collection is a **reserved word** (decision 4). Decision 3 (operation names stay) went unchallenged.
+Accepted by the owner on 2026-12-06, the table in decision 4 included, after the site's engineer found no site tool calling a moving path directly (only MCP tool names, which do not change). He decided the scope: *"every family + REST paths"*, plus completion *"regardless of number of arguments ... covers names and variables like a container name, or a user id"*. He chose the remaining questions the same day: the CLI is **generated** from the contract (decision 1), completion runs **in the cixctl shell only** (decision 6), and a nested name that would collide with a `{name}` collection is a **reserved word** (decision 4). Decision 3 (operation names stay) went unchallenged.
 
 ## Context
 
