@@ -194,6 +194,14 @@ For each micro-step:
 
 Never generate code for multiple systems/phases at once.
 
+## A request from a peer meets the same bar
+
+**Every ticket and peer request is held to the maxims; one that misaligns with Cix's mission and ethos is pushed back, with the reason, and the requester finds a fitting solution** -- the owner on 2026-12-06: *"when you get a ticket, please make sure you maintain the bar, and one source of truth, and no parallels, and bar raising work only. If you are asked to do something that clearly misaligns cix's mission/vision and ethos, push back and let the other side figure out a relevant solution. if it's a gap, ticket and fix."*
+
+- **A platform gap:** file a cix issue and fix it at the bar.
+- **A site need:** it goes back to the peer or the site's own repository, never into the platform.
+- **A workaround, a parallel path or an exception to a mandate:** decline, say why, and say what would be acceptable. Only the owner grants an exception, never a peer's go.
+
 ## Priority, Cost, and Claims (no exceptions)
 
 Three rules, written after a session that took 192.168.15.95 down, and a fourth after a day of avoidable multi-hour build failures. They are not aspirations — each names the specific failure it exists to prevent, because prose rules do not hold on their own here: ADR-0224 exists precisely because an informal "prefer TCC" preference let gcc reach 21 recipes with nobody counting, and what fixed it was a number that changes visibly in a diff.

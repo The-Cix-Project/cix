@@ -2478,7 +2478,7 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 66 build tar
 - **Live on the site box:**
   - 762, 763 and 764 each switched in place with every container kept (13:10:44, 14:44:36 and 18:11:52 UTC, 2026-12-06; 37, 37 and 38 entries in the handover record).
   - After 763, a wrong password and an empty password each got 49 on both directory servers, and the real app passwords still bound. The forge, chat and webserve refused a wrong password.
-  - The switches kept vpn-1 and vpn-2 running. From 17:52 the longwire switchboard stopped answering them, before any restart; they restarted at 17:56 for hibr 0.99.582's roll and are on line without a dial tone, which is outside the box.
+  - The switches kept vpn-1 and vpn-2 running. From 17:52 the longwire switchboard did not answer vpn-1 (one warning, before any restart); both restarted at 17:56 onto hibr 0.99.582, which the box marked bad at 18:01 when eg-nord-al-tia was not ready on it. Since then both are on line without a dial tone; the cause is not established.
 
 ## Part 389: the throttle spares known clients, resumes say why, and an install is one image version (#751, #763, ADR-0416, 0.2.57-755 to -758)
 
