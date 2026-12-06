@@ -1669,6 +1669,25 @@ static size_t render_users_groups_toml(char *buf, size_t bufsize)
 			 */
 			toml_append_raw(buf, bufsize, &off, "\npassbcrypt = ");
 			toml_append_bcrypt_hex(buf, bufsize, &off, u->passbcrypt);
+		} else {
+			/*
+			 * #784: glauth's bind tries a user's app passwords, then
+			 * compares the main password only when one is configured,
+			 * and answers success when none is. So a user with app
+			 * passwords and no main password bound with ANY password
+			 * (measured on the site's directory, 2026-12-06: a wrong
+			 * password for app-password-only accounts was accepted,
+			 * an unknown DN refused). A user with no main password
+			 * gets a stored hash no password can match: "00" hex-
+			 * decodes to one zero byte, which bcrypt rejects as a
+			 * malformed hash, and glauth refuses the bind ("incorrect
+			 * stored hash", the failure this function's hex note above
+			 * records). App passwords are compared before it and keep
+			 * working. ldap_user_can_log_in() still reads the real
+			 * (empty) field, so this account still counts as having no
+			 * password for host auth (#720).
+			 */
+			toml_append_raw(buf, bufsize, &off, "\npassbcrypt = \"00\"");
 		}
 		if (u->app_password_count > 0) {
 			/*

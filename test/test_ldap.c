@@ -489,6 +489,43 @@ int main(void)
 		}
 		cix_response_free(&r);
 
+		/* #784: a user with no main password renders an unusable
+		 * passbcrypt, or glauth binds it with any password. j_doe,
+		 * which has one, keeps its real hash (checked in 16). */
+		memset(&r, 0, sizeof(r));
+		if (cix_client_request(&client, "POST", "/v1/ldap/users",
+		                       "{\"name\":\"apponly\",\"uidnumber\":5002,\"primarygroup\":6001}",
+		                       &r) != 0 ||
+		    r.status != 201) {
+			fprintf(stderr, "FAIL: #784 create apponly, status=%d\n", r.status);
+			ok = 0;
+		}
+		cix_response_free(&r);
+		memset(&r, 0, sizeof(r));
+		if (cix_client_request(&client, "GET",
+		                       "/v1/containers/ldapcfg/files?path=%2Fetc%2Fglauth%2Fglauth.cfg", NULL,
+		                       &r) != 0 ||
+		    r.status != 200 || r.body == NULL) {
+			fprintf(stderr, "FAIL: #784 GET ldapcfg config file, status=%d\n", r.status);
+			ok = 0;
+		} else {
+			const char *u = memmem(r.body, r.body_len, "name = \"apponly\"",
+			                       strlen("name = \"apponly\""));
+			const char *end = u != NULL ? memmem(u, r.body_len - (size_t)(u - r.body),
+			                                     "[[users]]", 9)
+			                            : NULL;
+			const char *h = u != NULL ? memmem(u, r.body_len - (size_t)(u - r.body),
+			                                   "passbcrypt = \"00\"", 17)
+			                          : NULL;
+
+			if (u == NULL || h == NULL || (end != NULL && h > end)) {
+				fprintf(stderr, "FAIL: #784 a user with no password must render "
+				                "passbcrypt = \"00\" in its own stanza\n");
+				ok = 0;
+			}
+		}
+		cix_response_free(&r);
+
 		/* 16. the container's own config file now shows the preserved
 		 * prefix plus a correctly-rendered managed tail, including a
 		 * real bcrypt hash of "dogood" (ADR-0144 -- bcrypt is

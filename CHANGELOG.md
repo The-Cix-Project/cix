@@ -6,6 +6,12 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### SECURITY: the directory refuses a wrong password for a user with only app passwords (#784)
+
+- **Before:** a directory user with app passwords and no main password bound with any password. glauth compares app passwords, then the main password only when one is configured, and otherwise answers success. On the site directory that was 37 of 45 users, and every service logging in against the directory (the forge, chat, webserve) accepted a wrong password for them. Measured 2026-12-06: such a user with a wrong password bound; a user with a main password and a wrong password got 49.
+- **Now:** cixd renders `passbcrypt = "00"` for a user with no main password. bcrypt rejects it as a malformed hash, so glauth refuses the bind; app passwords, compared first, keep working. Whether a user can log in to the cix API (#720) still reads the real, empty field.
+- **Test:** `test_ldap` checks that such a user's stanza carries the unusable hash. `test_ldap` runs in no release gate, so the release is verified live: the rendered stanzas on both directory servers, and binds with a wrong password, a real app password and a main password.
+
 ### A set-aside package caches its build's other outputs (ADR-0416 follow-up)
 
 - **Before (0.2.57-758 to -761):** a package set aside for the rest of its install cached only its own artifact, not the other outputs of the same build. So a later member of the chain that was one of them rebuilt the whole recipe: each cix release built the cix recipe twice in `cix-root`, once for `cixctl` and once for `cixd`, about 20 minutes more per release.
