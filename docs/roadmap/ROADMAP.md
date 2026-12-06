@@ -2462,6 +2462,24 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 66 build tar
 - **#689 live:** 687 ran its first drain at 11:02:26 (`image gc: set aside 3 version(s)`). At 11:10 `cixctl process ls` showed no cixd child but procfuse and the watchdog. A look logs nothing when it finds the drops settled or still pending, so that absence alone cannot tell a working check from one that never ran. Nor does the gap between staging and switching prove it: 9 s at 687 → 688, but 5 s at 686 → 687, on the old code, so a short gap shows only that no check was pending then. What holds the change is `test_blocking_waits` and the code. A `deleted subvolumes were still being freed after 7200 s` line would show the looks ran for two hours without holding anything, and that drops are not settling on .95.
 - **#690 shown live at the next switch.** It acts in the process that *writes* the handover, and 686 wrote this one, so the kernel log again took 2,180 lines at 11:02:26. At the 687 → 688 switch (12:22:12, 687 writing), the kernel log has no line at all from two seconds before to five seconds after.
 
+## Part 390: rolls that cannot be made are retried, DNS aliases, a real factory reset, and the directory refuses wrong passwords (#756, #757, #744, #760, #699, #784, #783, 0.2.57-759 to -764)
+
+**What shipped.**
+- **0.2.57-759, #756, ADR-0417:** a roll whose create is refused is retried on ADR-0346's backoff with the roll pending, and marks nothing bad. Clearing a bad mark rolls the followers at once. **#757:** a failed network setup names its interface and the call that failed.
+- **0.2.57-760, #744:** a package job in flight shows the version it is building.
+- **0.2.57-761, #760:** a DNS record can be its address's reverse-lookup name (`--ptr`), and a name can be an alias, rendered as a dnsmasq CNAME; the dashboard shows both.
+- **0.2.57-762, #699:** a factory reset wipes the state an installed host really keeps, and keeps the CA and the signing keys (the owner's choice). **ADR-0416 follow-up:** a set-aside chain member caches its build's other outputs.
+- **0.2.57-763, #784 (security):** glauth bound a directory user that had no main password with any password. cixd now renders `passbcrypt = "00"` for every such user, so the bind is refused while app passwords keep working. 37 app-password-only accounts and 2 with no password at all were open before it.
+- **0.2.57-764, #783:** `config apply`'s `ldap_groups` and `ldap` sections run as the caller's own operations (`config_apply_run_op()`: the operation's permission, then `api_run()` with its identity guards and announcement), and `applyConfig` is no longer an MCP tool. The other 24 sections still call their setters; ADR-0419 stage 1 continues.
+
+**How it was verified.**
+- **Compile probes:** each release passed the full selftest before tagging; 764's was 894, after 893 failed on a missing `#include <stdlib.h>` in `test_hostauth`.
+- **The tests:** `test_hostauth` adds a group through `config apply` from a login session (200, group created) and from an admin's app password (refused, group absent). `test_rolling_restart` covers clearing a mark. `test_ldap` checks the `passbcrypt = "00"` stanza, but `test_ldap` is in no gate.
+- **Live on the site box:**
+  - 762, 763 and 764 each switched in place with every container kept (13:10:44, 14:44:36 and 18:11:52 UTC, 2026-12-06; 37, 37 and 38 entries in the handover record).
+  - After 763, a wrong password and an empty password each got 49 on both directory servers, and the real app passwords still bound. The forge, chat and webserve refused a wrong password.
+  - The switches kept vpn-1 and vpn-2 running. From 17:52 the longwire switchboard stopped answering them, before any restart; they restarted at 17:56 for hibr 0.99.582's roll and are on line without a dial tone, which is outside the box.
+
 ## Part 389: the throttle spares known clients, resumes say why, and an install is one image version (#751, #763, ADR-0416, 0.2.57-755 to -758)
 
 **What shipped.**
