@@ -2462,6 +2462,20 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 66 build tar
 - **#689 live:** 687 ran its first drain at 11:02:26 (`image gc: set aside 3 version(s)`). At 11:10 `cixctl process ls` showed no cixd child but procfuse and the watchdog. A look logs nothing when it finds the drops settled or still pending, so that absence alone cannot tell a working check from one that never ran. Nor does the gap between staging and switching prove it: 9 s at 687 → 688, but 5 s at 686 → 687, on the old code, so a short gap shows only that no check was pending then. What holds the change is `test_blocking_waits` and the code. A `deleted subvolumes were still being freed after 7200 s` line would show the looks ran for two hours without holding anything, and that drops are not settling on .95.
 - **#690 shown live at the next switch.** It acts in the process that *writes* the handover, and 686 wrote this one, so the kernel log again took 2,180 lines at 11:02:26. At the 687 → 688 switch (12:22:12, 687 writing), the kernel log has no line at all from two seconds before to five seconds after.
 
+## Part 391: a factory reset before any state loads, and partial edits are a PATCH (#699, #782, ADR-0420, 0.2.57-765 to -766)
+
+**What shipped.**
+- **0.2.57-765, #699:** a factory reset runs right after `boot_init()`, before at least seventeen subsystems load their state from the state directory. Before, they had already loaded the old state, so it survived the reset in memory and was written back. The reset keeps `resolv.conf` as the same inode, emptied, because `/etc/resolv.conf` is bind-mounted onto it.
+- **0.2.57-766, #782, ADR-0420:** `PATCH /v1/ldap/users/{name}` and `PATCH /v1/ldap/groups/{name}` take a JSON merge patch: absent keeps, present sets, `null` clears. The daemon lays the patch over the stored record and runs PUT's own handler, so the guards and password hashing are one path, and every guard that names operations names the PATCH too. `cixctl ldap user update` and `ldap group update` send PATCH; `--disabled` and `--can-search` take `=on|off`. `PUT` keeps meaning full replacement. Before, a one-field `ldap user update` blanked every other field of the account.
+
+**How it was verified.**
+- **Compile probes:** 895 carried only the new #699 test and failed it; 896, with the fix, passed. For #782, 897 failed only `test_apigen`'s count of non-GET operations (215, now 217), and 898 passed.
+- **The tests:** `test_factory_reset` makes a schedule and a resolver before a reset and asserts the schedule is gone and `resolv.conf` is the same inode at size 0 afterwards. `test_hostauth` checks that a one-field PATCH keeps the other fields, `null` for `uidnumber` is a 400, a missing user is a 404, a rename by PATCH keeps the gidnumber, and a PATCH from an app password is refused and changes nothing.
+- **Live on the site box:**
+  - 765 and 766 each switched in place with 38 containers kept (19:28:52 and 21:23:23 UTC, 2026-12-06).
+  - After 766, a throwaway user and group (both since removed) showed a one-field update keeping the given name and login shell, `--disabled=on` then `=off` setting and clearing the flag, and a group rename by PATCH keeping gid 10009.
+  - vpn-1 and vpn-2 were kept by both switches. Between them, at 19:54:59, both rolled onto hibr 0.99.583, one member at a time; each reached dial tone, and both rolls were confirmed five minutes later. No package version is marked bad any more.
+
 ## Part 390: rolls that cannot be made are retried, DNS aliases, a real factory reset, and the directory refuses wrong passwords (#756, #757, #744, #760, #699, #784, #783, 0.2.57-759 to -764)
 
 **What shipped.**
