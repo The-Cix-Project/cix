@@ -3777,6 +3777,7 @@ static const char *const g_factory_reset_keep[] = {
 	"pki/ca.key", "pki/ca.crt", "pki/ca.srl",
 	"pki/intermediate.key", "pki/intermediate.crt", "pki/intermediate.srl",
 	"keys", "last-fatal",
+	"resolv.conf", /* kept as an inode and emptied: see factory_reset_state_dir() */
 };
 
 /*
@@ -3824,6 +3825,18 @@ static void factory_reset_state_dir(void)
 	if (rename(keep_root, STATE_DIR) != 0)
 		fprintf(stderr, "factory reset: the kept CA and keys are in %s, not %s: %s\n",
 		        keep_root, STATE_DIR, strerror(errno));
+	/*
+	 * resolv.conf is kept as an inode and emptied, never removed:
+	 * boot_init() has already bind-mounted it onto /etc/resolv.conf, so a
+	 * removed one leaves the mount on the deleted file, and every later
+	 * PUT /v1/system/resolv writes a new file that nothing reads until
+	 * the next reboot (the #138 shape). Empty is what a fresh install's
+	 * boot_init() creates. Read from main()'s order on 2026-12-06:
+	 * boot_init() before factory_reset_apply_if_pending().
+	 */
+	if (truncate(RESOLV_CONF_PATH, 0) != 0 && errno != ENOENT)
+		fprintf(stderr, "factory reset: cannot empty %s: %s\n", RESOLV_CONF_PATH,
+		        strerror(errno));
 	fprintf(stderr, "factory reset: removed %s, keeping the site CA and signing keys\n",
 	        STATE_DIR);
 }
@@ -45039,6 +45052,27 @@ static int cixd_main(int argc, char **argv)
 	 * endpoint's own tests.
 	 */
 	/*
+	 * The layout migrations, then a pending factory reset, before the
+	 * FIRST subsystem reads anything (issue #63, #699).
+	 *
+	 * Placement is the whole correctness of this. Put later in the
+	 * sequence, the earlier subsystems have already loaded their state
+	 * into memory, so deleting the files leaves a daemon running with
+	 * the old world still in it, ready to write every bit of it back on
+	 * the next change. That happened twice: #63 found it first, and by
+	 * 0.2.57-764 at least seventeen STATE_DIR loads had grown above the reset (the schedules,
+	 * trust anchors, package, image and source policies, bad versions,
+	 * DHCP and more, read on 2026-12-06), harmless only while the reset
+	 * wiped a directory that did not exist. The migrations come first
+	 * because they move old-layout state into STATE_DIR, which the
+	 * reset must see; they need only /config and the data directory,
+	 * which boot_init() has mounted.
+	 */
+	migrate_flat_layout_to_grouped();
+	migrate_bootstrap_files_into_state_dir(); /* ADR-0364: /config is mounted now */
+	factory_reset_apply_if_pending();
+
+	/*
 	 * These three are plain config loads with no dependency beyond
 	 * their own state paths, and they sit HERE rather than with the
 	 * rest of the subsystem init below because the test-update block
@@ -45161,9 +45195,6 @@ static int cixd_main(int argc, char **argv)
 		fflush(stdout);
 	}
 
-	migrate_flat_layout_to_grouped();
-	migrate_bootstrap_files_into_state_dir(); /* ADR-0364: /config is mounted now */
-
 	/*
 	 * ADR-0141 Phase 2: g_base_dir and DISKS_MOUNT_DIR only, first --
 	 * diskrole_init()/diskformat_remount_present_role_disks()/
@@ -45183,18 +45214,6 @@ static int cixd_main(int argc, char **argv)
 	 */
 	if (ensure_dir(g_base_dir) != 0 || persist_mkdir_p(DISKS_MOUNT_DIR) != 0)
 		return 1;
-	/*
-	 * Issue #63: before the FIRST subsystem reads anything.
-	 *
-	 * Placement is the whole correctness of this. Put later in the
-	 * sequence -- which is where it was first written, and what the
-	 * test caught -- the earlier subsystems have already loaded their
-	 * state into memory, so deleting the files leaves a daemon running
-	 * with the old world still in it, ready to write every bit of it
-	 * back on the next change. The wipe looked like it worked and the
-	 * API still answered with everything that was supposed to be gone.
-	 */
-	factory_reset_apply_if_pending();
 
 	if (boot_subsystem_init(init_mode, "diskrole", diskrole_init(DISKROLE_STATE_PATH)) != 0)
 		return 1;

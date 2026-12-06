@@ -6,6 +6,12 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A factory reset runs before the first state load, and keeps the resolver file's inode (#699)
+
+- **Before (0.2.57-762 to -764):** the reset ran after at least seventeen subsystems had loaded their state from the state directory: schedules, trust anchors, package, image and source policies, bad versions, wireless, MCP, KSM, DHCP and more. It deleted their files while their state stayed in memory, ready to be written back on the next change, and it deleted `trust_bundle.pem`, which cixd hands to every HTTPS fetch. Before 762 the reset never reached the state directory, so this did not show. Separately, `boot_init()` has already bind-mounted `state/resolv.conf` onto `/etc/resolv.conf` when the reset runs, so removing it left the mount on the deleted file, and `PUT /v1/system/resolv` had no effect until the next reboot.
+- **Now:** the layout migrations and the reset run straight after `boot_init()`, before the first subsystem loads, as #63 placed it. `resolv.conf` is kept as an inode and emptied, which is what a fresh install creates.
+- **Test:** `test_factory_reset` (daemon gate) creates a schedule before the reset and requires it gone after, which fails on the old order. It also requires the resolver file to be the same inode, emptied. The bind mount itself exists only on an installed host, which no selftest runs, so that half is verified by reading the order, not by a test.
+
 ### Config apply changes groups and directory settings through their own operations (#783)
 
 - **Before:** `POST /v1/config`'s `ldap_groups` and `ldap` sections called the setters directly, behind only `config:write`. An apply could delete the last group granting `identity:write` (which the endpoint refuses, since it turns off authentication), and an admin's app password could create, change or delete groups, protected ones included, though an app password never writes identities (ADR-0370, ADR-0411, ADR-0413).

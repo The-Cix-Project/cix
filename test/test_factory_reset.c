@@ -85,6 +85,8 @@ int main(void)
 	struct cix_client client;
 	struct cix_response r;
 	char ca_serial[128] = ""; /* #699 */
+	char resolv_path[PATH_MAX];
+	struct stat resolv_before;
 	pid_t pid;
 	int i;
 
@@ -138,6 +140,28 @@ int main(void)
 	          r.status == 201,
 	      "a DNS record exists before the reset");
 	cix_response_free(&r);
+	/* #699: a schedule, whose subsystem loads its state near the top of
+	 * startup. A reset placed after that load wiped the file and kept the
+	 * schedule in memory, so this is the case that proves the placement. */
+	memset(&r, 0, sizeof(r));
+	check(cix_client_request(&client, "PUT", "/v1/schedules/reset-test",
+	                         "{\"action\":\"pkg.sync\",\"schedule\":{\"every\":{\"hours\":24}}}",
+	                         &r) == 0 &&
+	          (r.status == 200 || r.status == 201),
+	      "a schedule exists before the reset");
+	cix_response_free(&r);
+	/* #699: an installed host bind-mounts state/resolv.conf onto
+	 * /etc/resolv.conf before the reset runs, so the reset must empty
+	 * that inode, never replace it, or the mount keeps the deleted file. */
+	memset(&r, 0, sizeof(r));
+	check(cix_client_request(&client, "PUT", "/v1/system/resolv",
+	                         "{\"nameservers\":[\"192.0.2.53\"]}", &r) == 0 &&
+	          r.status == 200,
+	      "a resolver is set before the reset");
+	cix_response_free(&r);
+	snprintf(resolv_path, sizeof(resolv_path), "%s/state/resolv.conf", g_data_dir);
+	check(stat(resolv_path, &resolv_before) == 0 && resolv_before.st_size > 0,
+	      "the resolver file holds the setting before the reset");
 
 	/*
 	 * The confirmation is this install's own name, not a boolean: a
@@ -248,6 +272,18 @@ int main(void)
 	          strcmp(json_as_string(json_object_get(r.json, "serial")), ca_serial) == 0,
 	      "the site CA survives the reset, the same one (#699)");
 	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	check(cix_client_request(&client, "GET", "/v1/schedules/reset-test", NULL, &r) == 0 &&
+	          r.status == 404,
+	      "the schedule is gone after the reset -- loaded state is wiped too, not only its file (#699)");
+	cix_response_free(&r);
+	{
+		struct stat after;
+
+		check(stat(resolv_path, &after) == 0 && after.st_ino == resolv_before.st_ino &&
+		          after.st_size == 0,
+		      "the resolver file is the same inode, emptied, after the reset (#699)");
+	}
 
 	check(test_assert_no_drift(&client, NULL) == 0,
 	      "nothing this test changed went unannounced (ADR-0339)");
