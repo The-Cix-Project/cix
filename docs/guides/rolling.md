@@ -4,7 +4,7 @@
 
 | | Decides | Where it is set | Owner |
 |---|---|---|---|
-| 1. Source policy | which upstream release gets **built** | `cixctl pkg source-policy` | the operator, per package |
+| 1. Source policy | which upstream release gets **built** | `cixctl pkg source policy` | the operator, per package |
 | 2. The recipe | how that release is built | a CPDL file in cix-recipes | the recipe, one per version |
 | 3. Image manifest and artifact policy | which **built** version an image takes | the image recipe, and `cixctl pkg policy` | the image, and the operator per package |
 
@@ -16,10 +16,10 @@ A recipe that declares `upstream "<kind>"` can roll. One that declares none is p
 
 ```
 cixctl pkg upstreams                       # the discovery kinds, and the channels each offers
-cixctl pkg source-policy ls
-cixctl pkg source-policy set NAME [--channel=C] [--depth=D] [--pinned=on|off]
-cixctl pkg source-policy set-default [--channel=C] [--depth=D]
-cixctl pkg source-policy clear NAME
+cixctl pkg source policy ls
+cixctl pkg source policy set NAME [--channel=C] [--depth=D] [--pinned=on|off]
+cixctl pkg source policy set-default [--channel=C] [--depth=D]
+cixctl pkg source policy clear NAME
 ```
 
 - **Channel**: the stream the kind offers. kernel.org offers `mainline`, `stable` and `longterm`; a kind with one linear sequence offers none.
@@ -35,13 +35,13 @@ cixctl pkg source-policy clear NAME
   `n-0.1` and `n-1` are spelled differently on purpose: on that channel they differ by a whole release line. A depth that cannot be satisfied is an error with a reason, never a fallback to whatever exists.
 - **Pinned**: a hold. The package keeps the version it has until the hold is lifted, and `clear` keeps the hold.
 
-A `pkg.discover` schedule applies this policy to the upstream's release list, authenticates what it finds by the recipe's declared method, and hands the chosen version to step 2. `cixctl pkg source-catalogue` shows where each package's roll stands, and where it stopped and why.
+A `pkg.discover` schedule applies this policy to the upstream's release list, authenticates what it finds by the recipe's declared method, and hands the chosen version to step 2. `cixctl pkg source catalogue` shows where each package's roll stands, and where it stopped and why.
 
 ## 2. How it is built: the recipe, and where CBS comes in
 
 A CPDL recipe describes **one version** of a package, and cbs builds exactly what it says. cbs knows nothing about channels, depth or rolling. The only rolling-related thing a recipe carries is its `upstream` block, which says how releases are discovered and authenticated.
 
-When discovery picks a new version, cixd's author stage asks cbs for `cbs revise` on the newest published recipe (`POST /pkg/recipe-revise`). That changes `version`, sets `release 1`, replaces the main source's url and sha256, removes the old `artifact_sha256`, and adds a changelog line naming the digest and how it was verified. Every other byte is kept. The new file is committed to cix-recipes first and only then published. `kernel@7.2.9-1.cbs` was written this way.
+When discovery picks a new version, cixd's author stage asks cbs for `cbs revise` on the newest published recipe (`POST /pkg/recipes/revise`). That changes `version`, sets `release 1`, replaces the main source's url and sha256, removes the old `artifact_sha256`, and adds a changelog line naming the digest and how it was verified. Every other byte is kept. The new file is committed to cix-recipes first and only then published. `kernel@7.2.9-1.cbs` was written this way.
 
 What this means for a recipe author: nothing changes. A version is written once and never edited ([ADR-0107](../adr/0107-package-image-versioning.md)); rolling adds new recipe files and never touches published ones. See [writing-recipes.md](writing-recipes.md) for the recipe itself.
 

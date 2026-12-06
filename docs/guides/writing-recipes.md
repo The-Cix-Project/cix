@@ -132,7 +132,7 @@ upstream "gitea-tags" {
 }
 ```
 
-(`kernel@7.2.3-17.cbs`, `hibr@0.99.4-3.cbs`.) The kinds, the authentication ladder and what each catalogue state means are in [`docs/api/README.md`](../api/README.md). **A recipe that rolls names its release only as `${version}`.** The author stage changes the version, release, main url, sha256 and changelog, and nothing else, so a literal release anywhere else in the body (`${src}/linux-7.2.3`, `lib/modules/7.2.3`) would stay on the old one. The author stage refuses such a revision before committing it, naming the line, and `cixctl pkg source-catalogue` says which literal to replace (cix#567). Comments may name a release freely.
+(`kernel@7.2.3-17.cbs`, `hibr@0.99.4-3.cbs`.) The kinds, the authentication ladder and what each catalogue state means are in [`docs/api/README.md`](../api/README.md). **A recipe that rolls names its release only as `${version}`.** The author stage changes the version, release, main url, sha256 and changelog, and nothing else, so a literal release anywhere else in the body (`${src}/linux-7.2.3`, `lib/modules/7.2.3`) would stay on the old one. The author stage refuses such a revision before committing it, naming the line, and `cixctl pkg source catalogue` says which literal to replace (cix#567). Comments may name a release freely.
 
 ## Requirements: two questions, two blocks
 
@@ -497,7 +497,7 @@ Two rules for the shim:
 
 **Include no system headers in the shim.** A `-include` header is processed before the translation unit can define `_GNU_SOURCE`, so pulling in any libc header there latches glibc's feature-test macros too early — libnl's shim once hid `struct ucred` that way, failing with `field 'nm_creds' has incomplete type`. Write the implementations out by hand, using plain `unsigned int`/`unsigned long long` rather than `<stdint.h>` types.
 
-**Probe compiler behaviour on a Cix host, never in a dev sandbox.** A sandbox's `/usr/bin/tcc` is not Cix's, and an answer from it is not an answer about this platform. `probe-tcc-conformance` is the pattern — a recipe that runs the probes and deliberately fails, so its output is kept in the build log (read it with `cixctl pkg build-logs --file=NAME`).
+**Probe compiler behaviour on a Cix host, never in a dev sandbox.** A sandbox's `/usr/bin/tcc` is not Cix's, and an answer from it is not an answer about this platform. `probe-tcc-conformance` is the pattern — a recipe that runs the probes and deliberately fails, so its output is kept in the build log (read it with `cixctl pkg build logs --file=NAME`).
 
 #208 tracks implementing the byte-swap builtins in TCC itself, after which these shims should be deleted rather than copied into another recipe.
 
@@ -681,7 +681,7 @@ Rather than pushing every recipe individually, a host takes recipes from any num
 
 **More than one cbs reads your recipe.** `cbs explain` at publish runs the engine in the host's root; a package build runs the one in the build environment; the ADR-0209 test floor runs whatever cbs the cix release recipe staged. A recipe or test fixture using a CPDL feature newer than the engine that runs it publishes cleanly and then fails at build time, so check which engine will run it before using a new spelling.
 
-Every real build is also cached locally ([ADR-0122](../adr/0122-pkg-redesign-part3-artifact-cache-and-server.md)) as `<name>-<version>.cixpkg` — installing the same `(name, version)` into a second image, or reinstalling after deletion, reuses it instead of fetching and compiling again. `cixctl pkg cache-status` / `pkg cache-config` manage its size cap.
+Every real build is also cached locally ([ADR-0122](../adr/0122-pkg-redesign-part3-artifact-cache-and-server.md)) as `<name>-<version>.cixpkg` — installing the same `(name, version)` into a second image, or reinstalling after deletion, reuses it instead of fetching and compiling again. `cixctl pkg cache status` / `pkg cache config` manage its size cap.
 
 ## The hostbuild variant
 

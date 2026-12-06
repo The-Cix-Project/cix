@@ -164,7 +164,7 @@ const char *storageplacement_get_pending_uuid(enum storage_kind kind);
  * The boot's verdict on a pending move, in one write: when moved, the
  * pending target becomes the active placement; either way the pending
  * move is cleared and the outcome ("moved" or "failed"), reason and
- * time are recorded, for GET /system/data-storage's last_move.
+ * time are recorded, for GET /system/data/storage's last_move.
  */
 enum storageplacement_error storageplacement_finish_move(enum storage_kind kind, int moved,
                                                          const char *reason, long long at);

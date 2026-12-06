@@ -60,7 +60,7 @@ The practical consequence is that **the size you give this partition at
 install time is a decision you keep**. If you intend to put container
 storage on a dedicated disk later, size `cix-containers` small at
 install rather than large. The free space you leave after it is
-ordinary space: `cixctl storage add-partition vda ...` appends into it
+ordinary space: `cixctl storage partition add vda ...` appends into it
 without touching the four structural partitions
 ([#140](https://git.home.arpa/itdlabs/cix/issues/140)). The space you
 put inside it does not come back.
@@ -74,19 +74,19 @@ data directory, so they never pin `cix-containers` in place
 ## 2. Two steps, always: assign a role, then format
 
 ```
-cixctl storage-role create --disk=sdb --role=volume-storage
+cixctl storage role create --disk=sdb --role=volume-storage
 cixctl storage format sdb
-cixctl storage format-status sdb
+cixctl storage format status sdb
 ```
 
 They are separate because they are not comparably dangerous.
 
 - **Assigning a role** writes one line of metadata. It is reversible
-  (`cixctl storage-role rm sdb`) and touches no bytes on the disk. It
+  (`cixctl storage role rm sdb`) and touches no bytes on the disk. It
   says what the disk is *for*.
 - **Formatting** destroys everything on the device. It requires a role
   to already be assigned, and double-confirms by making you type the
-  disk name back. It is asynchronous — poll `format-status`
+  disk name back. It is asynchronous — poll `format status`
   (`none` / `running` / `ready` / `failed`).
 
 A disk with no role cannot be formatted. That ordering is the point:
@@ -105,7 +105,7 @@ disk or partition takes one of these roles:
 | `rebuildable-storage` | Yes | Anything regenerable from recipes and sources: container images, every container's rootfs, installed packages, build artifacts, staged ISOs. **btrfs, required** ([ADR-0360](../adr/0360-the-container-store-is-btrfs-and-build-containers-are-snapshots.md)): a move or a format onto anything else is refused | `cixctl storage rebuildable migrate --disk=NAME` |
 | `log-storage` | Yes | The consolidated log store | `cixctl storage logs migrate --disk=NAME` |
 | `swap` | Yes | Backs a host swap file | `cixctl swap enable --size-mb=N --disk=NAME` ([ADR-0069](../adr/0069-host-swap-file.md)) |
-| `backup` | Yes | Scheduled configuration snapshots | `cixctl backup-config set --disk=NAME --enable` |
+| `backup` | Yes | Scheduled configuration snapshots | `cixctl backup config set --disk=NAME --enable` |
 
 **Assigning a role never moves anything.** For the four singleton roles,
 the role marks a disk as an *eligible candidate*. A separate, explicit
@@ -114,7 +114,7 @@ have three disks carrying `backup` and none of them in use.
 
 **The platform's own state has no role.** It lives on the config
 partition, and its durability is a backup (`cixctl backup`,
-`backup-config`), not a disk placement. A `state-storage` role left on
+`backup config`), not a disk placement. A `state-storage` role left on
 an upgraded box is dropped at boot with a log line; the disk and its
 contents are untouched (`daemon/src/diskrole.c`,
 [#251](https://git.home.arpa/itdlabs/cix/issues/251)).
@@ -273,11 +273,11 @@ A whole disk with no role and no partitions can be divided, and each
 partition is then an ordinary disk name everywhere in the API:
 
 ```
-cixctl storage partition-table sdc
-cixctl storage add-partition sdc --name=volumes --size-mib=51200
-cixctl storage add-partition sdc --name=backups
-cixctl storage-role create --disk=sdc1 --role=volume-storage
-cixctl storage-role create --disk=sdc2 --role=backup
+cixctl storage partition table sdc
+cixctl storage partition add sdc --name=volumes --size-mib=51200
+cixctl storage partition add sdc --name=backups
+cixctl storage role create --disk=sdc1 --role=volume-storage
+cixctl storage role create --disk=sdc2 --role=backup
 cixctl storage format sdc1
 cixctl storage format sdc2
 ```
@@ -285,9 +285,9 @@ cixctl storage format sdc2
 `partition-table` writes a fresh, empty GPT and is destructive, with the
 same double-confirmation as `format`. `add-partition` appends one at a
 time and never disturbs an existing partition; omit `--size-mib` on the
-last one to take the remaining space. `cixctl storage rm-partition sdc
+last one to take the remaining space. `cixctl storage partition rm sdc
 sdc2` removes one — `409` if it still has a role, so
-`storage-role rm` it first.
+`storage role rm` it first.
 
 ---
 
@@ -298,14 +298,14 @@ way to change your mind. Each is asynchronous and has a status to poll:
 
 ```
 cixctl storage rebuildable migrate --disk=sdb
-cixctl storage rebuildable migrate-status
+cixctl storage rebuildable migrate status
 cixctl storage logs migrate --disk=sdb
-cixctl storage logs migrate-status
+cixctl storage logs migrate status
 ```
 
 Omit `--disk=` to move a placement back to the OS disk. The REST calls
 are `POST /v1/system/rebuildable-storage/migrate` and
-`POST /v1/system/log-storage/migrate`, each with `{"disk": ...}`. A
+`POST /v1/system/logs/storage/migrate`, each with `{"disk": ...}`. A
 volume moves with `cixctl volume migrate NAME --disk=DISK`
 (`POST /v1/volumes/{volume_name}/migrate`), synchronously. A container
 has nothing of its own to move: its rootfs is a snapshot beside the

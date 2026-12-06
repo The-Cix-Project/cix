@@ -65,10 +65,10 @@ By the time a container exists, the adapter's USB endpoint has already been clai
 - deleting the container moves the PHY back, and the host has it again in about a second
 - if you want both an AP and a client interface on one adapter, both must live in the *same* container — a wiphy cannot be split across namespaces
 
-**Driver loading follows the module policy.** A radio driver is a kernel module (see [administration.md](administration.md#kernel-modules)), so the interface only exists once the module is loaded. By default the daemon loads the module a device's alias names, at start and when the device is plugged in, so a present dongle needs nothing more ([ADR-0348](../adr/0348-a-device-gets-its-driver-and-one-policy-decides-every-module-load.md)); `cixctl kmod-scan` shows what each alias resolved to. When the policy's `autoload` is off or its allowlist leaves the driver out, mark it to load on every boot instead:
+**Driver loading follows the module policy.** A radio driver is a kernel module (see [administration.md](administration.md#kernel-modules)), so the interface only exists once the module is loaded. By default the daemon loads the module a device's alias names, at start and when the device is plugged in, so a present dongle needs nothing more ([ADR-0348](../adr/0348-a-device-gets-its-driver-and-one-policy-decides-every-module-load.md)); `cixctl kmod scan` shows what each alias resolved to. When the policy's `autoload` is off or its allowlist leaves the driver out, mark it to load on every boot instead:
 
 ```sh
-cixctl kmod-config set rtw88_8822bu --autoload
+cixctl kmod config set rtw88_8822bu --autoload
 ```
 
 The driver is a module on purpose: built into the kernel, it probes the USB device at an unpredictable point relative to the root mount and can lose the race to its own firmware (issue #346).

@@ -186,7 +186,7 @@ int main(void)
 	 * the options object, DELETE, re-DELETE 404. Real daemon state,
 	 * fully testable with no real modprobe/modinfo involved at all. */
 	memset(&r, 0, sizeof(r));
-	if (ok && (cix_client_request(&client, "PUT", "/v1/system/kmod-config/e1000e",
+	if (ok && (cix_client_request(&client, "PUT", "/v1/system/kmod/config/e1000e",
 	                              "{\"default_options\":{\"debug\":\"1\",\"mode\":\"auto\"},"
 	                              "\"autoload\":true}",
 	                              &r) != 0 ||
@@ -217,7 +217,7 @@ int main(void)
 	 * (read-modify-write, matching daemon-config's own established PUT
 	 * shape). */
 	memset(&r, 0, sizeof(r));
-	if (ok && (cix_client_request(&client, "PUT", "/v1/system/kmod-config/e1000e",
+	if (ok && (cix_client_request(&client, "PUT", "/v1/system/kmod/config/e1000e",
 	                              "{\"autoload\":false}", &r) != 0 ||
 	           r.status != 200)) {
 		fprintf(stderr, "FAIL: PUT kmod-config e1000e (autoload only): expected 200, got %d\n",
@@ -241,9 +241,9 @@ int main(void)
 	cix_response_free(&r);
 
 	memset(&r, 0, sizeof(r));
-	if (ok && (cix_client_request(&client, "GET", "/v1/system/kmod-config", NULL, &r) != 0 ||
+	if (ok && (cix_client_request(&client, "GET", "/v1/system/kmod/config", NULL, &r) != 0 ||
 	           r.status != 200)) {
-		fprintf(stderr, "FAIL: GET /v1/system/kmod-config: expected 200, got %d\n", r.status);
+		fprintf(stderr, "FAIL: GET /v1/system/kmod/config: expected 200, got %d\n", r.status);
 		ok = 0;
 	} else if (ok) {
 		const struct json_value *arr = json_object_get(r.json, "kmod_config");
@@ -251,7 +251,7 @@ int main(void)
 		size_t i;
 
 		if (arr == NULL || arr->type != JSON_ARRAY) {
-			fprintf(stderr, "FAIL: GET /v1/system/kmod-config: no kmod_config array\n");
+			fprintf(stderr, "FAIL: GET /v1/system/kmod/config: no kmod_config array\n");
 			ok = 0;
 		} else {
 			for (i = 0; i < arr->u.array.count; i++) {
@@ -261,7 +261,7 @@ int main(void)
 					found = 1;
 			}
 			if (!found) {
-				fprintf(stderr, "FAIL: GET /v1/system/kmod-config: e1000e not listed\n");
+				fprintf(stderr, "FAIL: GET /v1/system/kmod/config: e1000e not listed\n");
 				ok = 0;
 			}
 		}
@@ -269,7 +269,7 @@ int main(void)
 	cix_response_free(&r);
 
 	memset(&r, 0, sizeof(r));
-	if (ok && (cix_client_request(&client, "DELETE", "/v1/system/kmod-config/e1000e", NULL, &r) !=
+	if (ok && (cix_client_request(&client, "DELETE", "/v1/system/kmod/config/e1000e", NULL, &r) !=
 	               0 ||
 	           r.status != 204)) {
 		fprintf(stderr, "FAIL: DELETE kmod-config e1000e: expected 204, got %d\n", r.status);
@@ -278,7 +278,7 @@ int main(void)
 	cix_response_free(&r);
 
 	memset(&r, 0, sizeof(r));
-	if (ok && (cix_client_request(&client, "DELETE", "/v1/system/kmod-config/e1000e", NULL, &r) !=
+	if (ok && (cix_client_request(&client, "DELETE", "/v1/system/kmod/config/e1000e", NULL, &r) !=
 	               0 ||
 	           r.status != 404)) {
 		fprintf(stderr, "FAIL: second DELETE kmod-config e1000e: expected 404, got %d\n",
@@ -364,7 +364,7 @@ int main(void)
 	cix_response_free(&r);
 
 	memset(&r, 0, sizeof(r));
-	if (ok && (cix_client_request(&client, "PUT", "/v1/system/kmod-config/e1000e", "{}", &r) != 0 ||
+	if (ok && (cix_client_request(&client, "PUT", "/v1/system/kmod/config/e1000e", "{}", &r) != 0 ||
 	           r.status != 400)) {
 		fprintf(stderr, "FAIL: PUT kmod-config with neither field: expected 400, got %d\n",
 		        r.status);
@@ -373,7 +373,7 @@ int main(void)
 	cix_response_free(&r);
 
 	memset(&r, 0, sizeof(r));
-	if (ok && (cix_client_request(&client, "PUT", "/v1/system/kmod-config/e1000e",
+	if (ok && (cix_client_request(&client, "PUT", "/v1/system/kmod/config/e1000e",
 	                              "{\"default_options\":\"not-an-object\"}", &r) != 0 ||
 	           r.status != 400)) {
 		fprintf(stderr, "FAIL: PUT kmod-config with non-object default_options: expected 400, "
@@ -387,13 +387,13 @@ int main(void)
 	 * blacklisted mark on a loaded module, and the scan report of a
 	 * daemon whose start-up loads do not run. */
 	memset(&r, 0, sizeof(r));
-	if (ok && (cix_client_request(&client, "GET", "/v1/system/kmod-policy", NULL, &r) != 0 ||
+	if (ok && (cix_client_request(&client, "GET", "/v1/system/kmod/policy", NULL, &r) != 0 ||
 	           r.status != 200 ||
 	           strcmp(json_as_string(json_object_get(r.json, "autoload")) != NULL
 	                      ? json_as_string(json_object_get(r.json, "autoload"))
 	                      : "",
 	                  "off") != 0)) {
-		fprintf(stderr, "FAIL: GET /v1/system/kmod-policy: expected 200 with the seeded "
+		fprintf(stderr, "FAIL: GET /v1/system/kmod/policy: expected 200 with the seeded "
 		                "autoload off, got %d\n",
 		        r.status);
 		ok = 0;
@@ -401,7 +401,7 @@ int main(void)
 	cix_response_free(&r);
 
 	memset(&r, 0, sizeof(r));
-	if (ok && (cix_client_request(&client, "PUT", "/v1/system/kmod-policy",
+	if (ok && (cix_client_request(&client, "PUT", "/v1/system/kmod/policy",
 	                              "{\"autoload\":\"sometimes\"}", &r) != 0 ||
 	           r.status != 400)) {
 		fprintf(stderr, "FAIL: PUT kmod-policy with an unknown autoload mode: "
@@ -414,7 +414,7 @@ int main(void)
 	/* hotplug is a mode now (release two); the blacklist PUT below puts
 	 * the seeded off back, so this daemon does not act on a uevent. */
 	memset(&r, 0, sizeof(r));
-	if (ok && (cix_client_request(&client, "PUT", "/v1/system/kmod-policy",
+	if (ok && (cix_client_request(&client, "PUT", "/v1/system/kmod/policy",
 	                              "{\"autoload\":\"hotplug\"}", &r) != 0 ||
 	           r.status != 200 ||
 	           strcmp(json_as_string(json_object_get(r.json, "autoload")) != NULL
@@ -435,7 +435,7 @@ int main(void)
 		         have_real_name ? ",\"" : "", have_real_name ? real_name : "",
 		         have_real_name ? "\"" : "");
 		memset(&r, 0, sizeof(r));
-		if (ok && (cix_client_request(&client, "PUT", "/v1/system/kmod-policy", body, &r) != 0 ||
+		if (ok && (cix_client_request(&client, "PUT", "/v1/system/kmod/policy", body, &r) != 0 ||
 		           r.status != 200 || json_object_get(r.json, "saved") == NULL ||
 		           !json_object_get(r.json, "saved")->u.boolean)) {
 			fprintf(stderr, "FAIL: PUT kmod-policy blacklist: expected 200 saved, got %d\n",
@@ -496,11 +496,11 @@ int main(void)
 	}
 
 	memset(&r, 0, sizeof(r));
-	if (ok && (cix_client_request(&client, "GET", "/v1/system/kmod-scan", NULL, &r) != 0 ||
+	if (ok && (cix_client_request(&client, "GET", "/v1/system/kmod/scan", NULL, &r) != 0 ||
 	           r.status != 200 || json_object_get(r.json, "ran") == NULL ||
 	           json_object_get(r.json, "ran")->u.boolean ||
 	           json_as_string(json_object_get(r.json, "not_run_reason")) == NULL)) {
-		fprintf(stderr, "FAIL: GET /v1/system/kmod-scan: expected ran false with a reason in a "
+		fprintf(stderr, "FAIL: GET /v1/system/kmod/scan: expected ran false with a reason in a "
 		                "daemon that is not --init-mode, got %d\n",
 		        r.status);
 		ok = 0;
@@ -518,10 +518,10 @@ int main(void)
 		int waited, running = 1;
 
 		memset(&r, 0, sizeof(r));
-		if (cix_client_request(&client, "POST", "/v1/system/kmod-scan", NULL, &r) != 0 ||
+		if (cix_client_request(&client, "POST", "/v1/system/kmod/scan", NULL, &r) != 0 ||
 		    r.status != 202 || json_object_get(r.json, "running") == NULL ||
 		    !json_object_get(r.json, "running")->u.boolean) {
-			fprintf(stderr, "FAIL: POST /v1/system/kmod-scan: expected 202 with running "
+			fprintf(stderr, "FAIL: POST /v1/system/kmod/scan: expected 202 with running "
 			                "true, got %d\n",
 			        r.status);
 			ok = 0;
@@ -530,7 +530,7 @@ int main(void)
 		for (waited = 0; ok && running && waited < 100; waited++) {
 			usleep(100000);
 			memset(&r, 0, sizeof(r));
-			if (cix_client_request(&client, "GET", "/v1/system/kmod-scan", NULL, &r) == 0 &&
+			if (cix_client_request(&client, "GET", "/v1/system/kmod/scan", NULL, &r) == 0 &&
 			    r.status == 200 && json_object_get(r.json, "running") != NULL &&
 			    !json_object_get(r.json, "running")->u.boolean) {
 				const char *why = json_as_string(json_object_get(r.json, "not_run_reason"));

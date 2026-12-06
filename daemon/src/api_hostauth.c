@@ -221,7 +221,7 @@ void handle_hostauth_config_get(int fd)
 }
 
 /*
- * PUT /v1/system/hostauth-config -- full replacement (admin_groups is
+ * PUT /v1/system/hostauth/config -- full replacement (admin_groups is
  * a list, not a single field with an obvious "partial update" meaning
  * the way backup-config's own disk/enabled/interval_hours are each
  * independent) -- the request always supplies both fields, mirroring

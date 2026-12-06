@@ -532,6 +532,34 @@ int main(void)
 			}
 			if (w == NULL && node != NULL)
 				matched++;
+			/*
+			 * 10: the families ADR-0418's move release made one name
+			 * are generated, so each of their operations must be a
+			 * command here, word for word. A family joins this list
+			 * when its commands are made to match; the generation
+			 * stage empties the list by making it every family.
+			 */
+			{
+				static const char *const families[] = {
+					"hostauth", "boot", "backup", "kmod", "storage role",
+					"storage partition", "storage data", "storage logs",
+					"storage rebuildable", "storage format", "pkg build",
+					"pkg cache", "pkg source", "pkg queue", "pkg recipe commit",
+					"schedule actions", NULL,
+				};
+				int f;
+
+				for (f = 0; families[f] != NULL; f++) {
+					size_t fl = strlen(families[f]);
+
+					if (strncmp(CLI_OPS[k].words, families[f], fl) == 0 &&
+					    (CLI_OPS[k].words[fl] == '\0' || CLI_OPS[k].words[fl] == ' ') &&
+					    !(w == NULL && node != NULL))
+						fail("%s: its generated command '%s' is in a family ADR-0418 "
+						     "made one name, and is not a command in cmdtree.h",
+						     CLI_OPS[k].op_id, CLI_OPS[k].words);
+				}
+			}
 			for (p = 0; p < CLI_OPS[k].n_params; p++) {
 				const char *s = CLI_OPS[k].params[p].kind_path;
 				int holes = 0;

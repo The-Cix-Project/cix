@@ -88,7 +88,7 @@ void backupconfig_clear_legacy_interval(void);
  * bookkeeping: does not itself validate the disk's role/mount state or
  * touch any timer.
  *
- * PUT /v1/system/backup-config mirrors daemon-config's own "only the
+ * PUT /v1/system/backup/config mirrors daemon-config's own "only the
  * fields given are changed" convention (per ADR-0141's own design) --
  * that partial-update merge is main.c's own handler's job (read the
  * three current values back via the getters below, override whichever

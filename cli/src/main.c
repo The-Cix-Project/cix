@@ -65,12 +65,12 @@ static const char USAGE_TEXT[] =
 	        "               real PID 1 (an installed system) -- a dev/interactive cixd\n"
 	        "               just exits, same as it always has on SIGTERM\n"
 	        "  reboot    -- stop cixd; restarts the host too when running as PID 1\n"
-	        "  boot-next [a|b|clear]  -- boot the given slot ONCE on the next boot, then\n"
+	        "  boot next [a|b|clear]  -- boot the given slot ONCE on the next boot, then\n"
 	        "               revert to normal selection; no argument reports what is armed.\n"
 	        "               This is the rollback tool: pinning the loader default to a slot\n"
 	        "               instead is sticky and breaks the NEXT update, which stages the\n"
 	        "               other slot and would then match nothing\n"
-	        "  boot-manager [--path=FILE | --url=URL --sha256=HEX]  -- report or replace\n"
+	        "  boot manager [--path=FILE | --url=URL --sha256=HEX]  -- report or replace\n"
 	        "               \\EFI\\BOOT\\BOOTX64.EFI (issue #469), the boot manager BOTH A/B\n"
 	        "               slots share -- there is no per-slot fallback for this one file\n"
 	        "               the way there is for the root squashfs and kernel, so this is\n"
@@ -95,15 +95,15 @@ static const char USAGE_TEXT[] =
 	        "  restore --input=PATH  -- writes a previously-saved backup bundle's fields\n"
 	        "               back to their real state files; does NOT reboot or hot-reload --\n"
 	        "               call reboot separately for it to take effect on the next boot\n"
-	        "  backup-config show  -- which disk (if any) automatic backup snapshots write\n"
+	        "  backup config show  -- which disk (if any) automatic backup snapshots write\n"
 	        "               to and whether enabled (ADR-0141). WHEN they run is a schedule:\n"
 	        "               see `cixctl schedule ls` (ADR-0257)\n"
-	        "  backup-config set [--disk=NAME | --clear-disk] [--enable | --disable]\n"
+	        "  backup config set [--disk=NAME | --clear-disk] [--enable | --disable]\n"
 	        "               -- only the fields given are changed; the target disk must carry\n"
 	        "               the backup role\n"
-	        "  backup-config status  -- state/last_attempt_unixtime/error of the most recent\n"
+	        "  backup config status  -- state/last_attempt_unixtime/error of the most recent\n"
 	        "               snapshot attempt (manual or automatic)\n"
-	        "  backup-config snapshot-now  -- write the same bundle GET /system/backup\n"
+	        "  backup config snapshot-now  -- write the same bundle GET /system/backup\n"
 	        "               produces to the configured disk right now, regardless of schedule\n"
 	        "  container ls  -- every provisioned container and its current state\n"
 	        "                   (--all also shows the platform's own build containers)\n"
@@ -295,7 +295,7 @@ static const char USAGE_TEXT[] =
 	        "               user add works the same way from start_uid\n"
 	        "  ldap group ls\n"
 	        "  ldap group update --name=NAME --gidnumber=N [--new-name=NEWNAME]  -- renaming an\n"
-	        "               admin group keeps hostauth-config's own admin_groups pointed at it\n"
+	        "               admin group keeps hostauth config's own admin_groups pointed at it\n"
 	        "  ldap group rm NAME\n"
 	        "  ldap user add --name=NAME [--uidnumber=N] --primarygroup=N\n"
 	        "               [--secondary-groups=N,N,...] [--givenname=S]\n"
@@ -333,7 +333,7 @@ static const char USAGE_TEXT[] =
 	        "               still decides. --client-tls selects WHICH enabled listener\n"
 	        "               clients are pointed at, and is refused if that listener is off;\n"
 	        "               the daemon's own bind is a separate switch\n"
-	        "               (`hostauth-config set --ldap-tls`, #416)\n"
+	        "               (`hostauth config set --ldap-tls`, #416)\n"
 	        "  login [--username=NAME] [--password=PASS]  -- ADR-0144: authenticates against\n"
 	        "               the daemon's own host-auth backend (prompts for whichever of\n"
 	        "               username/password isn't given as a flag, with echo off for the\n"
@@ -439,9 +439,9 @@ static const char USAGE_TEXT[] =
 	        "  daemon-config set [--port=N] [--https-port=N] [--enable-http] [--disable-http]\n"
 	        "               [--enable-https] [--disable-https]\n"
 	        "               -- live, no-restart; only the fields given are changed\n"
-	        "  hostauth-config show  -- current admin_groups/idle_timeout_seconds/live-LDAP\n"
+	        "  hostauth config show  -- current admin_groups/idle_timeout_seconds/live-LDAP\n"
 	        "               backend settings (ADR-0144)\n"
-	        "  hostauth-config set [--admin-group=NAME ...] [--idle-timeout-seconds=N]\n"
+	        "  hostauth config set [--admin-group=NAME ...] [--idle-timeout-seconds=N]\n"
 	        "               [--ldap-enable | --ldap-disable] [--ldap-server=HOST ...]\n"
 	        "               [--ldap-port=N] [--ldap-tls | --no-ldap-tls]\n"
 	        "               [--ldap-base-dn=NAME]\n"
@@ -456,14 +456,14 @@ static const char USAGE_TEXT[] =
 	        "               verified against this host's own CA -- a different switch from\n"
 	        "               `ldap config set --client-tls`, which configures the LDAP\n"
 	        "               clients inside containers\n"
-	        "  hostauth-sessions ls  -- every active session (username, source address,\n"
+	        "  hostauth session ls  -- every active session (username, source address,\n"
 	        "               login time, expires-in) -- never a raw token, before or\n"
 	        "               after issuance\n"
-	        "  hostauth-sessions revoke USERNAME  -- log that user out everywhere (ADR-0152)\n"
-	        "  hostauth-permissions ls  -- which permissions each group grants (ADR-0317)\n"
-	        "  hostauth-permissions vocabulary  -- every permission the API declares\n"
-	        "  hostauth-permissions set GROUP PERMISSION...  -- replace what GROUP grants\n"
-	        "  hostauth-permissions rm GROUP  -- GROUP grants nothing (refused if it would\n"
+	        "  hostauth session revoke USERNAME  -- log that user out everywhere (ADR-0152)\n"
+	        "  hostauth permission ls  -- which permissions each group grants (ADR-0317)\n"
+	        "  hostauth permission vocabulary  -- every permission the API declares\n"
+	        "  hostauth permission set GROUP PERMISSION...  -- replace what GROUP grants\n"
+	        "  hostauth permission rm GROUP  -- GROUP grants nothing (refused if it would\n"
 	        "               leave nobody holding identity:write)\n"
 	        "  app-password ls|add NAME|rm NAME  -- your own app passwords, the machine\n"
 	        "               credential scripts send as HTTP Basic (needs a login session)\n"
@@ -525,26 +525,26 @@ static const char USAGE_TEXT[] =
 	        "  storage  -- real host block devices, including any partitions on them\n"
 	        "               (task #844); which one is the OS disk, a disk or a partition is\n"
 	        "               flagged per entry, and a partition entry names its parent disk\n"
-	        "  storage partition-table NAME  -- destructive: writes a fresh, empty GPT\n"
+	        "  storage partition table NAME  -- destructive: writes a fresh, empty GPT\n"
 	        "               partition table to a non-OS whole disk with no role or\n"
 	        "               partitions of its own currently in use\n"
-	        "  storage add-partition NAME --name=PART_NAME [--size-mib=N]  -- appends one\n"
+	        "  storage partition add NAME --name=PART_NAME [--size-mib=N]  -- appends one\n"
 	        "               new partition to a disk's existing table (never touches an\n"
 	        "               existing partition); omit --size-mib for \"rest of the disk\"\n"
-	        "  storage rm-partition DISK_NAME PARTITION_NAME  -- removes one partition;\n"
+	        "  storage partition rm DISK_NAME PARTITION_NAME  -- removes one partition;\n"
 	        "               refused (409) if it still has a role assigned (diskrole rm first)\n"
-	        "  storage-role create --disk=NAME\n"
+	        "  storage role create --disk=NAME\n"
 	        "               --role=volume-storage|backup|rebuildable-storage|log-storage|swap|data-storage\n"
 	        "               -- assign a persisted role to a disk (never the OS disk)\n"
-	        "  storage-role ls / storage-role rm NAME  -- list assigned roles (with whether each\n"
+	        "  storage role ls / storage role rm NAME  -- list assigned roles (with whether each\n"
 	        "               disk is currently present) / remove one; refused (409) if the\n"
 	        "               disk is the active rebuildable/log-storage placement (storage migrate\n"
 	        "               away first)\n"
 	        "  storage format NAME [--fs-type=ext4|btrfs]  -- destructive: mkfs + mount an\n"
 	        "               already role-assigned, non-OS disk (assign a role first via\n"
-	        "               storage-role create); fs_type defaults to btrfs; refused (409)\n"
+	        "               storage role create); fs_type defaults to btrfs; refused (409)\n"
 	        "               if the disk is the active storage placement\n"
-	        "  storage format-status NAME  -- state/mount_path/error of the most recent\n"
+	        "  storage format status NAME  -- state/mount_path/error of the most recent\n"
 	        "               format job for this disk\n"
 	        "  storage quota [--mode=simple|full]  -- the quota accounting a btrfs cixd\n"
 	        "               formats gets (simple by default), and the mode each mounted\n"
@@ -552,20 +552,20 @@ static const char USAGE_TEXT[] =
 	        "  storage unmount NAME  -- a real, synchronous umount2(2) of an already-mounted,\n"
 	        "               non-OS disk (issue #34); data on the disk is untouched, only its\n"
 	        "               attachment to the running system is removed; refused (409) if\n"
-	        "               it's the active placement for a storage singleton/backup-config/\n"
+	        "               it's the active placement for a storage singleton/backup config/\n"
 	        "               swap, or a live container has its own storage on it\n"
 	        "  storage free-space NAME  -- the free extents on a disk, read from the\n"
 	        "               partition table itself rather than the kernel's cached view\n"
-	        "  storage grow-partition DISK_NAME PARTITION_NAME [--size-mib=N]  -- grow-only;\n"
+	        "  storage partition grow DISK_NAME PARTITION_NAME [--size-mib=N]  -- grow-only;\n"
 	        "               omit --size-mib for all the free space right after it. ext4 or\n"
 	        "               unformatted must be unmounted; a mounted btrfs grows online\n"
-	        "  storage logs [show|migrate [--disk=NAME]|migrate-status]  -- which disk\n"
+	        "  storage logs [show|migrate [--disk=NAME]|migrate status]  -- which disk\n"
 	        "               (if any) holds Cix's own consolidated log store (ADR-0070/\n"
 	        "               ADR-0126); migrate moves it to a disk carrying the log-storage\n"
 	        "               role, or back to the default with no --disk=; async, poll\n"
-	        "               migrate-status. Platform state itself lives on the config\n"
+	        "               migrate status. Platform state itself lives on the config\n"
 	        "               partition and does not move (#251)\n"
-	        "  storage rebuildable [show|migrate [--disk=NAME]|migrate-status]  -- same\n"
+	        "  storage rebuildable [show|migrate [--disk=NAME]|migrate status]  -- same\n"
 	        "               shape, for where images/packages/artifacts (regenerable from\n"
 	        "               recipes/sources, never irreplaceable) live instead\n"
 	        "  storage data [show|migrate [--disk=NAME]]  -- which disk (if any) the daemon's\n"
@@ -573,7 +573,7 @@ static const char USAGE_TEXT[] =
 	        "               cix-containers partition. migrate records a move to a\n"
 	        "               data-storage disk, or back with no --disk=, for the NEXT BOOT;\n"
 	        "               show then says pending, and after the boot, the last move\n"
-	        "  storage data-dir [ENTRY]  -- what lives in the daemon's data directory (#249):\n"
+	        "  storage data dir [ENTRY]  -- what lives in the daemon's data directory (#249):\n"
 	        "               each entry's size, which placement owns it, and whether that\n"
 	        "               owner still lives there or moved away and left the tree behind;\n"
 	        "               ENTRY lists one level down (containers: is each still defined?)\n"
@@ -581,7 +581,7 @@ static const char USAGE_TEXT[] =
 	        "               (if any) it's placed on\n"
 	        "  swap enable --size-mb=N [--disk=NAME]  -- create and activate a swap file of\n"
 	        "               this size; --disk= places it on a disk carrying the \"swap\" role\n"
-	        "               (storage-role create --role=swap, issue #28) instead of the default\n"
+	        "               (storage role create --role=swap, issue #28) instead of the default\n"
 	        "               OS-disk location -- omit for the default\n"
 	        "  swap disable  -- deactivate and remove it\n"
 	        "  host-stats  -- host-wide load/CPU/memory/disk/network snapshot (ADR-0073)\n"
@@ -618,7 +618,7 @@ static const char USAGE_TEXT[] =
 	        "               kernel.org line this box tracks (#65); pinned proposes nothing\n"
 	        "  esp show / esp set [--default=PATTERN] [--timeout=N] / esp rm-entry NAME\n"
 	        "               -- the boot entries on the EFI system partition (ADR-0202)\n"
-	        "  boot-console show / boot-console set [--console=NAME ...] [--extra=\"...\"]\n"
+	        "  boot console show / boot console set [--console=NAME ...] [--extra=\"...\"]\n"
 	        "               -- console arguments on the boot line, repeatable and ordered\n"
 	        "               (e.g. --console=tty0 --console=ttyS0,115200n8); next boot (#24)\n"
 	        "  factory-reset --confirm=<instance name>  -- return the box to its\n"
@@ -664,23 +664,23 @@ static const char USAGE_TEXT[] =
 	        "  kmod show NAME  -- modinfo: description, params, depends, in-tree/out-of-tree\n"
 	        "  kmod load NAME [--option=KEY=VALUE ...]  -- real modprobe, in the module queue;\n"
 	        "               NAME may be an alias; no --option= falls\n"
-	        "               back to this module's own persisted kmod-config default_options\n"
+	        "               back to this module's own persisted kmod config default_options\n"
 	        "  kmod unload NAME  -- real modprobe -r (reverse-dependency-aware)\n"
-	        "  kmod-config [ls]  -- every module with a persisted default_options/autoload\n"
-	        "  kmod-config set NAME [--option=KEY=VALUE ...] [--autoload|--no-autoload]  --\n"
+	        "  kmod config [ls]  -- every module with a persisted default_options/autoload\n"
+	        "  kmod config set NAME [--option=KEY=VALUE ...] [--autoload|--no-autoload]  --\n"
 	        "               read-modify-write, only the fields given are touched\n"
-	        "  kmod-config rm NAME  -- clears both fields\n"
-	        "  kmod-policy [show]  -- the policy every module load asks (ADR-0348): autoload,\n"
+	        "  kmod config rm NAME  -- clears both fields\n"
+	        "  kmod policy [show]  -- the policy every module load asks (ADR-0348): autoload,\n"
 	        "               blacklist, allowlist\n"
-	        "  kmod-policy set [--autoload=off|coldplug|hotplug|both] [--blacklist=NAME,...]\n"
+	        "  kmod policy set [--autoload=off|coldplug|hotplug|both] [--blacklist=NAME,...]\n"
 	        "               [--allowlist=NAME,...]  -- each flag given replaces that field;\n"
 	        "               an empty list clears it. Blacklisting never unloads a module\n"
 	        "  modeswitch-policy [show]  -- whether plugged-in multi-mode USB devices are\n"
 	        "               switched by themselves (ADR-0398): auto or off\n"
 	        "  modeswitch-policy set --mode=auto|off\n"
-	        "  kmod-scan [show]  -- the last sweep's report: every modalias and its module\n"
-	        "  kmod-scan run  -- sweep the devices present now, and print its report\n"
-	        "  kmod-build [--version=VERSION] [--symbol=CONFIG_FOO ...]\n"
+	        "  kmod scan [show]  -- the last sweep's report: every modalias and its module\n"
+	        "  kmod scan run  -- sweep the devices present now, and print its report\n"
+	        "  kmod build [--version=VERSION] [--symbol=CONFIG_FOO ...]\n"
 	        "               [--upgrade] [--wait] [--keep-on-failure]  -- an ordinary\n"
 	        "               `pkg hostbuild kernel` under the hood, gaining extra =m module\n"
 	        "               symbols merged into the same curated kernel config; needs a\n"
@@ -2365,7 +2365,7 @@ static void fmt_diskformat_status(const struct json_value *v)
 
 /*
  * Multi-disk management Phase C (ROADMAP.md): format + mount an
- * already-role-assigned disk (POST /v1/storage-roles first). Destructive
+ * already-role-assigned disk (POST /v1/storage/roles first). Destructive
  * and deliberately explicit -- disk_name is sent as the request body's
  * own confirm_disk_name (matching what the operator already typed once
  * in the URL path), the same double-confirmation the REST layer itself
@@ -2421,7 +2421,7 @@ static int cmd_disks_format_status(const struct cix_client *c, int json_mode, in
 	struct cix_response r;
 
 	if (argc < 1) {
-		fprintf(stderr, "usage: cixctl storage format-status NAME\n");
+		fprintf(stderr, "usage: cixctl storage format status NAME\n");
 		return 2;
 	}
 	disk_name = argv[0];
@@ -2509,7 +2509,7 @@ static void fmt_disk_free_space(const struct json_value *v)
 	int i;
 
 	if (has_table == NULL || has_table->type != JSON_BOOL || !has_table->u.boolean) {
-		printf("no partition table -- create one first (disks partition-table NAME)\n");
+		printf("no partition table -- create one first (storage partition table NAME)\n");
 		return;
 	}
 	printf("total free:   %.0f bytes (%.0f MiB)\n", total, total / (1024 * 1024));
@@ -2550,12 +2550,12 @@ static int cmd_disks_grow_partition(const struct cix_client *c, int json_mode, i
 		else if (part_name == NULL)
 			part_name = argv[i];
 		else {
-			fprintf(stderr, "cixctl: unknown grow-partition option '%s'\n", argv[i]);
+			fprintf(stderr, "cixctl: unknown storage partition grow option '%s'\n", argv[i]);
 			return 2;
 		}
 	}
 	if (disk_name == NULL || part_name == NULL) {
-		fprintf(stderr, "usage: cixctl storage grow-partition DISK_NAME PARTITION_NAME "
+		fprintf(stderr, "usage: cixctl storage partition grow DISK_NAME PARTITION_NAME "
 		                "[--size-mib=N]\n"
 		                "  Omit --size-mib to take all free space immediately after it.\n"
 		                "  ext4 or unformatted: must be unmounted. btrfs: grown online if mounted (#163).\n");
@@ -2604,7 +2604,7 @@ static int cmd_disks_partition_table(const struct cix_client *c, int json_mode, 
 	struct cix_response r;
 
 	if (argc < 1) {
-		fprintf(stderr, "usage: cixctl storage partition-table NAME\n");
+		fprintf(stderr, "usage: cixctl storage partition table NAME\n");
 		return 2;
 	}
 	disk_name = argv[0];
@@ -2638,7 +2638,7 @@ static int cmd_disks_add_partition(const struct cix_client *c, int json_mode, in
 
 	if (argc < 2) {
 		fprintf(stderr,
-		        "usage: cixctl storage add-partition NAME --name=PART_NAME [--size-mib=N]\n"
+		        "usage: cixctl storage partition add NAME --name=PART_NAME [--size-mib=N]\n"
 		        "       (omit --size-mib to consume all remaining space on the disk)\n");
 		return 2;
 	}
@@ -2650,7 +2650,7 @@ static int cmd_disks_add_partition(const struct cix_client *c, int json_mode, in
 			size_mib = strtoull(argv[i] + 11, NULL, 10);
 	}
 	if (part_name == NULL) {
-		fprintf(stderr, "cixctl: disks add-partition requires --name=PART_NAME\n");
+		fprintf(stderr, "cixctl: storage partition add requires --name=PART_NAME\n");
 		return 2;
 	}
 	snprintf(path, sizeof(path), CIX_API_addStoragePartition, disk_name);
@@ -2681,7 +2681,7 @@ static int cmd_disks_rm_partition(const struct cix_client *c, int json_mode, int
 	struct cix_response r;
 
 	if (argc < 2) {
-		fprintf(stderr, "usage: cixctl storage rm-partition DISK_NAME PARTITION_NAME\n");
+		fprintf(stderr, "usage: cixctl storage partition rm DISK_NAME PARTITION_NAME\n");
 		return 2;
 	}
 	snprintf(path, sizeof(path), CIX_API_deleteStoragePartition, argv[0], argv[1]);
@@ -2776,35 +2776,39 @@ static int cmd_disks(const struct cix_client *c, int json_mode, int argc, char *
 	sub = argv[0];
 	if (strcmp(sub, "ls") == 0)
 		return cmd_disks_ls(c, json_mode);
+	/* A disk is a kernel name, so none is called `status` (ADR-0418). */
+	if (strcmp(sub, "format") == 0 && argc > 1 && strcmp(argv[1], "status") == 0)
+		return cmd_disks_format_status(c, json_mode, argc - 2, argv + 2);
 	if (strcmp(sub, "format") == 0)
 		return cmd_disks_format(c, json_mode, argc - 1, argv + 1);
-	if (strcmp(sub, "format-status") == 0)
-		return cmd_disks_format_status(c, json_mode, argc - 1, argv + 1);
 	if (strcmp(sub, "quota") == 0)
 		return cmd_storage_quota(c, json_mode, argc - 1, argv + 1);
 	if (strcmp(sub, "unmount") == 0)
 		return cmd_disks_unmount(c, json_mode, argc - 1, argv + 1);
 	if (strcmp(sub, "free-space") == 0)
 		return cmd_disks_free_space(c, json_mode, argc - 1, argv + 1);
-	if (strcmp(sub, "partition-table") == 0)
-		return cmd_disks_partition_table(c, json_mode, argc - 1, argv + 1);
-	if (strcmp(sub, "add-partition") == 0)
-		return cmd_disks_add_partition(c, json_mode, argc - 1, argv + 1);
-	if (strcmp(sub, "grow-partition") == 0)
-		return cmd_disks_grow_partition(c, json_mode, argc - 1, argv + 1);
-	if (strcmp(sub, "rm-partition") == 0)
-		return cmd_disks_rm_partition(c, json_mode, argc - 1, argv + 1);
+	if (strcmp(sub, "partition") == 0 && argc > 1) {
+		if (strcmp(argv[1], "table") == 0)
+			return cmd_disks_partition_table(c, json_mode, argc - 2, argv + 2);
+		if (strcmp(argv[1], "add") == 0)
+			return cmd_disks_add_partition(c, json_mode, argc - 2, argv + 2);
+		if (strcmp(argv[1], "grow") == 0)
+			return cmd_disks_grow_partition(c, json_mode, argc - 2, argv + 2);
+		if (strcmp(argv[1], "rm") == 0)
+			return cmd_disks_rm_partition(c, json_mode, argc - 2, argv + 2);
+	}
 
 	fprintf(stderr, "usage: cixctl storage [ls]\n"
 	                "       cixctl storage format NAME [--fs-type=ext4|btrfs]\n"
-	                "       cixctl storage format-status NAME\n"
+	                "       cixctl storage format status NAME\n"
 	                "       cixctl storage quota [--mode=simple|full]\n"
 	                "       cixctl storage unmount NAME\n"
 	                "       cixctl storage free-space NAME\n"
-	                "       cixctl storage partition-table NAME\n"
-	                "       cixctl storage add-partition NAME --name=PART_NAME [--size-mib=N]\n"
-	                "       cixctl storage grow-partition DISK_NAME PARTITION_NAME [--size-mib=N]\n"
-	                "       cixctl storage rm-partition DISK_NAME PARTITION_NAME\n");
+	                "       cixctl storage partition table NAME\n"
+	                "       cixctl storage partition add NAME --name=PART_NAME [--size-mib=N]\n"
+	                "       cixctl storage partition grow DISK_NAME PARTITION_NAME [--size-mib=N]\n"
+	                "       cixctl storage partition rm DISK_NAME PARTITION_NAME\n"
+	                "       cixctl storage role ls|create|rm ...\n");
 	return 2;
 }
 
@@ -2969,23 +2973,23 @@ static int cmd_storage_kind(const struct cix_client *c, int json_mode, const cha
 	sub = argv[0];
 	if (strcmp(sub, "show") == 0)
 		return cmd_storage_kind_show(c, json_mode, show_path);
+	if (strcmp(sub, "migrate") == 0 && argc == 2 && strcmp(argv[1], "status") == 0)
+		return cmd_storage_kind_migrate_status(c, json_mode, status_path);
 	if (strcmp(sub, "migrate") == 0)
 		return cmd_storage_kind_migrate(c, json_mode, migrate_path, fmt_storage_migrate_status,
 		                                argc - 1, argv + 1);
-	if (strcmp(sub, "migrate-status") == 0)
-		return cmd_storage_kind_migrate_status(c, json_mode, status_path);
 
 	fprintf(stderr,
 	        "usage: cixctl storage %s [show]\n"
 	        "       cixctl storage %s migrate [--disk=NAME]  -- omit for the default "
 	        "OS-disk placement\n"
-	        "       cixctl storage %s migrate-status\n",
+	        "       cixctl storage %s migrate status\n",
 	        name, name, name);
 	return 2;
 }
 
 /*
- * GET /v1/system/data-dir (#249): what lives in the data directory and
+ * GET /v1/system/data/dir (#249): what lives in the data directory and
  * who owns it. "in use" no means the owner has moved to LIVE PATH and
  * this tree was left behind; owner "unknown" means nothing claims it.
  */
@@ -3041,7 +3045,7 @@ static int cmd_storage_data_dir(const struct cix_client *c, int json_mode, int a
 	char path[512];
 
 	if (argc > 1) {
-		fprintf(stderr, "usage: cixctl storage data-dir [ENTRY]  -- ENTRY lists one level down\n");
+		fprintf(stderr, "usage: cixctl storage data dir [ENTRY]  -- ENTRY lists one level down\n");
 		return 2;
 	}
 	if (argc == 1) {
@@ -3064,7 +3068,7 @@ static int cmd_storage(const struct cix_client *c, int json_mode, int argc, char
 	const char *sub;
 
 	if (argc < 1) {
-		fprintf(stderr, "usage: cixctl storage logs|rebuildable [show|migrate|migrate-status] | storage data [show|migrate [--disk=NAME]] | storage data-dir\n");
+		fprintf(stderr, "usage: cixctl storage logs|rebuildable [show|migrate|migrate status] | storage data [show|migrate [--disk=NAME]] | storage data dir\n");
 		return 2;
 	}
 	sub = argv[0];
@@ -3074,10 +3078,10 @@ static int cmd_storage(const struct cix_client *c, int json_mode, int argc, char
 	if (strcmp(sub, "rebuildable") == 0)
 		return cmd_storage_kind(c, json_mode, "rebuildable", CIX_API_getRebuildableStorage,
 		                         CIX_API_migrateRebuildableStorage, CIX_API_getRebuildableStorageMigrateStatus, argc - 1, argv + 1);
-	if (strcmp(sub, "data-dir") == 0)
-		return cmd_storage_data_dir(c, json_mode, argc - 1, argv + 1);
+	if (strcmp(sub, "data") == 0 && argc > 1 && strcmp(argv[1], "dir") == 0)
+		return cmd_storage_data_dir(c, json_mode, argc - 2, argv + 2);
 	if (strcmp(sub, "data") == 0) {
-		/* ADR-0364: no migrate-status -- the move happens at the next
+		/* ADR-0364: no migrate status -- the move happens at the next
 		 * boot, and its outcome is last_move on the placement itself. */
 		if (argc > 1 && strcmp(argv[1], "migrate") == 0)
 			return cmd_storage_kind_migrate(c, json_mode, CIX_API_migrateDataStorage,
@@ -3089,7 +3093,7 @@ static int cmd_storage(const struct cix_client *c, int json_mode, int argc, char
 		return cmd_storage_kind_show(c, json_mode, CIX_API_getDataStorage);
 	}
 
-	fprintf(stderr, "usage: cixctl storage logs|rebuildable [show|migrate|migrate-status] | storage data [show|migrate [--disk=NAME]] | storage data-dir\n");
+	fprintf(stderr, "usage: cixctl storage logs|rebuildable [show|migrate|migrate status] | storage data [show|migrate [--disk=NAME]] | storage data dir\n");
 	return 2;
 }
 
@@ -3296,7 +3300,7 @@ static int cmd_sysctl(const struct cix_client *c, int json_mode, int argc, char 
 }
 
 /* ADR-0159 Phase A: `cixctl kmod ls|show|load|unload` (management)
- * and `cixctl kmod-config set|ls|rm` (persisted default options +
+ * and `cixctl kmod config set|ls|rm` (persisted default options +
  * boot autoload). */
 
 static void fmt_kmod_options_obj(const struct json_value *obj)
@@ -3473,7 +3477,7 @@ static int cmd_kmod_load(const struct cix_client *c, int json_mode, int argc, ch
 
 	/*
 	 * No --option= sends no options field, so the daemon uses the
-	 * module's kmod-config default_options. This always sent
+	 * module's kmod config default_options. This always sent
 	 * "options":{} until 2026-10-21, which the daemon reads as "load
 	 * with none", so the defaults the usage line promised never applied.
 	 */
@@ -3555,8 +3559,9 @@ static int cmd_kmod(const struct cix_client *c, int json_mode, int argc, char **
 	                "       cixctl kmod show NAME  -- modinfo: description, params, depends\n"
 	                "       cixctl kmod load NAME [--option=KEY=VALUE ...]  -- real modprobe;\n"
 	                "               no --option= falls back to this module's own persisted\n"
-	                "               kmod-config default_options, if any\n"
-	                "       cixctl kmod unload NAME  -- real modprobe -r\n");
+	                "               kmod config default_options, if any\n"
+	                "       cixctl kmod unload NAME  -- real modprobe -r\n"
+	                "       cixctl kmod config|policy|scan|build ...\n");
 	return 2;
 }
 
@@ -3608,7 +3613,7 @@ static int cmd_kmodconfig_set(const struct cix_client *c, int json_mode, int arg
 	struct cix_response r;
 
 	if (argc < 1) {
-		fprintf(stderr, "usage: cixctl kmod-config set NAME [--option=KEY=VALUE ...] "
+		fprintf(stderr, "usage: cixctl kmod config set NAME [--option=KEY=VALUE ...] "
 		                "[--autoload|--no-autoload]\n");
 		return 2;
 	}
@@ -3629,12 +3634,12 @@ static int cmd_kmodconfig_set(const struct cix_client *c, int json_mode, int arg
 			have_autoload = 1;
 			autoload_value = 0;
 		} else {
-			fprintf(stderr, "cixctl: unknown kmod-config set option '%s'\n", argv[i]);
+			fprintf(stderr, "cixctl: unknown kmod config set option '%s'\n", argv[i]);
 			return 2;
 		}
 	}
 	if (!have_options && !have_autoload) {
-		fprintf(stderr, "cixctl: kmod-config set requires --option= and/or "
+		fprintf(stderr, "cixctl: kmod config set requires --option= and/or "
 		                "--autoload/--no-autoload\n");
 		return 2;
 	}
@@ -3684,7 +3689,7 @@ static int cmd_kmodconfig_rm(const struct cix_client *c, int json_mode, int argc
 	struct cix_response r;
 
 	if (argc < 1) {
-		fprintf(stderr, "usage: cixctl kmod-config rm NAME\n");
+		fprintf(stderr, "usage: cixctl kmod config rm NAME\n");
 		return 2;
 	}
 	snprintf(path, sizeof(path), CIX_API_deleteKmodConfig, argv[0]);
@@ -3698,7 +3703,7 @@ static int cmd_kmodconfig_rm(const struct cix_client *c, int json_mode, int argc
 		return r.status == 204 ? 0 : 1;
 	}
 	if (r.status == 204)
-		printf("removed kmod-config for %s\n", argv[0]);
+		printf("removed kmod config for %s\n", argv[0]);
 	else
 		printf("error: status %d\n", r.status);
 	cix_response_free(&r);
@@ -3720,10 +3725,10 @@ static int cmd_kmodconfig(const struct cix_client *c, int json_mode, int argc, c
 	if (strcmp(sub, "rm") == 0)
 		return cmd_kmodconfig_rm(c, json_mode, argc - 1, argv + 1);
 
-	fprintf(stderr, "usage: cixctl kmod-config [ls]  -- every module with a persisted default\n"
-	                "       cixctl kmod-config set NAME [--option=KEY=VALUE ...] "
+	fprintf(stderr, "usage: cixctl kmod config [ls]  -- every module with a persisted default\n"
+	                "       cixctl kmod config set NAME [--option=KEY=VALUE ...] "
 	                "[--autoload|--no-autoload]\n"
-	                "       cixctl kmod-config rm NAME  -- clears both fields\n");
+	                "       cixctl kmod config rm NAME  -- clears both fields\n");
 	return 2;
 }
 
@@ -3792,12 +3797,12 @@ static int cmd_kmodpolicy_set(const struct cix_client *c, int json_mode, int arg
 		} else if (strncmp(argv[i], "--allowlist=", 12) == 0) {
 			allowlist = argv[i] + 12;
 		} else {
-			fprintf(stderr, "cixctl: unknown kmod-policy set option '%s'\n", argv[i]);
+			fprintf(stderr, "cixctl: unknown kmod policy set option '%s'\n", argv[i]);
 			return 2;
 		}
 	}
 	if (autoload == NULL && blacklist == NULL && allowlist == NULL) {
-		fprintf(stderr, "usage: cixctl kmod-policy set [--autoload=off|coldplug|hotplug|both] "
+		fprintf(stderr, "usage: cixctl kmod policy set [--autoload=off|coldplug|hotplug|both] "
 		                "[--blacklist=NAME,...] [--allowlist=NAME,...]\n");
 		return 2;
 	}
@@ -3835,8 +3840,8 @@ static int cmd_kmodpolicy(const struct cix_client *c, int json_mode, int argc, c
 		return cmd_kmodpolicy_show(c, json_mode);
 	if (strcmp(argv[0], "set") == 0)
 		return cmd_kmodpolicy_set(c, json_mode, argc - 1, argv + 1);
-	fprintf(stderr, "usage: cixctl kmod-policy [show]  -- the policy every module load asks\n"
-	                "       cixctl kmod-policy set [--autoload=off|coldplug|hotplug|both] "
+	fprintf(stderr, "usage: cixctl kmod policy [show]  -- the policy every module load asks\n"
+	                "       cixctl kmod policy set [--autoload=off|coldplug|hotplug|both] "
 	                "[--blacklist=NAME,...] [--allowlist=NAME,...]\n");
 	return 2;
 }
@@ -3947,7 +3952,7 @@ static int cmd_kmodscan_run(const struct cix_client *c, int json_mode)
 			return emit(&r, json_mode, fmt_kmodscan);
 		cix_response_free(&r);
 	}
-	fprintf(stderr, "cixctl: the sweep is still running after 120 s; `cixctl kmod-scan` shows "
+	fprintf(stderr, "cixctl: the sweep is still running after 120 s; `cixctl kmod scan` shows "
 	                "its report when it finishes\n");
 	return 1;
 }
@@ -3959,8 +3964,8 @@ static int cmd_kmodscan(const struct cix_client *c, int json_mode, int argc, cha
 	if (argc > 0 && strcmp(argv[0], "run") == 0)
 		return cmd_kmodscan_run(c, json_mode);
 	if (argc > 0 && strcmp(argv[0], "show") != 0) {
-		fprintf(stderr, "usage: cixctl kmod-scan [show]  -- the last sweep's report\n"
-		                "       cixctl kmod-scan run  -- sweep the devices present now, and "
+		fprintf(stderr, "usage: cixctl kmod scan [show]  -- the last sweep's report\n"
+		                "       cixctl kmod scan run  -- sweep the devices present now, and "
 		                "print its report\n");
 		return 2;
 	}
@@ -9130,7 +9135,7 @@ static int cmd_daemon_config(const struct cix_client *c, int json_mode, int argc
 	return 2;
 }
 
-/* ADR-0141 Phase 5: cixctl backup-config show|set|status|snapshot-now
+/* ADR-0141 Phase 5: cixctl backup config show|set|status|snapshot-now
  * -- turns the `backup` disk role from a pure inert label into a real,
  * scheduled snapshot mechanism. */
 static void fmt_backup_config(const struct json_value *v)
@@ -9195,7 +9200,7 @@ static int cmd_backup_config_set(const struct cix_client *c, int json_mode, int 
 			return 2;
 		}
 		else {
-			fprintf(stderr, "cixctl: unknown backup-config set option '%s'\n", argv[i]);
+			fprintf(stderr, "cixctl: unknown backup config set option '%s'\n", argv[i]);
 			return 2;
 		}
 	}
@@ -9205,7 +9210,7 @@ static int cmd_backup_config_set(const struct cix_client *c, int json_mode, int 
 	}
 	if (disk == NULL && !clear_disk && want_enabled == -1) {
 		fprintf(stderr,
-		        "usage: cixctl backup-config set [--disk=NAME | --clear-disk] "
+		        "usage: cixctl backup config set [--disk=NAME | --clear-disk] "
 		        "[--enable | --disable]\n"
 		        "  the schedule lives in `cixctl schedule` since ADR-0257\n");
 		return 2;
@@ -9263,7 +9268,7 @@ static int cmd_backup_config(const struct cix_client *c, int json_mode, int argc
 	const char *sub;
 
 	if (argc < 1) {
-		fprintf(stderr, "usage: cixctl backup-config show|set|status|snapshot-now\n");
+		fprintf(stderr, "usage: cixctl backup config show|set|status|snapshot-now\n");
 		return 2;
 	}
 	sub = argv[0];
@@ -9276,7 +9281,7 @@ static int cmd_backup_config(const struct cix_client *c, int json_mode, int argc
 	if (strcmp(sub, "snapshot-now") == 0)
 		return cmd_backup_config_snapshot_now(c, json_mode);
 
-	fprintf(stderr, "cixctl: unknown backup-config subcommand '%s'\n", sub);
+	fprintf(stderr, "cixctl: unknown backup config subcommand '%s'\n", sub);
 	return 2;
 }
 
@@ -9894,7 +9899,7 @@ static int cmd_esp(const struct cix_client *c, int json_mode, int argc, char **a
 }
 
 /*
- * Issue #24: cixctl boot-console show|set -- what the installed
+ * Issue #24: cixctl boot console show|set -- what the installed
  * system's own boot line says about consoles. Applied to the loader
  * entries already on the ESP, so it takes effect at the next boot
  * rather than at the next A/B update.
@@ -9944,8 +9949,8 @@ static int cmd_boot_console(const struct cix_client *c, int json_mode, int argc,
 		return emit(&r, json_mode, fmt_boot_console);
 	}
 	if (strcmp(sub, "set") != 0) {
-		fprintf(stderr, "usage: cixctl boot-console show\n"
-		                "       cixctl boot-console set [--console=NAME ...] [--extra=\"...\"]\n"
+		fprintf(stderr, "usage: cixctl boot console show\n"
+		                "       cixctl boot console set [--console=NAME ...] [--extra=\"...\"]\n"
 		                "  --console is repeatable and ordered (e.g. --console=tty0 "
 		                "--console=ttyS0,115200n8)\n");
 		return 2;
@@ -9960,12 +9965,12 @@ static int cmd_boot_console(const struct cix_client *c, int json_mode, int argc,
 		} else if (strncmp(argv[i], "--extra=", 8) == 0) {
 			extra = argv[i] + 8;
 		} else {
-			fprintf(stderr, "cixctl: unknown boot-console set option '%s'\n", argv[i]);
+			fprintf(stderr, "cixctl: unknown boot console set option '%s'\n", argv[i]);
 			return 2;
 		}
 	}
 	if (console_count == 0 && extra == NULL) {
-		fprintf(stderr, "usage: cixctl boot-console set [--console=NAME ...] [--extra=\"...\"]\n");
+		fprintf(stderr, "usage: cixctl boot console set [--console=NAME ...] [--extra=\"...\"]\n");
 		return 2;
 	}
 
@@ -10375,12 +10380,12 @@ static int cmd_tls_throttle(const struct cix_client *c, int json_mode, int argc,
 	return 2;
 }
 
-/* ADR-0144: PUT /system/hostauth-config is full-replacement (unlike
+/* ADR-0144: PUT /system/hostauth/config is full-replacement (unlike
  * tls-throttle's own partial-merge PUT above) -- admin_groups and
  * idle_timeout_seconds are always required in the body. "set" here
  * does a real client-side read-modify-write: GET the current config
  * first, apply only the flags actually given, then PUT the complete
- * result -- so `hostauth-config set --ldap-enable` alone doesn't
+ * result -- so `hostauth config set --ldap-enable` alone doesn't
  * silently wipe an already-configured admin_groups list back to
  * empty. */
 static void fmt_hostauth_config(const struct json_value *v)
@@ -10532,7 +10537,7 @@ static int cmd_hostauth_config_set(const struct cix_client *c, int json_mode, in
 				}
 			}
 			if (!matched) {
-				fprintf(stderr, "cixctl: unknown hostauth-config set option '%s'\n", argv[i]);
+				fprintf(stderr, "cixctl: unknown hostauth config set option '%s'\n", argv[i]);
 				return 2;
 			}
 		}
@@ -10550,7 +10555,7 @@ static int cmd_hostauth_config_set(const struct cix_client *c, int json_mode, in
 		    ldap_server_count == -1 && ldap_port == NULL && want_ldap_tls == -1 &&
 		    ldap_base_dn == NULL && !any_list) {
 			fprintf(stderr,
-			        "usage: cixctl hostauth-config set [--admin-group=NAME ...] "
+			        "usage: cixctl hostauth config set [--admin-group=NAME ...] "
 			        "[--idle-timeout-seconds=N] [--ldap-enable | --ldap-disable] "
 			        "[--ldap-server=HOST ...] [--ldap-port=N] "
 			        "[--ldap-tls | --no-ldap-tls] [--ldap-base-dn=NAME]\n"
@@ -10668,8 +10673,8 @@ static int cmd_hostauth_config(const struct cix_client *c, int json_mode, int ar
 
 	if (argc < 1) {
 		fprintf(stderr,
-		        "usage: cixctl hostauth-config show\n"
-		        "       cixctl hostauth-config set [--admin-group=NAME ...] "
+		        "usage: cixctl hostauth config show\n"
+		        "       cixctl hostauth config set [--admin-group=NAME ...] "
 		        "[--idle-timeout-seconds=N] [--ldap-enable | --ldap-disable] "
 		        "[--ldap-server=HOST ...] [--ldap-port=N] [--ldap-base-dn=NAME]\n");
 		return 2;
@@ -10680,7 +10685,7 @@ static int cmd_hostauth_config(const struct cix_client *c, int json_mode, int ar
 	if (strcmp(sub, "set") == 0)
 		return cmd_hostauth_config_set(c, json_mode, argc - 1, argv + 1);
 
-	fprintf(stderr, "cixctl: unknown hostauth-config subcommand '%s'\n", sub);
+	fprintf(stderr, "cixctl: unknown hostauth config subcommand '%s'\n", sub);
 	return 2;
 }
 
@@ -10740,7 +10745,7 @@ static int cmd_hostauth_sessions_revoke(const struct cix_client *c, int json_mod
 	char path[256];
 
 	if (argc < 1) {
-		fprintf(stderr, "usage: cixctl hostauth-sessions revoke USERNAME\n");
+		fprintf(stderr, "usage: cixctl hostauth session revoke USERNAME\n");
 		return 2;
 	}
 	snprintf(path, sizeof(path), CIX_API_revokeHostauthSessions, argv[0]);
@@ -10756,8 +10761,8 @@ static int cmd_hostauth_sessions(const struct cix_client *c, int json_mode, int 
 	const char *sub;
 
 	if (argc < 1) {
-		fprintf(stderr, "usage: cixctl hostauth-sessions ls\n"
-		                "       cixctl hostauth-sessions revoke USERNAME  -- log out everywhere\n");
+		fprintf(stderr, "usage: cixctl hostauth session ls\n"
+		                "       cixctl hostauth session revoke USERNAME  -- log out everywhere\n");
 		return 2;
 	}
 	sub = argv[0];
@@ -10766,7 +10771,7 @@ static int cmd_hostauth_sessions(const struct cix_client *c, int json_mode, int 
 	if (strcmp(sub, "revoke") == 0)
 		return cmd_hostauth_sessions_revoke(c, json_mode, argc - 1, argv + 1);
 
-	fprintf(stderr, "cixctl: unknown hostauth-sessions subcommand '%s'\n", sub);
+	fprintf(stderr, "cixctl: unknown hostauth session subcommand '%s'\n", sub);
 	return 2;
 }
 
@@ -10813,10 +10818,10 @@ static int cmd_hostauth_permissions(const struct cix_client *c, int json_mode, i
 	const char *sub;
 
 	if (argc < 1) {
-		fprintf(stderr, "usage: cixctl hostauth-permissions ls  -- what each group grants\n"
-		                "       cixctl hostauth-permissions vocabulary  -- every permission\n"
-		                "       cixctl hostauth-permissions set GROUP PERMISSION...\n"
-		                "       cixctl hostauth-permissions rm GROUP\n");
+		fprintf(stderr, "usage: cixctl hostauth permission ls  -- what each group grants\n"
+		                "       cixctl hostauth permission vocabulary  -- every permission\n"
+		                "       cixctl hostauth permission set GROUP PERMISSION...\n"
+		                "       cixctl hostauth permission rm GROUP\n");
 		return 2;
 	}
 	sub = argv[0];
@@ -10834,7 +10839,7 @@ static int cmd_hostauth_permissions(const struct cix_client *c, int json_mode, i
 		int i, rc;
 
 		if (argc < 3) {
-			fprintf(stderr, "usage: cixctl hostauth-permissions set GROUP PERMISSION...\n"
+			fprintf(stderr, "usage: cixctl hostauth permission set GROUP PERMISSION...\n"
 			                "       (replaces what GROUP grants; `rm GROUP` removes it)\n");
 			return 2;
 		}
@@ -10857,7 +10862,7 @@ static int cmd_hostauth_permissions(const struct cix_client *c, int json_mode, i
 	}
 	if (strcmp(sub, "rm") == 0) {
 		if (argc < 2) {
-			fprintf(stderr, "usage: cixctl hostauth-permissions rm GROUP\n");
+			fprintf(stderr, "usage: cixctl hostauth permission rm GROUP\n");
 			return 2;
 		}
 		snprintf(path, sizeof(path), CIX_API_deleteHostauthGroupPermissions, argv[1]);
@@ -10868,7 +10873,7 @@ static int cmd_hostauth_permissions(const struct cix_client *c, int json_mode, i
 		}
 		return emit(&r, json_mode, fmt_removed);
 	}
-	fprintf(stderr, "cixctl: unknown hostauth-permissions subcommand '%s'\n", sub);
+	fprintf(stderr, "cixctl: unknown hostauth permission subcommand '%s'\n", sub);
 	return 2;
 }
 
@@ -12194,7 +12199,7 @@ static int cmd_network_set_pool(const struct cix_client *c, int json_mode, int a
 /*
  * cixctl pkg buildenv ls | rm NAME (ADR-0221 / issue #112)
  *
- * Reported apart from `pkg cache-status` deliberately: pruning the
+ * Reported apart from `pkg cache status` deliberately: pruning the
  * cache makes a build slower, reclaiming an environment makes a build
  * recompose one. Those look identical in a size figure and are not the
  * same thing.
@@ -13677,7 +13682,7 @@ static int cmd_diskrole_create(const struct cix_client *c, int json_mode, int ar
 	}
 	if (disk_name == NULL || role == NULL) {
 		fprintf(stderr,
-		        "usage: cixctl storage-role create --disk=NAME --role=volume-storage|backup|rebuildable-storage|log-storage|swap|data-storage\n");
+		        "usage: cixctl storage role create --disk=NAME --role=volume-storage|backup|rebuildable-storage|log-storage|swap|data-storage\n");
 		return 2;
 	}
 
@@ -13733,9 +13738,9 @@ static int cmd_diskrole(const struct cix_client *c, int json_mode, int argc, cha
 	const char *sub;
 
 	if (argc < 1) {
-		fprintf(stderr, "usage: cixctl storage-role create --disk=NAME --role=volume-storage|backup|rebuildable-storage|log-storage|swap|data-storage\n"
-		                "       cixctl storage-role ls\n"
-		                "       cixctl storage-role rm NAME\n");
+		fprintf(stderr, "usage: cixctl storage role create --disk=NAME --role=volume-storage|backup|rebuildable-storage|log-storage|swap|data-storage\n"
+		                "       cixctl storage role ls\n"
+		                "       cixctl storage role rm NAME\n");
 		return 2;
 	}
 	sub = argv[0];
@@ -14261,7 +14266,7 @@ static void fmt_dns_provision(const struct cix_response *r)
 }
 
 /*
- * boot-next: arm/read/disarm systemd-boot's one-shot entry (#154).
+ * boot next: arm/read/disarm systemd-boot's one-shot entry (#154).
  *
  * One-shot rather than repointing the loader default, because
  * `default` is sticky: forcing a slot that way means the NEXT update,
@@ -14308,7 +14313,7 @@ static int cmd_boot_next(const struct cix_client *c, int json_mode, int argc, ch
 		return emit(&r, json_mode, NULL);
 	}
 	if (strcmp(argv[0], "a") != 0 && strcmp(argv[0], "b") != 0) {
-		fprintf(stderr, "usage: cixctl boot-next [a|b|clear]\n");
+		fprintf(stderr, "usage: cixctl boot next [a|b|clear]\n");
 		return 2;
 	}
 	snprintf(body, sizeof(body), "{\"slot\":\"%s\"}", argv[0]);
@@ -14320,11 +14325,11 @@ static int cmd_boot_next(const struct cix_client *c, int json_mode, int argc, ch
 }
 
 /*
- * boot-manager: report or replace \EFI\BOOT\BOOTX64.EFI (#469).
+ * boot manager: report or replace \EFI\BOOT\BOOTX64.EFI (#469).
  *
  * Unlike update's root/kernel pair, there is no A/B fallback for this
  * one file -- both slots share it -- so a set here does not reboot, the
- * same way update's own does not: check `boot-manager` again to see
+ * same way update's own does not: check `boot manager` again to see
  * what is now installed, then `reboot` separately once satisfied.
  */
 static void fmt_boot_manager(const struct json_value *v)
@@ -14362,7 +14367,7 @@ static int cmd_boot_manager(const struct cix_client *c, int json_mode, int argc,
 		else if (strncmp(argv[i], "--sha256=", 9) == 0)
 			sha256 = argv[i] + 9;
 		else {
-			fprintf(stderr, "usage: cixctl boot-manager [--path=FILE | --url=URL "
+			fprintf(stderr, "usage: cixctl boot manager [--path=FILE | --url=URL "
 			                "--sha256=HEX]\n");
 			return 2;
 		}
@@ -14753,7 +14758,7 @@ static int cmd_ldap_group_update(const struct cix_client *c, int json_mode, int 
 	}
 	if (new_name != NULL) {
 		/* ADR-0147: renames the group -- if it's currently an admin
-		 * group (hostauth-config's own admin_groups), the daemon side
+		 * group (hostauth config's own admin_groups), the daemon side
 		 * keeps that list pointed at the new name automatically, so a
 		 * rename can never silently drop a group out of write-gating. */
 		jw_key(&w, "name");
@@ -15230,7 +15235,7 @@ static int cmd_ldap_config_set(const struct cix_client *c, int json_mode, int ar
 	 * before the next is touched, so a healthy replica is always
 	 * serving. Composed from the stop/start endpoints rather than a new
 	 * one -- the capability already exists over REST, and this is the
-	 * client sequencing it, the same way `hostauth-config set` composes
+	 * client sequencing it, the same way `hostauth config set` composes
 	 * a GET and a PUT.
 	 */
 	if (restart_servers && r.status == 200) {
@@ -16619,13 +16624,13 @@ static int cmd_pkg_cache_config_set(const struct cix_client *c, int json_mode, i
 		else if (strncmp(argv[i], "--source-max-bytes=", 19) == 0)
 			source_max_bytes = strtol(argv[i] + 19, NULL, 10); /* ADR-0382 */
 		else {
-			fprintf(stderr, "cixctl: unknown pkg cache-config set option '%s'\n", argv[i]);
+			fprintf(stderr, "cixctl: unknown pkg cache config set option '%s'\n", argv[i]);
 			return 2;
 		}
 	}
 	if ((max_bytes <= 0 && source_max_bytes <= 0) || max_bytes == 0 || source_max_bytes == 0) {
 		fprintf(stderr,
-		        "usage: cixctl pkg cache-config set [--max-bytes=N] [--source-max-bytes=N]\n");
+		        "usage: cixctl pkg cache config set [--max-bytes=N] [--source-max-bytes=N]\n");
 		return 2;
 	}
 
@@ -16648,8 +16653,8 @@ static int cmd_pkg_cache_config(const struct cix_client *c, int json_mode, int a
 	const char *sub;
 
 	if (argc < 1) {
-		fprintf(stderr, "usage: cixctl pkg cache-config show\n"
-		                "       cixctl pkg cache-config set [--max-bytes=N] [--source-max-bytes=N]\n");
+		fprintf(stderr, "usage: cixctl pkg cache config show\n"
+		                "       cixctl pkg cache config set [--max-bytes=N] [--source-max-bytes=N]\n");
 		return 2;
 	}
 	sub = argv[0];
@@ -16657,7 +16662,7 @@ static int cmd_pkg_cache_config(const struct cix_client *c, int json_mode, int a
 		return cmd_pkg_cache_config_show(c, json_mode);
 	if (strcmp(sub, "set") == 0)
 		return cmd_pkg_cache_config_set(c, json_mode, argc - 1, argv + 1);
-	fprintf(stderr, "cixctl: unknown pkg cache-config subcommand '%s'\n", sub);
+	fprintf(stderr, "cixctl: unknown pkg cache config subcommand '%s'\n", sub);
 	return 2;
 }
 
@@ -17118,8 +17123,8 @@ static int poll_pkg_recipe_commit(const struct cix_client *c, struct cix_respons
 }
 
 /*
- * POSTs a staged recipe commit -- POST /pkg/recipe-commit or
- * /pkg/recipe-revise, which start the same job (ADR-0323) -- and frees
+ * POSTs a staged recipe commit -- POST /pkg/recipes/commit or
+ * /pkg/recipes/revise, which start the same job (ADR-0323) -- and frees
  * w. With wait, follows the job to its end and exits 0 only when the
  * revision was committed and published.
  */
@@ -17886,7 +17891,7 @@ static int cmd_pkg_hostbuild(const struct cix_client *c, int json_mode, int argc
 	}
 }
 
-/* cixctl kmod-build [--version=VERSION]
+/* cixctl kmod build [--version=VERSION]
  * [--symbol=CONFIG_FOO ...] [--upgrade] [--wait]  -- ADR-0159 Phase B:
  * an ordinary `pkg hostbuild kernel` under the hood, reusing
  * poll_hostbuild()/fmt_pkg_line() completely unmodified (this is the
@@ -17921,7 +17926,7 @@ static int cmd_kmod_build(const struct cix_client *c, int json_mode, int argc, c
 		else if (strcmp(argv[i], "--keep-on-failure") == 0)
 			keep_on_failure = 1;
 		else {
-			fprintf(stderr, "cixctl: unknown kmod-build option '%s'\n", argv[i]);
+			fprintf(stderr, "cixctl: unknown kmod build option '%s'\n", argv[i]);
 			return 2;
 		}
 	}
@@ -18102,12 +18107,12 @@ static int cmd_pkg_build_log(const struct cix_client *c, int argc, char **argv)
 		else if (strncmp(argv[i], "--image=", 8) == 0)
 			image = argv[i] + 8;
 		else {
-			fprintf(stderr, "cixctl: unknown pkg build-log option '%s'\n", argv[i]);
+			fprintf(stderr, "cixctl: unknown pkg build log option '%s'\n", argv[i]);
 			return 2;
 		}
 	}
 	if (image != NULL && name == NULL) {
-		fprintf(stderr, "cixctl: pkg build-log --image= needs --name= too\n");
+		fprintf(stderr, "cixctl: pkg build log --image= needs --name= too\n");
 		return 2;
 	}
 	if (name != NULL && !query_token_ok(name)) {
@@ -18166,7 +18171,7 @@ static int cmd_container_edit(const struct cix_client *c, int json_mode, int arg
 
 
 /*
- * Issue #57: the persisted logs, as opposed to `pkg build-log`'s live
+ * Issue #57: the persisted logs, as opposed to `pkg build log`'s live
  * stream. `--last` is the common case by a wide margin -- the build
  * that just failed -- so it is what a bare invocation does.
  */
@@ -18212,7 +18217,7 @@ static int cmd_pkg_build_logs(const struct cix_client *c, int json_mode, int arg
 		else if (strcmp(argv[i], "--last") == 0)
 			want_last = 1;
 		else {
-			fprintf(stderr, "usage: cixctl pkg build-logs [--last | --file=NAME]\n");
+			fprintf(stderr, "usage: cixctl pkg build logs [--last | --file=NAME]\n");
 			return 2;
 		}
 	}
@@ -18523,7 +18528,7 @@ static int cmd_pkg_source_policy(const struct cix_client *c, int json_mode, int 
 		int i;
 
 		if (!is_default && argc < 2) {
-			fprintf(stderr, "usage: cixctl pkg source-policy set NAME [--channel=C] [--depth=D] "
+			fprintf(stderr, "usage: cixctl pkg source policy set NAME [--channel=C] [--depth=D] "
 			                "[--pinned=on|off]\n");
 			return 2;
 		}
@@ -18566,12 +18571,12 @@ static int cmd_pkg_source_policy(const struct cix_client *c, int json_mode, int 
 	}
 
 	fprintf(stderr,
-	        "usage: cixctl pkg source-policy ls\n"
-	        "       cixctl pkg source-policy set-default [--channel=C] [--depth=n-<lines>.<releases>]\n"
-	        "       cixctl pkg source-policy set NAME [--channel=C] [--depth=D] [--pinned=on|off]\n"
+	        "usage: cixctl pkg source policy ls\n"
+	        "       cixctl pkg source policy set-default [--channel=C] [--depth=n-<lines>.<releases>]\n"
+	        "       cixctl pkg source policy set NAME [--channel=C] [--depth=D] [--pinned=on|off]\n"
 	        "               --pinned holds the package where it is (#565); alone, it changes\n"
 	        "               only the hold\n"
-	        "       cixctl pkg source-policy clear NAME\n"
+	        "       cixctl pkg source policy clear NAME\n"
 	        "  channels come from the package's own upstream -- see `cixctl pkg upstreams`\n");
 	return 2;
 }
@@ -19673,11 +19678,11 @@ static int cmd_pkg(const struct cix_client *c, int json_mode, int argc, char **a
 		                "[--wait] [--deploy] [--upgrade] [--keep-on-failure]\n"
 		                "       cixctl pkg resume --name=NAME [--image=IMAGE] [--version=VERSION] "
 		                "[--keep-on-failure]\n"
-		                "       cixctl pkg build-log [--name=NAME [--image=IMAGE]]\n"
-		                "       cixctl pkg build-logs [--last | --file=NAME]\n"
+		                "       cixctl pkg build log [--name=NAME [--image=IMAGE]]\n"
+		                "       cixctl pkg build logs [--last | --file=NAME]\n"
 		                "       cixctl pkg policy ls | set NAME --policy=... | clear NAME\n"
 		                "       cixctl pkg upstreams  -- discovery kinds and their channels\n"
-		                "       cixctl pkg source-catalogue  -- what upstream has that we have no recipe for\n"
+		                "       cixctl pkg source catalogue  -- what upstream has that we have no recipe for\n"
 		                "       cixctl pkg trusted-origins ls | add ORIGIN | rm ORIGIN | set [ORIGIN...]\n"
 		                "               -- origins trusted to authenticate a release by where it comes\n"
 		                "               from (ADR-0323 rung 4); a fresh host trusts none\n"
@@ -19686,7 +19691,7 @@ static int cmd_pkg(const struct cix_client *c, int json_mode, int argc, char **a
 		                "       cixctl pkg upstream-keys ls NAME | add NAME --fingerprint=FPR --file=KEY.asc |\n"
 		                "               rm NAME FPR  -- OpenPGP keys that may authenticate NAME's releases\n"
 		                "               (ADR-0318); added only under their own pinned fingerprint\n"
-		                "       cixctl pkg source-policy ls | set-default | set NAME | clear NAME\n"
+		                "       cixctl pkg source policy ls | set-default | set NAME | clear NAME\n"
 		                "       cixctl pkg ls\n"
 		                "       cixctl pkg rm NAME[@IMAGE]\n"
 		                "       cixctl pkg update-all\n"
@@ -19696,10 +19701,10 @@ static int cmd_pkg(const struct cix_client *c, int json_mode, int argc, char **a
 		                "set NAME | rm NAME | own [ITEM SOURCE]  (ADR-0324; schedule: cixctl schedule)\n"
 		                "       cixctl pkg sync [--wait]\n"
 		                "       cixctl pkg sync-status\n"
-		                "       cixctl pkg cache-config show\n"
-		                "       cixctl pkg cache-config set [--max-bytes=N] [--source-max-bytes=N]\n"
-		                "       cixctl pkg cache-status\n"
-		                "       cixctl pkg cache-clear\n"
+		                "       cixctl pkg cache config show\n"
+		                "       cixctl pkg cache config set [--max-bytes=N] [--source-max-bytes=N]\n"
+		                "       cixctl pkg cache status\n"
+		                "       cixctl pkg cache clear\n"
 		                "       cixctl pkg repository ls | add NAME --url=URL | set NAME | rm NAME\n"
 		                "       cixctl pkg artifact-export NAME [--out=FILE]\n"
 		                "       cixctl pkg artifact-publish NAME  -- publish an already-built\n"
@@ -19719,12 +19724,19 @@ static int cmd_pkg(const struct cix_client *c, int json_mode, int argc, char **a
 		return cmd_pkg_cancel(c, json_mode, argc - 1, argv + 1);
 	if (strcmp(sub, "resume") == 0)
 		return cmd_pkg_resume(c, json_mode, argc - 1, argv + 1);
-	if (strcmp(sub, "build-log") == 0)
-		return cmd_pkg_build_log(c, argc - 1, argv + 1);
+	/* ADR-0418: the build and cache families, one word each. */
+	if (strcmp(sub, "build") == 0 && argc > 1 && strcmp(argv[1], "log") == 0)
+		return cmd_pkg_build_log(c, argc - 2, argv + 2);
+	if (strcmp(sub, "build") == 0 && argc > 1 && strcmp(argv[1], "logs") == 0)
+		return cmd_pkg_build_logs(c, json_mode, argc - 2, argv + 2);
+	if (strcmp(sub, "cache") == 0 && argc > 1 && strcmp(argv[1], "config") == 0)
+		return cmd_pkg_cache_config(c, json_mode, argc - 2, argv + 2);
+	if (strcmp(sub, "cache") == 0 && argc == 2 && strcmp(argv[1], "status") == 0)
+		return cmd_pkg_cache_status(c, json_mode);
+	if (strcmp(sub, "cache") == 0 && argc == 2 && strcmp(argv[1], "clear") == 0)
+		return cmd_pkg_cache_clear(c, json_mode);
 	if (strcmp(sub, "policy") == 0)
 		return cmd_pkg_policy(c, json_mode, argc - 1, argv + 1);
-	if (strcmp(sub, "source-policy") == 0)
-		return cmd_pkg_source_policy(c, json_mode, argc - 1, argv + 1);
 	if (strcmp(sub, "upstreams") == 0)
 		return cmd_pkg_upstreams(c, json_mode, argc - 1, argv + 1);
 	if (strcmp(sub, "upstream-keys") == 0)
@@ -19733,10 +19745,6 @@ static int cmd_pkg(const struct cix_client *c, int json_mode, int argc, char **a
 		return cmd_pkg_bad_versions(c, json_mode, argc - 1, argv + 1);
 	if (strcmp(sub, "trusted-origins") == 0)
 		return cmd_pkg_trusted_origins(c, json_mode, argc - 1, argv + 1);
-	if (strcmp(sub, "source-catalogue") == 0)
-		return cmd_pkg_source_catalogue(c, json_mode, argc - 1, argv + 1);
-	if (strcmp(sub, "build-logs") == 0)
-		return cmd_pkg_build_logs(c, json_mode, argc - 1, argv + 1);
 	if (strcmp(sub, "ls") == 0)
 		return cmd_pkg_ls(c, json_mode);
 	if (strcmp(sub, "queue") == 0)
@@ -19747,6 +19755,12 @@ static int cmd_pkg(const struct cix_client *c, int json_mode, int argc, char **a
 		return cmd_pkg_rm(c, json_mode, argc - 1, argv + 1);
 	if (strcmp(sub, "update-all") == 0)
 		return cmd_pkg_update_all(c, json_mode);
+	/* A source is never called `catalogue` or `policy`: both are
+	 * reserved names beside /pkg/sources/{name} (ADR-0418). */
+	if (strcmp(sub, "source") == 0 && argc > 1 && strcmp(argv[1], "catalogue") == 0)
+		return cmd_pkg_source_catalogue(c, json_mode, argc - 2, argv + 2);
+	if (strcmp(sub, "source") == 0 && argc > 1 && strcmp(argv[1], "policy") == 0)
+		return cmd_pkg_source_policy(c, json_mode, argc - 2, argv + 2);
 	if (strcmp(sub, "source") == 0)
 		return cmd_pkg_source(c, json_mode, argc - 1, argv + 1);
 	if (strcmp(sub, "sync") == 0)
@@ -19757,14 +19771,8 @@ static int cmd_pkg(const struct cix_client *c, int json_mode, int argc, char **a
 		return cmd_pkg_drift(c, json_mode);
 	if (strcmp(sub, "verify") == 0)
 		return cmd_pkg_verify(c, json_mode);
-	if (strcmp(sub, "cache-config") == 0)
-		return cmd_pkg_cache_config(c, json_mode, argc - 1, argv + 1);
 	if (strcmp(sub, "buildenv") == 0)
 		return cmd_pkg_buildenv(c, json_mode, argc - 1, argv + 1);
-	if (strcmp(sub, "cache-status") == 0)
-		return cmd_pkg_cache_status(c, json_mode);
-	if (strcmp(sub, "cache-clear") == 0)
-		return cmd_pkg_cache_clear(c, json_mode);
 	if (strcmp(sub, "artifact-export") == 0)
 		return cmd_pkg_artifact_export(c, json_mode, argc - 1, argv + 1);
 	if (strcmp(sub, "artifact-publish") == 0)
@@ -20873,9 +20881,114 @@ static int cmd_logout(const struct cix_client *c, int json_mode)
  * global flags and the command name itself are stripped by the
  * caller before this is reached).
  */
+/*
+ * ADR-0418: a family is one name. Each of these commands moved under its
+ * family's word in the release that moved the API's paths the same way
+ * (0.2.57-769). An old command is refused with the new one named, exit
+ * 2, and never runs: ADR-0418 keeps no aliases. This table is also the
+ * cli-reference guide's table.
+ */
+static const struct cli_renamed {
+	const char *old_words; /* the command as typed before the move */
+	const char *new_words;
+} CLI_RENAMED[] = {
+	{ "hostauth-config", "hostauth config" },
+	{ "hostauth-sessions", "hostauth session" },
+	{ "hostauth-permissions", "hostauth permission" },
+	{ "boot-next", "boot next" },
+	{ "boot-manager", "boot manager" },
+	{ "boot-console", "boot console" },
+	{ "backup-config", "backup config" },
+	{ "kmod-config", "kmod config" },
+	{ "kmod-policy", "kmod policy" },
+	{ "kmod-scan", "kmod scan" },
+	{ "kmod-build", "kmod build" },
+	{ "storage-role", "storage role" },
+	{ "storage data-dir", "storage data dir" },
+	{ "storage format-status", "storage format status" },
+	{ "storage partition-table", "storage partition table" },
+	{ "storage add-partition", "storage partition add" },
+	{ "storage grow-partition", "storage partition grow" },
+	{ "storage rm-partition", "storage partition rm" },
+	{ "storage logs migrate-status", "storage logs migrate status" },
+	{ "storage rebuildable migrate-status", "storage rebuildable migrate status" },
+	{ "pkg build-log", "pkg build log" },
+	{ "pkg build-logs", "pkg build logs" },
+	{ "pkg cache-config", "pkg cache config" },
+	{ "pkg cache-status", "pkg cache status" },
+	{ "pkg cache-clear", "pkg cache clear" },
+	{ "pkg source-catalogue", "pkg source catalogue" },
+	{ "pkg source-policy", "pkg source policy" },
+};
+
+/* The renamed command `cmd argv...` begins with, or NULL. */
+static const struct cli_renamed *cli_renamed_find(const char *cmd, int argc, char **argv)
+{
+	size_t k;
+
+	for (k = 0; k < sizeof(CLI_RENAMED) / sizeof(CLI_RENAMED[0]); k++) {
+		char words[96], *w, *save = NULL;
+		int i = -1;
+
+		snprintf(words, sizeof(words), "%s", CLI_RENAMED[k].old_words);
+		for (w = strtok_r(words, " ", &save); w != NULL; w = strtok_r(NULL, " ", &save), i++) {
+			const char *typed = i < 0 ? cmd : (i < argc ? argv[i] : NULL);
+
+			if (typed == NULL || strcmp(typed, w) != 0)
+				break;
+		}
+		if (w == NULL)
+			return &CLI_RENAMED[k];
+	}
+	return NULL;
+}
+
+/* `boot`: the boot status, and the boot family's commands (ADR-0418). */
+static int cmd_boot_group(const struct cix_client *c, int json_mode, int argc, char **argv)
+{
+	/* `boot next show` / `boot manager show`: what the bare form shows. */
+	int show = argc == 2 && strcmp(argv[1], "show") == 0;
+
+	if (argc == 0 || (argc == 1 && strcmp(argv[0], "show") == 0))
+		return cmd_boot(c, json_mode);
+	if (strcmp(argv[0], "next") == 0)
+		return cmd_boot_next(c, json_mode, show ? 0 : argc - 1, argv + 1);
+	if (strcmp(argv[0], "manager") == 0)
+		return cmd_boot_manager(c, json_mode, show ? 0 : argc - 1, argv + 1);
+	if (strcmp(argv[0], "console") == 0)
+		return cmd_boot_console(c, json_mode, argc - 1, argv + 1);
+	fprintf(stderr, "usage: cixctl boot [show]\n"
+	                "       cixctl boot next [show|a|b|clear]\n"
+	                "       cixctl boot manager [show|--path=FILE|--url=URL ...]\n"
+	                "       cixctl boot console [show|set ...]\n");
+	return 2;
+}
+
+/* `hostauth`: the host-auth family (ADR-0418). */
+static int cmd_hostauth_group(const struct cix_client *c, int json_mode, int argc, char **argv)
+{
+	if (argc > 0 && strcmp(argv[0], "config") == 0)
+		return cmd_hostauth_config(c, json_mode, argc - 1, argv + 1);
+	if (argc > 0 && strcmp(argv[0], "session") == 0)
+		return cmd_hostauth_sessions(c, json_mode, argc - 1, argv + 1);
+	if (argc > 0 && strcmp(argv[0], "permission") == 0)
+		return cmd_hostauth_permissions(c, json_mode, argc - 1, argv + 1);
+	fprintf(stderr, "usage: cixctl hostauth config [show|set ...]\n"
+	                "       cixctl hostauth session ls|revoke USER\n"
+	                "       cixctl hostauth permission ls|vocabulary|set GROUP PERMISSION...|rm GROUP\n");
+	return 2;
+}
+
 static int dispatch_command(const struct cix_client *client, int json_mode, const char *cmd,
                              int argc, char **argv)
 {
+	const struct cli_renamed *renamed = cli_renamed_find(cmd, argc, argv);
+
+	if (renamed != NULL) {
+		fprintf(stderr, "cixctl: '%s' is now '%s' (ADR-0418)\n", renamed->old_words,
+		        renamed->new_words);
+		return 2;
+	}
 	if (strcmp(cmd, "health") == 0)
 		return cmd_health(client, json_mode);
 	if (strcmp(cmd, "login") == 0)
@@ -20883,19 +20996,20 @@ static int dispatch_command(const struct cix_client *client, int json_mode, cons
 	if (strcmp(cmd, "logout") == 0)
 		return cmd_logout(client, json_mode);
 	if (strcmp(cmd, "boot") == 0)
-		return cmd_boot(client, json_mode);
+		return cmd_boot_group(client, json_mode, argc, argv);
+	if (strcmp(cmd, "hostauth") == 0)
+		return cmd_hostauth_group(client, json_mode, argc, argv);
 	if (strcmp(cmd, "shutdown") == 0)
 		return cmd_shutdown(client, json_mode);
 	if (strcmp(cmd, "reboot") == 0)
 		return cmd_reboot(client, json_mode);
 	if (strcmp(cmd, "update") == 0)
 		return cmd_update(client, json_mode, argc, argv);
-	if (strcmp(cmd, "boot-next") == 0)
-		return cmd_boot_next(client, json_mode, argc, argv);
-	if (strcmp(cmd, "boot-manager") == 0)
-		return cmd_boot_manager(client, json_mode, argc, argv);
-	if (strcmp(cmd, "backup") == 0)
+	if (strcmp(cmd, "backup") == 0) {
+		if (argc > 0 && strcmp(argv[0], "config") == 0)
+			return cmd_backup_config(client, json_mode, argc - 1, argv + 1);
 		return cmd_backup(client, json_mode, argc, argv);
+	}
 	if (strcmp(cmd, "restore") == 0)
 		return cmd_restore(client, json_mode, argc, argv);
 	if (strcmp(cmd, "site") == 0)
@@ -20904,8 +21018,6 @@ static int dispatch_command(const struct cix_client *client, int json_mode, cons
 		return cmd_daemon_config(client, json_mode, argc, argv);
 	if (strcmp(cmd, "management-address") == 0)
 		return cmd_management_address(client, json_mode, argc, argv);
-	if (strcmp(cmd, "backup-config") == 0)
-		return cmd_backup_config(client, json_mode, argc, argv);
 	if (strcmp(cmd, "rolling-config") == 0)
 		return cmd_rolling_config(client, json_mode, argc, argv);
 	if (strcmp(cmd, "pkg-build-config") == 0)
@@ -20918,20 +21030,12 @@ static int dispatch_command(const struct cix_client *client, int json_mode, cons
 		return cmd_kernel_policy(client, json_mode, argc, argv);
 	if (strcmp(cmd, "esp") == 0)
 		return cmd_esp(client, json_mode, argc, argv);
-	if (strcmp(cmd, "boot-console") == 0)
-		return cmd_boot_console(client, json_mode, argc, argv);
 	if (strcmp(cmd, "stalls") == 0)
 		return cmd_stalls(client, json_mode);
 	if (strcmp(cmd, "events") == 0)
 		return cmd_events(client, json_mode, argc, argv);
 	if (strcmp(cmd, "assembly") == 0)
 		return cmd_assembly(client, json_mode, argc, argv);
-	if (strcmp(cmd, "hostauth-config") == 0)
-		return cmd_hostauth_config(client, json_mode, argc, argv);
-	if (strcmp(cmd, "hostauth-sessions") == 0)
-		return cmd_hostauth_sessions(client, json_mode, argc, argv);
-	if (strcmp(cmd, "hostauth-permissions") == 0)
-		return cmd_hostauth_permissions(client, json_mode, argc, argv);
 	if (strcmp(cmd, "app-password") == 0)
 		return cmd_app_password(client, json_mode, argc, argv);
 	if (strcmp(cmd, "iso") == 0)
@@ -20947,12 +21051,12 @@ static int dispatch_command(const struct cix_client *client, int json_mode, cons
 	 */
 	if (strcmp(cmd, "storage") == 0) {
 		if (argc > 0 && (strcmp(argv[0], "logs") == 0 || strcmp(argv[0], "rebuildable") == 0 ||
-		                 strcmp(argv[0], "data") == 0 || strcmp(argv[0], "data-dir") == 0))
+		                 strcmp(argv[0], "data") == 0))
 			return cmd_storage(client, json_mode, argc, argv);
+		if (argc > 0 && strcmp(argv[0], "role") == 0)
+			return cmd_diskrole(client, json_mode, argc - 1, argv + 1);
 		return cmd_disks(client, json_mode, argc, argv);
 	}
-	if (strcmp(cmd, "storage-role") == 0)
-		return cmd_diskrole(client, json_mode, argc, argv);
 	if (strcmp(cmd, "logs") == 0)
 		return cmd_logs_top(client, json_mode, argc, argv);
 	if (strcmp(cmd, "dhcp") == 0)
@@ -21005,20 +21109,23 @@ static int dispatch_command(const struct cix_client *client, int json_mode, cons
 		return cmd_signing_keys(client, json_mode, argc, argv);
 	if (strcmp(cmd, "sysctl") == 0)
 		return cmd_sysctl(client, json_mode, argc, argv);
-	if (strcmp(cmd, "kmod") == 0)
+	if (strcmp(cmd, "kmod") == 0) {
+		/* ADR-0418: the kernel-module family. A module named after one
+		 * of these words is a reserved name, so none can collide. */
+		if (argc > 0 && strcmp(argv[0], "config") == 0)
+			return cmd_kmodconfig(client, json_mode, argc - 1, argv + 1);
+		if (argc > 0 && strcmp(argv[0], "policy") == 0)
+			return cmd_kmodpolicy(client, json_mode, argc - 1, argv + 1);
+		if (argc > 0 && strcmp(argv[0], "scan") == 0)
+			return cmd_kmodscan(client, json_mode, argc - 1, argv + 1);
+		if (argc > 0 && strcmp(argv[0], "build") == 0)
+			return cmd_kmod_build(client, json_mode, argc - 1, argv + 1);
 		return cmd_kmod(client, json_mode, argc, argv);
-	if (strcmp(cmd, "kmod-config") == 0)
-		return cmd_kmodconfig(client, json_mode, argc, argv);
+	}
 	if (strcmp(cmd, "modeswitch-policy") == 0)
 		return cmd_modeswitch_policy(client, json_mode, argc, argv);
-	if (strcmp(cmd, "kmod-policy") == 0)
-		return cmd_kmodpolicy(client, json_mode, argc, argv);
 	if (strcmp(cmd, "trust-anchors") == 0)
 		return cmd_trust_anchors(client, json_mode, argc, argv);
-	if (strcmp(cmd, "kmod-scan") == 0)
-		return cmd_kmodscan(client, json_mode, argc, argv);
-	if (strcmp(cmd, "kmod-build") == 0)
-		return cmd_kmod_build(client, json_mode, argc, argv);
 	if (strcmp(cmd, "ntp") == 0)
 		return cmd_ntp(client, json_mode, argc, argv);
 	if (strcmp(cmd, "syslog") == 0)

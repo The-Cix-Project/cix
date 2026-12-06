@@ -42,12 +42,12 @@ Direct, live tuning of the host's own `/proc/sys` — no key allowlist (fully op
 ```sh
 cixctl kmod ls
 cixctl kmod show e1000e
-cixctl kmod-config set e1000e --autoload
+cixctl kmod config set e1000e --autoload
 cixctl kmod load e1000e
 cixctl kmod unload e1000e
 ```
 
-Wraps real `modprobe`/`modinfo` (ADR-0159 Phase A) -- `kmod ls` reads the kernel's own live `/proc/modules`; `kmod show NAME` is real `modinfo` output (description, module parameters, dependencies, in-tree vs. out-of-tree) for a module that's built and available, whether or not it's currently loaded. `kmod load NAME [--option=KEY=VALUE ...]` is real `modprobe`, with real dependency resolution -- omit `--option=` and it falls back to that module's own persisted `kmod-config` default, if one exists. `kmod-config set NAME --autoload` marks a module for automatic reload on every future boot (its own small, REST-managed list -- distinct from this platform's separate, fixed hardware-detection module list, which needs no configuration at all); `kmod-config set NAME --option=KEY=VALUE` sets the persisted default options a bare `kmod load NAME` falls back to. Building an *additional* module not already present in this platform's own curated kernel build -- rather than just loading one that's already there -- goes through the kernel rebuild + A/B cutover path in [`kernel-build-and-ab-updates.md`](kernel-build-and-ab-updates.md), not this command.
+Wraps real `modprobe`/`modinfo` (ADR-0159 Phase A) -- `kmod ls` reads the kernel's own live `/proc/modules`; `kmod show NAME` is real `modinfo` output (description, module parameters, dependencies, in-tree vs. out-of-tree) for a module that's built and available, whether or not it's currently loaded. `kmod load NAME [--option=KEY=VALUE ...]` is real `modprobe`, with real dependency resolution -- omit `--option=` and it falls back to that module's own persisted `kmod config` default, if one exists. `kmod config set NAME --autoload` marks a module for automatic reload on every future boot (its own small, REST-managed list -- distinct from this platform's separate, fixed hardware-detection module list, which needs no configuration at all); `kmod config set NAME --option=KEY=VALUE` sets the persisted default options a bare `kmod load NAME` falls back to. Building an *additional* module not already present in this platform's own curated kernel build -- rather than just loading one that's already there -- goes through the kernel rebuild + A/B cutover path in [`kernel-build-and-ab-updates.md`](kernel-build-and-ab-updates.md), not this command.
 
 `kmod unload NAME` is real `modprobe -r` -- reverse-dependency-aware, not a bare `rmmod` that would leave now-unused dependencies loaded. **It needs a kernel built with `CONFIG_MODULE_UNLOAD`** (kernel 7.2.3-9 and later, issue #353): without it `delete_module(2)` is not compiled in, and every unload fails with `Function not implemented` no matter how idle the module is. If you see that, the kernel is the answer, not the module.
 
@@ -60,19 +60,19 @@ Which drivers are modules at all is a deliberate split (#347): a driver for a *p
 ### Drivers load by themselves, and one policy decides every load
 
 ```sh
-cixctl kmod-policy
-cixctl kmod-policy set --blacklist=floppy,pcspkr
-cixctl kmod-scan
-cixctl kmod-scan run
+cixctl kmod policy
+cixctl kmod policy set --blacklist=floppy,pcspkr
+cixctl kmod scan
+cixctl kmod scan run
 ```
 
-A device gets its driver when it appears ([ADR-0348](../adr/0348-a-device-gets-its-driver-and-one-policy-decides-every-module-load.md)). At start, before the API serves anything, the daemon sweeps `/sys/devices` and loads the driver for each device present, with that module's `kmod-config` options, after the boot NIC drivers and before `kmod-config` autoload and container autostart. After that, a device plugged in gets its driver as it arrives. `kmod-scan` shows what the last sweep met and what it did, unclaimed devices and modules already loaded included; `kmod-scan run` sweeps again now and prints the result. Loads, refusals and failures, the sweep's and a plug's, are in the log, once each.
+A device gets its driver when it appears ([ADR-0348](../adr/0348-a-device-gets-its-driver-and-one-policy-decides-every-module-load.md)). At start, before the API serves anything, the daemon sweeps `/sys/devices` and loads the driver for each device present, with that module's `kmod config` options, after the boot NIC drivers and before `kmod config` autoload and container autostart. After that, a device plugged in gets its driver as it arrives. `kmod scan` shows what the last sweep met and what it did, unclaimed devices and modules already loaded included; `kmod scan run` sweeps again now and prints the result. Loads, refusals and failures, the sweep's and a plug's, are in the log, once each.
 
 After start, `modprobe` never runs on the daemon's event loop: every load and unload, `kmod load` and `kmod unload` included, waits its turn in one queue, one `modprobe` at a time, so a slow driver does not stop the API answering.
 
-Every load asks `kmod-policy` first, whoever asks. **A blacklisted module never loads**: not from `kmod load` (refused with the reason, also when the name given is an alias for it), not from `kmod-config` autoload, not from a sweep or a plug, and not as a dependency of another module. **The allowlist**, when not empty, restricts only the automatic loads, since naming a module yourself is allowing it. Blacklisting a module does not unload it: `kmod ls` marks a loaded, blacklisted module, the log says so once, and `kmod unload NAME` removes it when you choose. `--autoload` chooses the automatic loads: `both` (the default), `coldplug` (the sweep at start only), `hotplug` (a plug only) or `off`.
+Every load asks `kmod policy` first, whoever asks. **A blacklisted module never loads**: not from `kmod load` (refused with the reason, also when the name given is an alias for it), not from `kmod config` autoload, not from a sweep or a plug, and not as a dependency of another module. **The allowlist**, when not empty, restricts only the automatic loads, since naming a module yourself is allowing it. Blacklisting a module does not unload it: `kmod ls` marks a loaded, blacklisted module, the log says so once, and `kmod unload NAME` removes it when you choose. `--autoload` chooses the automatic loads: `both` (the default), `coldplug` (the sweep at start only), `hotplug` (a plug only) or `off`.
 
-The kernel's own route for loading a module by name (`request_module()`) loads nothing on a Cix host, and that is kept, so every module that loads is one this policy decided. A module that matches no device, such as a filesystem type, is a `kmod-config` autoload entry.
+The kernel's own route for loading a module by name (`request_module()`) loads nothing on a Cix host, and that is kept, so every module that loads is one this policy decided. A module that matches no device, such as a filesystem type, is a `kmod config` autoload entry.
 
 ## Device hotplug
 
@@ -121,13 +121,13 @@ Restoring does not take effect immediately or reboot for you — a typical disas
 **Automatic snapshots** write the same bundle to a disk carrying the `backup` role:
 
 ```sh
-cixctl backup-config set --disk=sdb --enable
-cixctl backup-config status          # the most recent attempt
-cixctl backup-config snapshot-now    # write one now
+cixctl backup config set --disk=sdb --enable
+cixctl backup config status          # the most recent attempt
+cixctl backup config snapshot-now    # write one now
 cixctl schedule ls                   # when they run
 ```
 
-When snapshots run is a schedule like every other timed job on the host (`cixctl schedule`, [ADR-0257](../adr/0257-one-scheduler-structured-schedules.md)); `backup-config` only chooses the disk and turns them on. See [`storage.md`](storage.md#3-the-roles-you-assign) for the `backup` role.
+When snapshots run is a schedule like every other timed job on the host (`cixctl schedule`, [ADR-0257](../adr/0257-one-scheduler-structured-schedules.md)); `backup config` only chooses the disk and turns them on. See [`storage.md`](storage.md#3-the-roles-you-assign) for the `backup` role.
 
 ## Disk management
 
@@ -138,9 +138,9 @@ Everything else about storage — the five disk roles and what each is for, when
 The two-step shape is worth knowing here, because it is what stops an accident:
 
 ```sh
-cixctl storage-role create --disk=sdb --role=volume-storage   # metadata only, reversible
+cixctl storage role create --disk=sdb --role=volume-storage   # metadata only, reversible
 cixctl storage format sdb                                        # destructive, needs a role first
-cixctl storage format-status sdb                                 # async: none/running/ready/failed
+cixctl storage format status sdb                                 # async: none/running/ready/failed
 ```
 
 A disk is used in exactly one of two mutually-exclusive modes: role assigned directly to the whole disk, or partitioned with roles assigned to the individual partitions instead — `partition-table`/`add-partition` both refuse to touch a whole disk that already has a role of its own.

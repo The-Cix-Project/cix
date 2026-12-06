@@ -91,7 +91,7 @@ paths:
                       False when the data partition could not be mounted at boot,
                       so the data directory is a tmpfs and everything placed there
                       (logs, volumes with no disk, swap) is lost at the next reboot.
-                      `GET /v1/system/data-dir` gives the reason. `status` stays
+                      `GET /v1/system/data/dir` gives the reason. `status` stays
                       "ok", as for `auth_gating_active` (ADR-0364).
 
   /config:
@@ -274,7 +274,7 @@ paths:
         `components.securitySchemes.bearerAuth` below). Verifies
         username/password against this platform's own LDAP user store
         -- a live LDAP bind against a configured `glauth` server first
-        when `PUT /system/hostauth-config`'s own `ldap_enabled` is set
+        when `PUT /system/hostauth/config`'s own `ldap_enabled` is set
         (falling back to the local bcrypt record if every configured
         server is unreachable), or the local check alone when LDAP is
         disabled. The check runs off the daemon's event loop (ADR-0340),
@@ -770,7 +770,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
-  /system/hostauth-config:
+  /system/hostauth/config:
     get:
       summary: Current host-authentication configuration (ADR-0144)
       operationId: getHostauthConfig
@@ -985,7 +985,7 @@ paths:
         vocabulary it draws from -- the spec's own x-cix-permissions. A user
         holds the union of the permissions of every group they are in,
         primary and secondary; there is no deny. `admin_groups` in
-        `GET /v1/system/hostauth-config` is derived from this: the groups
+        `GET /v1/system/hostauth/config` is derived from this: the groups
         holding every permission. Nothing enforces the mapping yet (#541);
         until then authorisation is still the admin-group rule, which this
         mapping now drives.
@@ -1144,6 +1144,7 @@ paths:
         idempotent posture POST /logout already has for an unknown
         token).
       operationId: revokeHostauthSessions
+      x-cix-cli: "hostauth session revoke"
       x-cix-invalidates: [listHostauthSessions, getWhoami]
       x-cix-permission: identity:write
       x-cix-mcp: tool
@@ -1760,6 +1761,7 @@ paths:
         POST /pki/certs, POST /pki/reset) -- an earlier version of this
         summary said otherwise.
       operationId: getSystemBackup
+      x-cix-cli: "backup"
       x-cix-read: derived
       x-cix-permission: system:read
       x-cix-mcp: tool
@@ -1873,7 +1875,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
-  /system/backup-config:
+  /system/backup/config:
     get:
       summary: Automatic backup-snapshot configuration (ADR-0141 Phase 5)
       description: >
@@ -1941,7 +1943,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
-  /system/backup-config/status:
+  /system/backup/config/status:
     get:
       summary: Outcome of the most recent backup-snapshot attempt (manual or automatic)
       description: >
@@ -1952,6 +1954,7 @@ paths:
         not an in-flight job the way disk format/storage migration
         status does.
       operationId: getBackupConfigStatus
+      x-cix-cli: "backup config status"
       x-cix-read: state
       x-cix-permission: system:read
       x-cix-mcp: tool
@@ -1963,7 +1966,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/BackupSnapshotStatus"
-  /system/backup-config/snapshot-now:
+  /system/backup/config/snapshot-now:
     post:
       summary: Writes a backup snapshot to the configured disk right now, regardless of schedule
       description: >
@@ -3470,6 +3473,7 @@ paths:
         sweeps, one `modprobe` at a time (ADR-0348), and the request
         waits its turn.
       operationId: postKmodLoad
+      x-cix-cli: "kmod load"
       x-cix-invalidates: [listKmod]
       x-cix-permission: config:write
       x-cix-mcp: tool
@@ -3586,6 +3590,7 @@ paths:
         loaded. It runs in the module queue, off the event loop, like a
         load (ADR-0348).
       operationId: deleteKmod
+      x-cix-cli: "kmod unload"
       x-cix-invalidates: [listKmod]
       x-cix-permission: config:write
       x-cix-mcp: tool
@@ -3634,7 +3639,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
-  /system/kmod-config:
+  /system/kmod/config:
     get:
       summary: Every module with a persisted default_options/autoload config (ADR-0159)
       operationId: listKmodConfig
@@ -3655,7 +3660,7 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/KmodConfigEntry"
-  /system/kmod-config/{name}:
+  /system/kmod/config/{name}:
     put:
       summary: Set a module's persisted default_options and/or autoload flag (ADR-0159)
       description: >
@@ -3808,7 +3813,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
-  /system/kmod-policy:
+  /system/kmod/policy:
     get:
       summary: The policy every module load is decided by (ADR-0348)
       description: >
@@ -3889,7 +3894,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
-  /system/kmod-scan:
+  /system/kmod/scan:
     get:
       summary: The last sweep's report (ADR-0348)
       description: >
@@ -3930,6 +3935,7 @@ paths:
         it runs whatever autoload says; the blacklist and the allowlist
         apply to its loads as to any sweep's.
       operationId: runKmodScan
+      x-cix-cli: "kmod scan run"
       x-cix-invalidates: [getKmodScan]
       x-cix-permission: config:write
       x-cix-mcp: tool
@@ -3953,7 +3959,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
-  /system/kmod-build:
+  /system/kmod/build:
     post:
       summary: Build a kernel with extra in-tree modules (ADR-0159 Phase B)
       description: >
@@ -4018,7 +4024,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
-  /system/log-storage:
+  /system/logs/storage:
     get:
       summary: Which disk (if any) is the active placement for Cix's own consolidated log store (ADR-0141 Phase 3)
       description: >
@@ -4031,6 +4037,7 @@ paths:
         the per-request audit trail, and every container's stdout/
         stderr) -- never state, never rebuildable content.
       operationId: getLogStorage
+      x-cix-cli: "storage logs show"
       x-cix-read: state
       x-cix-permission: storage:read
       x-cix-mcp: tool
@@ -4042,7 +4049,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/StoragePlacement"
-  /system/log-storage/migrate:
+  /system/logs/storage/migrate:
     get:
       summary: Status of the most recent (or currently running) log-storage migration job
       description: >
@@ -4051,6 +4058,7 @@ paths:
         (independent of any concurrent state-storage migration, each
         kind has its own job slot).
       operationId: getLogStorageMigrateStatus
+      x-cix-cli: "storage logs migrate status"
       x-cix-read: state
       x-cix-permission: storage:read
       x-cix-mcp: tool
@@ -4076,6 +4084,7 @@ paths:
         re-opened against the new location as part of the repoint, not
         left silently writing to the old disk.
       operationId: migrateLogStorage
+      x-cix-cli: "storage logs migrate"
       x-cix-invalidates: [getLogStorage, getLogStorageMigrateStatus]
       x-cix-permission: storage:write
       x-cix-mcp: tool
@@ -4126,12 +4135,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
-  /system/data-storage:
+  /system/data/storage:
     get:
       summary: Which disk (if any) the daemon's data directory is placed on (ADR-0364)
       description: >
         Same shape and singleton-placement model as GET
-        /system/log-storage. `disk: null` means the default: the
+        /system/logs/storage. `disk: null` means the default: the
         data directory is the cix-containers partition. A non-null
         disk carries the `data-storage` role and is named internally
         by its filesystem UUID; boot mounts it as the data directory
@@ -4139,6 +4148,7 @@ paths:
         next start. `degraded` is true when that disk was absent at
         boot and the daemon mounted cix-containers instead.
       operationId: getDataStorage
+      x-cix-cli: "storage data show"
       x-cix-read: state
       x-cix-permission: storage:read
       x-cix-mcp: tool
@@ -4150,7 +4160,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/StoragePlacement"
-  /system/data-storage/migrate:
+  /system/data/storage/migrate:
     post:
       summary: Move the data directory at the next boot (ADR-0364)
       description: >
@@ -4162,13 +4172,14 @@ paths:
         placement), and mounts the target as the data directory. The
         source is never written, and a move that fails leaves the data
         directory where it was; either way the outcome is reported as
-        `last_move` on GET /system/data-storage. Asking for the current
+        `last_move` on GET /system/data/storage. Asking for the current
         placement drops a pending move (200). The boot carries only the
         log store, so rebuildable storage, every volume and an enabled
         swap file must already be on disks of their own (409 names
         which). The target must be btrfs, and it is named by its
         filesystem UUID, so a later kernel rename does not lose it.
       operationId: migrateDataStorage
+      x-cix-cli: "storage data migrate"
       x-cix-invalidates: [getDataStorage]
       x-cix-permission: storage:write
       x-cix-mcp: tool
@@ -4229,6 +4240,7 @@ paths:
         if lost -- container images, installed packages, build
         artifacts, staged ISOs -- never state, never logs.
       operationId: getRebuildableStorage
+      x-cix-cli: "storage rebuildable show"
       x-cix-read: state
       x-cix-permission: storage:read
       x-cix-mcp: tool
@@ -4248,6 +4260,7 @@ paths:
         independent job slot, alongside any concurrent state-storage or
         log-storage migration.
       operationId: getRebuildableStorageMigrateStatus
+      x-cix-cli: "storage rebuildable migrate status"
       x-cix-read: state
       x-cix-permission: storage:read
       x-cix-mcp: tool
@@ -4281,6 +4294,7 @@ paths:
         new location, which loses what it wrote outside its volumes --
         the same thing a move of its image pin does.
       operationId: migrateRebuildableStorage
+      x-cix-cli: "storage rebuildable migrate"
       x-cix-invalidates: [getRebuildableStorage, getRebuildableStorageMigrateStatus]
       x-cix-permission: storage:write
       x-cix-mcp: tool
@@ -5264,7 +5278,7 @@ paths:
                   nullable: true
                   description: >
                     Issue #28. Places the swap file on a real disk carrying
-                    the "swap" storage role (POST /storage-roles first) instead of
+                    the "swap" storage role (POST /storage/roles first) instead of
                     the default OS-disk location -- validated at this exact
                     call (present, mounted, correct role), the same "real
                     validation at the point of real use" posture
@@ -5470,7 +5484,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
-  /system/data-dir:
+  /system/data/dir:
     get:
       summary: What lives in the daemon's data directory, and who owns it (#249)
       description: >
@@ -5505,6 +5519,7 @@ paths:
         deletion and not yet deleted. Any other child takes its
         parent's owner.
       operationId: getSystemDataDir
+      x-cix-cli: "storage data dir"
       x-cix-read: derived
       x-cix-permission: storage:read
       x-cix-mcp: tool
@@ -5974,7 +5989,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
-  /system/boot-next:
+  /system/boot/next:
     get:
       summary: >
         What is armed to boot next, if anything. null means normal
@@ -6048,6 +6063,7 @@ paths:
         Disarm. Idempotent -- disarming an already-disarmed machine is
         the desired state, not an error, so this is safe to call blindly.
       operationId: clearBootNext
+      x-cix-cli: "boot next clear"
       x-cix-invalidates: [getBootNext]
       x-cix-permission: system:write
       x-cix-mcp: tool
@@ -6062,7 +6078,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
-  /system/boot-manager:
+  /system/boot/manager:
     get:
       summary: >
         The ESP's installed boot manager binary (\EFI\BOOT\BOOTX64.EFI,
@@ -6189,7 +6205,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
-  /system/boot-console:
+  /system/boot/console:
     get:
       summary: The installed system's own boot console parameters (issue #24)
       description: >
@@ -7699,12 +7715,12 @@ paths:
         is also listed as its own ordinary entry (`is_partition`/
         `parent_disk`), alongside the whole disk itself -- a partition
         is independently addressable everywhere a whole disk name is
-        accepted (POST /storage-roles, POST /disks/{name}/format). `is_os_disk`
+        accepted (POST /storage/roles, POST /disks/{name}/format). `is_os_disk`
         flags the one disk (and, transitively, every one of its own
         partitions) holding this platform's own fixed ESP/root-a/root-b/
         config/containers partition layout -- never a candidate for role
         assignment or formatting; every other disk or partition is
-        available for a role (POST /storage-roles) and, once role-assigned,
+        available for a role (POST /storage/roles) and, once role-assigned,
         formatting (POST /disks/{disk_name}/format). A container has no
         disk of its own: its rootfs is a snapshot beside the image store,
         and a volume is what puts container data on a disk (ADR-0360).
@@ -7809,6 +7825,7 @@ paths:
         job ran/is running for a *different* disk, since a status check
         should never show another disk's unrelated job.
       operationId: getStorageFormatStatus
+      x-cix-cli: "storage format status"
       x-cix-read: state
       x-cix-permission: storage:read
       x-cix-mcp: tool
@@ -7830,7 +7847,7 @@ paths:
       summary: Destructively formats (mkfs.ext4 or mkfs.btrfs) and mounts a disk that already has an assigned role
       description: >
         Multi-disk management Phase C. Deliberately a SEPARATE, explicit
-        action from POST /storage-roles (role assignment never has a
+        action from POST /storage/roles (role assignment never has a
         destructive side effect of its own) -- confirmed with the
         operator during design. The request body's `confirm_disk_name`
         must match disk_name in the URL exactly, a deliberate double-
@@ -7841,7 +7858,7 @@ paths:
         (GET /disks), must not be part of the fixed OS layout -- the OS
         disk itself, or one of its first four partitions (the ESP, both
         root slots and /config) -- and must already have a role assigned
-        (POST /storage-roles). An operator-created partition in the OS
+        (POST /storage/roles). An operator-created partition in the OS
         disk's reserved free space is NOT part of that layout and can be
         formatted like any other, which is the point of being allowed to
         create one at all (issue #9) -- format is never allowed to
@@ -7912,7 +7929,7 @@ paths:
       summary: Detaches an already-mounted, non-OS disk from the running system, without touching its content
       description: >
         Found live (issue #34): a disk with its role already removed
-        (DELETE /storage-roles/{name}) had no way to actually be let go of
+        (DELETE /storage/roles/{name}) had no way to actually be let go of
         -- it stayed mounted forever, and a real, currently-mounted-
         but-role-less disk was found to correlate with a genuine
         mountns_pivot() EXDEV failure in every subsequent container
@@ -8074,7 +8091,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
-  /storage/{name}/partition-table:
+  /storage/{name}/partitions/table:
     post:
       summary: Destructively writes a fresh, empty GPT partition table to a whole disk (task #844)
       description: >
@@ -8147,7 +8164,7 @@ paths:
         disk while rewriting its table is not (issue #140). Appending
         after the system partitions cannot read, move or modify them.
         Preconditions are therefore weaker than POST
-        .../partition-table: a present, non-partition whole disk with
+        .../partitions/table: a present, non-partition whole disk with
         no role of its own, whose whole-disk device is not itself
         mounted. The OS disk qualifies, and so does a disk with mounted
         partitions -- refusing on that basis is what made an operator's
@@ -8241,6 +8258,7 @@ paths:
         is already the right size, so it finishes the filesystem grow
         rather than refusing as a shrink.
       operationId: resizeStoragePartition
+      x-cix-cli: "storage partition grow"
       x-cix-invalidates: [listStorage, getStorageFormatStatus, listDevices, listDeviceMaps]
       x-cix-permission: storage:write
       x-cix-mcp: tool
@@ -8326,7 +8344,7 @@ paths:
         partition_name that doesn't currently exist, isn't actually a
         partition, doesn't belong to disk_name, is part of the OS disk,
         still has a role assigned (remove the role first, POST
-        /storage-roles), or is currently mounted.
+        /storage/roles), or is currently mounted.
       operationId: deleteStoragePartition
       x-cix-invalidates: [listStorage, getStorageFormatStatus, listDevices, listDeviceMaps]
       x-cix-permission: storage:write
@@ -8479,7 +8497,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
-  /storage-roles:
+  /storage/roles:
     get:
       summary: List persisted disk role assignments -- multi-disk management Phase B (ROADMAP.md)
       description: >
@@ -8519,6 +8537,7 @@ paths:
         OS-disk layout (`is_os_disk` on GET /disks) -- it is never a
         role-assignment candidate.
       operationId: createStorageRole
+      x-cix-cli: "storage role create"
       x-cix-invalidates: [listStorageRoles, listStorage, listDevices, listDeviceMaps]
       x-cix-permission: storage:write
       x-cix-mcp: tool
@@ -8559,7 +8578,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
-  /storage-roles/{name}:
+  /storage/roles/{name}:
     delete:
       summary: Removes a disk's role assignment
       operationId: deleteStorageRole
@@ -8589,7 +8608,7 @@ paths:
             configured backup-config disk (ADR-0141), or one or more
             volumes are on this disk -- migrate away first (POST
             /system/{state,log,rebuildable}-storage/migrate, PUT
-            /system/backup-config with a different disk/null, or POST
+            /system/backup/config with a different disk/null, or POST
             /volumes/{volume_name}/migrate for a volume).
           content:
             application/json:
@@ -9866,13 +9885,13 @@ paths:
     post:
       summary: >
         Commits a deployment to the writable source that owns it, then stores
-        it here (ADR-0396). Git first, as POST /pkg/recipe-commit is for a
+        it here (ADR-0396). Git first, as POST /pkg/recipes/commit is for a
         package: the content is checked as an add checks it, committed as
         recipes/deployment/<name>@<version>.json on that source's ref, and only
         then stored, with its version. The version must be above the one this
         host holds, since a sync takes the highest version a source offers. One
         commit at a time, shared with recipe commits. 202; poll GET
-        /pkg/recipe-commit for the outcome.
+        /pkg/recipes/commit for the outcome.
       operationId: commitDeployment
       x-cix-invalidates: [getPkgRecipeCommit, listDeployments, getDeployment]
       x-cix-permission: containers:write
@@ -10117,7 +10136,7 @@ paths:
             the container and apply again; its secrets are kept (ADR-0392).
             Also (#781) while a commit of this same deployment is still
             running (Retry-After): an apply then would render the content
-            stored before the commit. Apply once GET /pkg/recipe-commit shows it
+            stored before the commit. Apply once GET /pkg/recipes/commit shows it
             done.
             Also a changed definition whose create would answer 409, such
             as an address another container holds (#775).
@@ -10938,7 +10957,7 @@ paths:
           description: >
             Refused: this group is named in admin_groups.
             Deleting it would turn off write authentication for the whole API, leaving hostauth-config naming a group that no longer exists (#370).
-            Change PUT /system/hostauth-config first.
+            Change PUT /system/hostauth/config first.
             ADR-0414: also refused while a login list names it (a host
             default, or a container's ldap_allow_groups / ldap_deny_groups),
             since deleting it would change who may log in.
@@ -12095,7 +12114,7 @@ paths:
                       without limit, so depth == capacity means work has
                       been discarded.
 
-  /pkg/install-queue:
+  /pkg/install/queue:
     get:
       summary: Explicit installs waiting for work in flight to end (ADR-0393, #711)
       description: >
@@ -12104,6 +12123,7 @@ paths:
         exactly as requested, oldest first, and started when a package job ends, before
         the rolling drain. Persisted, so it survives a restart and an in-place switch.
       operationId: listPkgInstallQueue
+      x-cix-cli: "pkg queue"
       x-cix-read: state
       x-cix-permission: packages:read
       x-cix-mcp: tool
@@ -12128,10 +12148,11 @@ paths:
                     type: integer
                     description: The queue's bound; an install blocked while it is full is a 409.
 
-  /pkg/install-queue/{image}/{name}:
+  /pkg/install/queue/{image}/{name}:
     delete:
       summary: Remove one queued install before it starts (ADR-0393)
       operationId: cancelPkgInstallQueued
+      x-cix-cli: "pkg queue rm"
       x-cix-invalidates: [listPkgInstallQueue]
       x-cix-permission: packages:write
       x-cix-mcp: tool
@@ -12562,12 +12583,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
-  /pkg/source-ownership:
+  /pkg/sources/ownership:
     get:
       summary: >
         Which names more than one source offers with no choice made (each is
         held: synced from no source), and the operator's choices (ADR-0324).
       operationId: getPkgSourceOwnership
+      x-cix-cli: "pkg source own"
       x-cix-read: state
       x-cix-permission: packages:read
       x-cix-mcp: tool
@@ -12584,6 +12606,7 @@ paths:
         Chooses the source an item comes from when several offer it
         (ADR-0324). source "" or null clears the choice.
       operationId: setPkgSourceOwnership
+      x-cix-cli: "pkg source own"
       x-cix-invalidates: [getPkgSourceOwnership, getPkgArtifactExport, listPkgUpstreamKeys, listPkg, getPkg]
       x-cix-permission: packages:write
       x-cix-mcp: tool
@@ -12622,7 +12645,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
-  /pkg/recipe-commit:
+  /pkg/recipes/commit:
     post:
       summary: >
         Commits a recipe to the writable source that owns its package,
@@ -12630,7 +12653,7 @@ paths:
         publish applies, committed as recipes/package/<name>@<version>.cbs
         on that source's ref, and only then published, so git holds
         every revision a host builds. One commit at a time. 202; poll GET
-        /pkg/recipe-commit for the outcome.
+        /pkg/recipes/commit for the outcome.
       operationId: commitPkgRecipe
       x-cix-invalidates: [getPkgRecipeCommit, getPkgArtifactExport, listPkgUpstreamKeys, listPkg, getPkg]
       x-cix-permission: packages:write
@@ -12683,6 +12706,7 @@ paths:
     get:
       summary: The last recipe commit's state, path, commit and outcome (ADR-0323)
       operationId: getPkgRecipeCommit
+      x-cix-cli: "pkg recipe commit"
       x-cix-read: state
       x-cix-permission: packages:read
       x-cix-mcp: tool
@@ -12695,7 +12719,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/PkgRecipeCommit"
 
-  /pkg/recipe-revise:
+  /pkg/recipes/revise:
     post:
       summary: >
         Writes the next revision of a package's recipe and commits it,
@@ -12704,8 +12728,8 @@ paths:
         source's url and sha256, removes artifact_sha256, and adds a
         changelog naming the digest and the verification; every other
         byte is kept. The revision then goes exactly as POST
-        /pkg/recipe-commit does: every publish test, a writable source
-        with a token, git first. 202; poll GET /pkg/recipe-commit.
+        /pkg/recipes/commit does: every publish test, a writable source
+        with a token, git first. 202; poll GET /pkg/recipes/commit.
       operationId: revisePkgRecipe
       x-cix-invalidates: [getPkgArtifactExport, listPkgUpstreamKeys, listPkg, getPkg]
       x-cix-permission: packages:write
@@ -12738,7 +12762,7 @@ paths:
                     so the commit records what was authenticated and how.
                 source:
                   type: string
-                  description: As for POST /pkg/recipe-commit.
+                  description: As for POST /pkg/recipes/commit.
       responses:
         "202":
           description: Written and validated; the commit has started
@@ -12848,7 +12872,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/PkgSyncStatus"
 
-  /pkg/cache-config:
+  /pkg/cache/config:
     get:
       summary: The configured local build-artifact cache size cap (ADR-0122).
       operationId: getPkgCacheConfig
@@ -13052,6 +13076,7 @@ paths:
         cache is over max_bytes, so until it runs the cache may exceed
         its cap by what was stored since the last one.
       operationId: getPkgCache
+      x-cix-cli: "pkg cache status"
       x-cix-read: state
       x-cix-permission: packages:read
       x-cix-mcp: tool
@@ -13072,6 +13097,7 @@ paths:
         artifact tier, if configured) exactly as if nothing had ever been
         cached.
       operationId: deletePkgCache
+      x-cix-cli: "pkg cache clear"
       x-cix-invalidates: [getPkgCache, getPkgArtifactExport, listPkgUpstreamKeys, listPkg, getPkg]
       x-cix-permission: packages:write
       x-cix-mcp: tool
@@ -13660,7 +13686,7 @@ paths:
                     items:
                       $ref: "#/components/schemas/UpstreamKind"
 
-  /schedule-actions:
+  /schedules/actions:
     get:
       summary: The actions a schedule may run (ADR-0257)
       description: >
@@ -13673,6 +13699,7 @@ paths:
         values are knowable, so they are published rather than invited
         and then refused.
       operationId: listScheduleActions
+      x-cix-cli: "schedule actions"
       x-cix-read: state
       x-cix-permission: schedules:read
       x-cix-mcp: tool
@@ -14325,7 +14352,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
-  /pkg/source-catalogue:
+  /pkg/sources/catalogue:
     get:
       summary: What upstream has published, against what this platform has recipes for (ADR-0255)
       description: >
@@ -14370,7 +14397,7 @@ paths:
         This endpoint declared a four-value `state` until 0.2.57-463
         (`pinned`/`current`/`missing`/`unresolved`). The daemon moved to
         the stage/status pair when discovery grew stages (ADR-0323) and
-        this contract did not follow, so `cixctl pkg source-catalogue`
+        this contract did not follow, so `cixctl pkg source catalogue`
         rendered a blank verdict for every package and a summary of four
         zeros against 172 rows -- on the one surface the charter names
         for "a roll that stops says where and why" (cix#574).
@@ -14381,6 +14408,7 @@ paths:
         expression instead. ADR-0255 records that split and partly
         supersedes ADR-0193.
       operationId: getSourceCatalogue
+      x-cix-cli: "pkg source catalogue"
       x-cix-read: state
       x-cix-permission: packages:read
       x-cix-mcp: tool
@@ -14393,7 +14421,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/SourceCatalogue"
 
-  /pkg/source-policy:
+  /pkg/sources/policy:
     get:
       summary: Which upstream release packages build (ADR-0255)
       description: >
@@ -14406,6 +14434,7 @@ paths:
         Returns the platform-wide default plus every package with a
         policy of its own.
       operationId: getSourcePolicy
+      x-cix-cli: "pkg source policy ls"
       x-cix-read: state
       x-cix-permission: packages:read
       x-cix-mcp: tool
@@ -14445,6 +14474,7 @@ paths:
         not validated against any kind here; validation happens per
         package, which is the only place that can name what failed.
       operationId: setDefaultSourcePolicy
+      x-cix-cli: "pkg source policy set-default"
       x-cix-invalidates: [getPkgArtifactExport, getSourcePolicy, listPkgUpstreamKeys, listPkg, getPkg]
       x-cix-permission: packages:write
       x-cix-mcp: tool
@@ -14494,6 +14524,7 @@ paths:
         A body naming only `pinned` changes only the hold; the channel
         and depth stay as they were, inherited or not.
       operationId: setPkgSourcePolicy
+      x-cix-cli: "pkg source policy set"
       x-cix-invalidates: [listBuildEnvironments, listPkgRebuilds, listPkgRecipes, getPkgRecipe, listPkgSources, getPkgSourceOwnership, getPkgRecipeCommit, getPkgSyncStatus, getPkgCacheConfig, getPkgDrift, getPkgCache, getPkgArtifactExport, listPkgRepositories, listPkgPolicies, listUpstreamKinds, getPkgTrustedOrigins, listPkgBadVersions, getSourceCatalogue, getSourcePolicy, listPkgUpstreamKeys, listBuildLogs, getPkgHostbuild, listPkg, getPkg]
       x-cix-permission: packages:write
       x-cix-mcp: tool
@@ -14543,6 +14574,7 @@ paths:
         that does not matter. Only the channel and depth go back to the
         default; a hold (`pinned`) is kept, and is lifted by the PUT.
       operationId: clearPkgSourcePolicy
+      x-cix-cli: "pkg source policy clear"
       x-cix-invalidates: [listBuildEnvironments, listPkgRebuilds, listPkgRecipes, getPkgRecipe, listPkgSources, getPkgSourceOwnership, getPkgRecipeCommit, getPkgSyncStatus, getPkgCacheConfig, getPkgDrift, getPkgCache, getPkgArtifactExport, listPkgRepositories, listPkgPolicies, listUpstreamKinds, getPkgTrustedOrigins, listPkgBadVersions, getSourceCatalogue, getSourcePolicy, listPkgUpstreamKeys, listBuildLogs, getPkgHostbuild, listPkg, getPkg]
       x-cix-permission: packages:write
       x-cix-mcp: tool
@@ -14671,7 +14703,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
-  /pkg/build-logs:
+  /pkg/build/logs:
     get:
       summary: Every persisted build log, newest first (issue #57)
       description: >
@@ -14689,6 +14721,7 @@ paths:
         A killed build keeps its log, which is the case most worth
         reading.
       operationId: listBuildLogs
+      x-cix-cli: "pkg build logs"
       x-cix-read: state
       x-cix-volatile-fields: [size_bytes, modified_at]
       x-cix-permission: packages:read
@@ -14707,7 +14740,7 @@ paths:
                     items:
                       $ref: "#/components/schemas/BuildLogEntry"
 
-  /pkg/build-logs/{file}:
+  /pkg/build/logs/{file}:
     get:
       summary: One build log, as plain text (issue #57)
       description: >
@@ -14720,6 +14753,7 @@ paths:
         The filename is validated, not trusted -- it is a path component
         from a request and this opens a file with it.
       operationId: getBuildLog
+      x-cix-cli: "pkg build logs"
       x-cix-read: derived
       x-cix-permission: packages:read
       x-cix-mcp: tool
@@ -14762,7 +14796,7 @@ paths:
         or every build slot taken -- is queued, not refused. It is kept exactly as
         requested, survives a restart, and starts when a package job ends, before the
         rolling drain. The 202 then says queued, its position and what it waits for;
-        GET /pkg/install-queue lists the queue.
+        GET /pkg/install/queue lists the queue.
       operationId: pkgInstall
       x-cix-invalidates: [getPkgArtifactExport, listPkgUpstreamKeys, listPkg, getPkg, listImages, getImage, listSoftware, listBuildLogs, getPipeline, getPipelineRuns, listPkgInstallQueue]
       x-cix-permission: packages:write
@@ -15186,6 +15220,7 @@ paths:
         at once, a bare `name` gets a 400 asking for `image` rather
         than attaching to an arbitrary one.
       operationId: pkgBuildLog
+      x-cix-cli: "pkg build log"
       x-cix-read: stream
       x-cix-permission: packages:read
       x-cix-mcp: none
@@ -21584,7 +21619,7 @@ components:
       type: object
       description: >
         One retained build log (issue #57). Promoted out of
-        GET /pkg/build-logs' inline items so the dashboard renders it
+        GET /pkg/build/logs' inline items so the dashboard renders it
         from the schema.
       properties:
         file:
@@ -21845,14 +21880,14 @@ components:
         action:
           type: string
           title: Action
-          description: One of GET /schedule-actions. Never free text.
+          description: One of GET /schedules/actions. Never free text.
         params:
           type: object
           title: Parameters
           description: >
             Handed to the action unread -- the action is the only thing
             that knows their shape, and the scheduler deliberately does
-            not learn it. GET /schedule-actions describes each action's.
+            not learn it. GET /schedules/actions describes each action's.
             system.roll reads `root`: `settled` (the default) deploys a
             moved cix-root as soon as it settles, `window` leaves it to
             the roll itself (ADR-0379). A schedule read carries them as
@@ -23499,7 +23534,7 @@ components:
           nullable: true
           description: >
             The role assigned to this disk or partition, or null. Joined
-            here so a client does not have to fetch GET /storage-roles and
+            here so a client does not have to fetch GET /storage/roles and
             match by name itself -- which every client was doing.
             use.
           description: The real current mountpoint when mounted is true; empty string otherwise.
@@ -23804,7 +23839,7 @@ components:
         pending:
           type: object
           description: >
-            GET /system/data-storage only (ADR-0364): a move recorded
+            GET /system/data/storage only (ADR-0364): a move recorded
             by POST .../migrate for the next boot to make. Absent when
             none is pending.
           required: [disk]
@@ -23816,7 +23851,7 @@ components:
         last_move:
           type: object
           description: >
-            GET /system/data-storage only (ADR-0364): what the boot did
+            GET /system/data/storage only (ADR-0364): what the boot did
             with the last pending move. Absent when none has been made.
           required: [outcome, reason, at]
           properties:
@@ -24390,7 +24425,7 @@ components:
             dialling ldapclient.c -- is a separate client that speaks
             LDAP over a raw socket with no TLS support at all, so this
             flag governs only what clients are TOLD; ldap_tls on
-            PUT /system/hostauth-config (#416) is the daemon's own bind.
+            PUT /system/hostauth/config (#416) is the daemon's own bind.
             Refused (400) when it names a listener that server_tls /
             server_plaintext has disabled -- handing every client a URI
             nothing answers is not a configuration this accepts.
@@ -25932,7 +25967,7 @@ components:
           type: integer
           description: >
             Items skipped because more than one source offers them and no
-            choice has been made (GET /pkg/source-ownership).
+            choice has been made (GET /pkg/sources/ownership).
         writeback:
           type: object
           description: >
@@ -27166,7 +27201,7 @@ components:
         itself out of its own API, and every operation in this
         document behaves exactly as documented whether or not gating
         is active on a given deployment. This scheme is referenced
-        explicitly on `POST /logout` and `PUT /system/hostauth-config`
+        explicitly on `POST /logout` and `PUT /system/hostauth/config`
         as the two operations most directly about authentication
         itself; the requirement applies to every non-`public`
         operation, not repeated on each one individually.

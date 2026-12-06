@@ -1084,7 +1084,7 @@ enum pkg_error pkg_install_start(const char *name, const char *image, const char
  * (e.g. rebuilding an older cix.recipe release on demand).
  *
  * extra_config_symbols (ADR-0159 Phase B): NULL or "" for every caller
- * except POST /v1/system/kmod-build -- a pre-validated, space-joined
+ * except POST /v1/system/kmod/build -- a pre-validated, space-joined
  * string of bare CONFIG_* symbol names. Written by cixd itself, as
  * "<SYMBOL>=m" lines, to /build/extra/kmod-extra.config (#412 --
  * previously passed through as the build container's own
@@ -1632,7 +1632,7 @@ int pkg_rename_image(const char *old_image, const char *new_image);
  * refuses with. The caller then runs work in a helper process (it is
  * network I/O) and done in the parent, which publishes once the commit
  * exists; abort records a helper that could not start. write_json is
- * the last commit's state for GET /v1/pkg/recipe-commit.
+ * the last commit's state for GET /v1/pkg/recipes/commit.
  */
 enum pkg_error pkg_recipe_commit_start(const char *name, const char *content, const char *source,
                                        char *err, size_t err_size);

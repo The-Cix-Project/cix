@@ -1,6 +1,6 @@
 # `cixctl` CLI reference
 
-`cixctl` is a pure REST client of [`docs/api/openapi.yaml`](../api/openapi.yaml): it holds no logic the API does not expose (the API-First Mandate, [ADR-0005](../adr/0005-api-first-mandate.md)). Most commands are one HTTP call. The exceptions are read-modify-write setters (`hostauth-config set`, `kmod-config set`), multi-step commands (`image materialize`, `pkg artifact-export`, `pkg hostbuild --deploy`), and the client-only `pager`, which makes no call at all. This page lists the command surface. For what each call does, its fields and its errors, see [`docs/api/README.md`](../api/README.md) and `openapi.yaml`.
+`cixctl` is a pure REST client of [`docs/api/openapi.yaml`](../api/openapi.yaml): it holds no logic the API does not expose (the API-First Mandate, [ADR-0005](../adr/0005-api-first-mandate.md)). Most commands are one HTTP call. The exceptions are read-modify-write setters (`hostauth config set`, `kmod config set`), multi-step commands (`image materialize`, `pkg artifact-export`, `pkg hostbuild --deploy`), and the client-only `pager`, which makes no call at all. This page lists the command surface. For what each call does, its fields and its errors, see [`docs/api/README.md`](../api/README.md) and `openapi.yaml`.
 
 The usage text printed by `cixctl <command>` with missing or wrong arguments is the authoritative syntax for any command below.
 
@@ -43,7 +43,27 @@ Both get their candidates from `cixctl __complete`, a hidden helper that reads t
 - **No listing completes a secret:** sessions list by user, app passwords by name. **Not yet completed:** flag values (a flag's kind needs its own contract annotation), the `@IMAGE` half of `pkg rm NAME@IMAGE`, parameters with no list of their own (a container's services, an image's versions), and commands whose words the generated tree does not give yet. `test_clitree` prints how many of each.
 - **The completion scripts define no commands themselves**, so they stay in step with the CLI.
 
-The command tree is data in `cli/src/cmdtree.h`. `test_clitree` re-derives the command surface from `cli/src/main.c` and fails the build when a top-level command, subcommand name or flag one of them names appears nowhere in the other.
+The command tree is data in `cli/src/cmdtree.h`. `test_clitree` re-derives the command surface from `cli/src/main.c` and fails the build when a top-level command, subcommand name or flag one of them names appears nowhere in the other. For the families below, it also fails when an operation's generated words are not a command in the tree.
+
+## A family is one name
+
+Since 0.2.57-769 a family of commands is one word, the way the API's paths are one ([ADR-0418](../adr/0418-the-cli-is-derived-from-the-contract-and-a-resource-family-is-one-name.md)). An old command is refused and names its replacement, with exit 2; nothing runs under the old name. Arguments and flags are unchanged.
+
+| Before | Now |
+|---|---|
+| `hostauth-config`, `hostauth-sessions`, `hostauth-permissions` | `hostauth config`, `hostauth session`, `hostauth permission` |
+| `boot-next`, `boot-manager`, `boot-console` | `boot next`, `boot manager`, `boot console` (`boot` alone is `boot show`) |
+| `backup-config` | `backup config` |
+| `kmod-config`, `kmod-policy`, `kmod-scan`, `kmod-build` | `kmod config`, `kmod policy`, `kmod scan`, `kmod build` |
+| `storage-role` | `storage role` |
+| `storage partition-table`, `add-partition`, `grow-partition`, `rm-partition` | `storage partition table`, `add`, `grow`, `rm` |
+| `storage format-status`, `storage data-dir` | `storage format status`, `storage data dir` |
+| `storage logs migrate-status`, `storage rebuildable migrate-status` | `storage logs migrate status`, `storage rebuildable migrate status` |
+| `pkg build-log`, `pkg build-logs` | `pkg build log`, `pkg build logs` |
+| `pkg cache-config`, `cache-status`, `cache-clear` | `pkg cache config`, `status`, `clear` |
+| `pkg source-catalogue`, `pkg source-policy` | `pkg source catalogue`, `pkg source policy` |
+
+The REST paths moved in the same release; the API README's [path table](../api/README.md#paths-moved-in-0257-769-adr-0418) lists them. Operation names, and so MCP tool names, did not change.
 
 ## The pager
 
@@ -112,14 +132,14 @@ Nine sections are replaced whole, the ones a single setter owns: site, daemon, r
 | `logout` | End the current session, if any, and remove the saved token. Always succeeds |
 | `site show` | This install's `instance_name`/`site_name`/`domain_suffix` |
 | `site set [--instance-name=NAME] [--site-name=NAME] [--domain-suffix=NAME]` | Set them |
-| `hostauth-config show` | `admin_groups`, `idle_timeout_seconds` and the LDAP backend settings |
-| `hostauth-config set [--admin-group=NAME ...] [--idle-timeout-seconds=N] [--ldap-enable \| --ldap-disable] [--ldap-server=HOST ...] [--ldap-port=N] [--ldap-tls \| --no-ldap-tls] [--ldap-base-dn=NAME]` | Change only the flags given (the command fetches the current config first). Write-gating activates as soon as a real user is a member of one of `admin_groups`. `--ldap-tls` (#416) is the daemon's own bind over LDAPS; `ldap config set --client-tls` is the separate switch for LDAP clients in containers. `--ldap-enable` is refused (409) when no root CA is bootstrapped |
-| `hostauth-sessions ls` | Every active session (username, source address, login time, expires-in), never a token ([ADR-0152](../adr/0152-hostauth-session-introspection.md)) |
-| `hostauth-sessions revoke USERNAME` | Revoke every session that user holds |
-| `hostauth-permissions ls` | Which permissions each group grants ([ADR-0317](../adr/0317-permissions-are-declared-by-the-api-contract.md)); a user holds the union over their groups |
-| `hostauth-permissions vocabulary` | Every permission the API declares |
-| `hostauth-permissions set GROUP PERMISSION...` | Replace what GROUP grants. A word outside the vocabulary is refused, naming it; a change that would leave nobody holding `identity:write` is refused with 409 |
-| `hostauth-permissions rm GROUP` | GROUP grants nothing, under the same refusal |
+| `hostauth config show` | `admin_groups`, `idle_timeout_seconds` and the LDAP backend settings |
+| `hostauth config set [--admin-group=NAME ...] [--idle-timeout-seconds=N] [--ldap-enable \| --ldap-disable] [--ldap-server=HOST ...] [--ldap-port=N] [--ldap-tls \| --no-ldap-tls] [--ldap-base-dn=NAME]` | Change only the flags given (the command fetches the current config first). Write-gating activates as soon as a real user is a member of one of `admin_groups`. `--ldap-tls` (#416) is the daemon's own bind over LDAPS; `ldap config set --client-tls` is the separate switch for LDAP clients in containers. `--ldap-enable` is refused (409) when no root CA is bootstrapped |
+| `hostauth session ls` | Every active session (username, source address, login time, expires-in), never a token ([ADR-0152](../adr/0152-hostauth-session-introspection.md)) |
+| `hostauth session revoke USERNAME` | Revoke every session that user holds |
+| `hostauth permission ls` | Which permissions each group grants ([ADR-0317](../adr/0317-permissions-are-declared-by-the-api-contract.md)); a user holds the union over their groups |
+| `hostauth permission vocabulary` | Every permission the API declares |
+| `hostauth permission set GROUP PERMISSION...` | Replace what GROUP grants. A word outside the vocabulary is refused, naming it; a change that would leave nobody holding `identity:write` is refused with 409 |
+| `hostauth permission rm GROUP` | GROUP grants nothing, under the same refusal |
 | `mcp show` / `mcp on` / `mcp off` | Whether cixd serves its API to MCP clients as tools at `POST /v1/mcp` ([ADR-0368](../adr/0368-cixd-serves-the-api-as-mcp-tools.md)); off until turned on. Connecting an agent is [`mcp.md`](mcp.md) |
 | `app-password ls` / `app-password add NAME` / `app-password rm NAME` | Your own app passwords: the machine credential a script sends as HTTP Basic (`USER:PASSWORD`) on each request, with your permissions. `add` prints the secret on stdout, once; the daemon keeps only a hash. Needs a login session -- an app password cannot manage app passwords |
 
@@ -132,19 +152,19 @@ Nine sections are replaced whole, the ones a single setter owns: site, daemon, r
 | `shutdown` | Stop `cixd`; powers the host off too when `cixd` is PID 1 (an installed system) |
 | `reboot` | Stop `cixd`; restarts the host too when `cixd` is PID 1 |
 | `update [--image=PATH \| --image-url=URL --image-sha256=HEX] [--kernel=PATH]` | Write a control-plane squashfs and/or a kernel to the inactive A/B slot and stage a loader entry for it. Does not reboot. `--image=`/`--kernel=` are paths already on the box; on an installed host, which has no shell, use `--image-url=` with its required `--image-sha256=` |
-| `boot-next [a\|b\|clear]` | Boot the given slot once on the next boot, then return to normal selection. No argument reports what is armed. This is the rollback tool: pinning the loader default instead is sticky and breaks the next update |
-| `boot-manager [--path=FILE \| --url=URL --sha256=HEX]` | Report or replace `\EFI\BOOT\BOOTX64.EFI`, the boot manager both slots share (#469). Does not reboot |
+| `boot next [a\|b\|clear]` | Boot the given slot once on the next boot, then return to normal selection. No argument reports what is armed. This is the rollback tool: pinning the loader default instead is sticky and breaks the next update |
+| `boot manager [--path=FILE \| --url=URL --sha256=HEX]` | Report or replace `\EFI\BOOT\BOOTX64.EFI`, the boot manager both slots share (#469). Does not reboot |
 | `assembly status` | What control-plane assembly is doing, and where the assembled root is (`image_path`, ready for `update --image=`) with its size, mtime and completeness |
 | `assembly start` | Assemble a fresh control-plane root now (#308). Returns at once; poll `assembly status` |
 | `esp show` | The ESP's boot configuration ([ADR-0202](../adr/0202-the-esp-is-reachable-over-rest.md)). Leads with **`will boot:`**, the entry the boot manager would choose, then every entry marked `[default]` or `[not matched]` |
 | `esp set [--default=PATTERN] [--timeout=N]` | Set `loader.conf`'s default **glob pattern** (not an entry name, #128) and/or the menu timeout. A pattern matching no entry is refused; other directives are kept |
 | `esp rm-entry NAME` | Remove one stale loader entry. The last entry for the running slot cannot be removed |
-| `boot-console show` | The boot console parameters, and the options line each loader entry carries (#24) |
-| `boot-console set [--console=NAME ...] [--extra="..."]` | Set them. `--console` is repeatable and ordered (`--console=tty0 --console=ttyS0,115200n8`). Rewrites the loader entries; takes effect at the next boot. Everything from `root=` onward is left alone |
+| `boot console show` | The boot console parameters, and the options line each loader entry carries (#24) |
+| `boot console set [--console=NAME ...] [--extra="..."]` | Set them. `--console` is repeatable and ordered (`--console=tty0 --console=ttyS0,115200n8`). Rewrites the loader entries; takes effect at the next boot. Everything from `root=` onward is left alone |
 | `kernel-policy show` | Which kernel line this box tracks, where that channel is, and whether the running kernel is behind (#65) |
 | `kernel-policy set --channel=pinned\|longterm\|stable\|mainline` | Set the channel (kernel.org's own names). `pinned`, the default, proposes no version; the pin stays in the kernel recipe |
 | `kernel-policy refresh` | Re-read kernel.org's `releases.json`. Asynchronous |
-| `kmod-build [--version=VERSION] [--symbol=CONFIG_FOO ...] [--upgrade] [--wait] [--keep-on-failure]` | A `pkg hostbuild kernel` with extra `=m` module symbols merged into the kernel config (ADR-0159). Takes effect after a reboot onto the new kernel |
+| `kmod build [--version=VERSION] [--symbol=CONFIG_FOO ...] [--upgrade] [--wait] [--keep-on-failure]` | A `pkg hostbuild kernel` with extra `=m` module symbols merged into the kernel config (ADR-0159). Takes effect after a reboot onto the new kernel |
 | `iso build [--disk=DEV] [--ip=A.B.C.D] [--prefix=N] [--gateway=A.B.C.D] [--interface=IFNAME] [--wait]` | Assemble an installer ISO on the host from the latest `cix` and `kernel` hostbuild artifacts and the `iso-builder` image ([ADR-0064](../adr/0064-rest-driven-iso-assembly.md), [ADR-0358](../adr/0358-the-installer-iso-is-built-from-the-iso-builder-image.md)). Every flag is optional; with none, the installer asks for everything at install time |
 | `iso status` | State, `iso_path` and error of the most recent ISO build |
 | `iso publish [--wait]` | Put the ISO and its signature in the artifact cache |
@@ -190,10 +210,10 @@ Runbooks: [`kernel-build-and-ab-updates.md`](kernel-build-and-ab-updates.md) and
 |---|---|
 | `backup [--output=PATH]` | The platform configuration bundle (container definitions, networks, DNS records, package state, and the recipes no source owns). No workload data, no image content, no keys. Prints it by default; `--output=` saves it byte-for-byte for `restore` |
 | `restore --input=PATH` | Write a saved bundle back. Does not reboot or hot-reload |
-| `backup-config show` | Which disk automatic backup snapshots go to, and whether they are enabled (ADR-0141). When they run is a schedule (below) |
-| `backup-config set [--disk=NAME \| --clear-disk] [--enable \| --disable]` | Change only the fields given. The disk must carry the `backup` role |
-| `backup-config status` | Outcome of the most recent snapshot attempt |
-| `backup-config snapshot-now` | Write the `backup` bundle to the configured disk now |
+| `backup config show` | Which disk automatic backup snapshots go to, and whether they are enabled (ADR-0141). When they run is a schedule (below) |
+| `backup config set [--disk=NAME \| --clear-disk] [--enable \| --disable]` | Change only the fields given. The disk must carry the `backup` role |
+| `backup config status` | Outcome of the most recent snapshot attempt |
+| `backup config snapshot-now` | Write the `backup` bundle to the configured disk now |
 | `schedule ls` | Everything this host does on a clock ([ADR-0257](../adr/0257-one-scheduler-structured-schedules.md)) |
 | `schedule actions` | The actions a schedule may run |
 | `schedule show NAME` / `schedule rm NAME` | Inspect / remove one |
@@ -232,16 +252,16 @@ Runbooks: [`kernel-build-and-ab-updates.md`](kernel-build-and-ab-updates.md) and
 | `sysctl rm KEY` | Stop reapplying it at boot; the live value is untouched |
 | `kmod [ls]` | Loaded kernel modules (`/proc/modules`, ADR-0159) |
 | `kmod show NAME` | `modinfo`: description, parameters, dependencies, in-tree or not |
-| `kmod load NAME [--option=KEY=VALUE ...]` | `modprobe`; with no `--option=`, the module's persisted `kmod-config` options apply |
+| `kmod load NAME [--option=KEY=VALUE ...]` | `modprobe`; with no `--option=`, the module's persisted `kmod config` options apply |
 | `kmod unload NAME` | `modprobe -r` |
-| `kmod-config [ls]` | Modules with persisted default options and/or autoload |
-| `kmod-config set NAME [--option=KEY=VALUE ...] [--autoload \| --no-autoload]` | Change only the fields given |
-| `kmod-config rm NAME` | Clear both fields; the module's loaded state is untouched |
-| `kmod-policy [show]` | The policy every module load asks: autoload, blacklist, allowlist (ADR-0348) |
-| `kmod-policy set [--autoload=off\|coldplug\|hotplug\|both] [--blacklist=NAME,...] [--allowlist=NAME,...]` | Replace each field given; an empty list clears it. Blacklisting never unloads |
+| `kmod config [ls]` | Modules with persisted default options and/or autoload |
+| `kmod config set NAME [--option=KEY=VALUE ...] [--autoload \| --no-autoload]` | Change only the fields given |
+| `kmod config rm NAME` | Clear both fields; the module's loaded state is untouched |
+| `kmod policy [show]` | The policy every module load asks: autoload, blacklist, allowlist (ADR-0348) |
+| `kmod policy set [--autoload=off\|coldplug\|hotplug\|both] [--blacklist=NAME,...] [--allowlist=NAME,...]` | Replace each field given; an empty list clears it. Blacklisting never unloads |
 | `modeswitch-policy [show]` / `modeswitch-policy set --mode=auto\|off` | Whether a multi-mode USB device (a dongle posing as a disk) is switched by itself as it is plugged in and at start (`auto`, the default) or only by `device modeswitch ID` (`off`) (ADR-0398) |
-| `kmod-scan [show]` | The last sweep's report; `--json` lists every alias |
-| `kmod-scan run` | Sweep the devices present now, wait for it, and print its report |
+| `kmod scan [show]` | The last sweep's report; `--json` lists every alias |
+| `kmod scan run` | Sweep the devices present now, wait for it, and print its report |
 | `ksm show` | Kernel samepage merging (#50) |
 | `ksm set [--enable \| --disable] [--pages-to-scan=N] [--sleep-millisecs=N]` | Configure the scanner. Nothing merges until a container opts in with `container run --ksm` |
 | `zswap show` | The compressed swap cache (#51): configured intent, what the kernel reports, and the available compressors. A disagreement between the first two means the setting did not take |
@@ -268,17 +288,17 @@ See [`storage.md`](storage.md) for how disks, roles and filesystems fit together
 |---|---|
 | `storage [ls]` | Block devices and their partitions, marking the OS disk |
 | `storage free-space NAME` | Room left in the disk's partition table: the total, and the largest single gap, which bounds one new partition. Read by `sfdisk` from the disk itself |
-| `storage partition-table NAME` | Destructive: write an empty GPT to a non-OS whole disk with no role or partition in use |
-| `storage add-partition NAME --name=PART_NAME [--size-mib=N]` | Append one partition; omit `--size-mib` for the rest of the disk |
-| `storage grow-partition DISK_NAME PARTITION_NAME [--size-mib=N]` | Grow a partition and its filesystem; omit the size to take all free space after it. Grow only. A mounted btrfs grows online; anything else must be unmounted first |
-| `storage rm-partition DISK_NAME PARTITION_NAME` | Remove one partition; refused (409) while it has a role |
+| `storage partition table NAME` | Destructive: write an empty GPT to a non-OS whole disk with no role or partition in use |
+| `storage partition add NAME --name=PART_NAME [--size-mib=N]` | Append one partition; omit `--size-mib` for the rest of the disk |
+| `storage partition grow DISK_NAME PARTITION_NAME [--size-mib=N]` | Grow a partition and its filesystem; omit the size to take all free space after it. Grow only. A mounted btrfs grows online; anything else must be unmounted first |
+| `storage partition rm DISK_NAME PARTITION_NAME` | Remove one partition; refused (409) while it has a role |
 | `storage format NAME [--fs-type=ext4\|btrfs]` | Destructive: `mkfs` and mount a role-assigned, non-OS disk (btrfs by default). Refused (409) against an active placement |
-| `storage format-status NAME` | State, mount path and error of the most recent format |
+| `storage format status NAME` | State, mount path and error of the most recent format |
 | `storage unmount NAME` | `umount2(2)` a mounted non-OS disk (#34); data untouched. Refused (409) if it is an active placement or holds a volume |
-| `storage-role create --disk=NAME --role=volume-storage\|backup\|rebuildable-storage\|log-storage\|swap` | Assign a role to a disk or partition (never the OS disk) |
-| `storage-role ls` / `storage-role rm NAME` | List roles (with whether each disk is present) / remove one; refused (409) while the disk is an active placement |
-| `storage logs [show]` / `storage logs migrate [--disk=NAME]` / `storage logs migrate-status` | Where the log store lives; move it to a disk carrying `log-storage`, or back to the OS disk with no `--disk=` (ADR-0141) |
-| `storage rebuildable [show]` / `storage rebuildable migrate [--disk=NAME]` / `storage rebuildable migrate-status` | The same for images, packages and artifacts (`rebuildable-storage`) |
+| `storage role create --disk=NAME --role=volume-storage\|backup\|rebuildable-storage\|log-storage\|swap` | Assign a role to a disk or partition (never the OS disk) |
+| `storage role ls` / `storage role rm NAME` | List roles (with whether each disk is present) / remove one; refused (409) while the disk is an active placement |
+| `storage logs [show]` / `storage logs migrate [--disk=NAME]` / `storage logs migrate status` | Where the log store lives; move it to a disk carrying `log-storage`, or back to the OS disk with no `--disk=` (ADR-0141) |
+| `storage rebuildable [show]` / `storage rebuildable migrate [--disk=NAME]` / `storage rebuildable migrate status` | The same for images, packages and artifacts (`rebuildable-storage`) |
 
 ## Containers
 
@@ -469,7 +489,7 @@ See [`networking.md`](networking.md).
 | `ldap server register --container=NAME --config-path=PATH` | Register a running glauth container as the LDAP server; `--config-path` is its own path to glauth's config file |
 | `ldap server ls` / `ldap server unregister CONTAINER` | List / unregister |
 | `ldap group add --name=NAME [--gidnumber=N]` | Create a group; the gid is allocated when omitted |
-| `ldap group update --name=NAME [--gidnumber=N] [--new-name=NEWNAME]` | Change only what is given (a PATCH, ADR-0420); a renamed admin group stays in `hostauth-config`'s `admin_groups` |
+| `ldap group update --name=NAME [--gidnumber=N] [--new-name=NEWNAME]` | Change only what is given (a PATCH, ADR-0420); a renamed admin group stays in `hostauth config`'s `admin_groups` |
 | `ldap group ls` / `ldap group rm NAME` | List / remove |
 | `ldap user add --name=NAME [--uidnumber=N] --primarygroup=N [--secondary-groups=N,N,...] [--givenname=S] [--sn=S] [--mail=S] [--loginshell=S] [--homedirectory=S] [--password=S] [--disabled] [--ssh-key=S] [--can-search]` | Create a user; the uid is allocated when omitted. `--ssh-key=` is served as glauth's `sshkeys` attribute; `--can-search` grants the search right a bind/service account needs |
 | `ldap user update --name=NAME [--new-name=NEWNAME] ...` | Change only the fields given (a PATCH, ADR-0420); same flags as `add`, and `--disabled` and `--can-search` take `=on\|off` |
@@ -504,8 +524,8 @@ See [`networking.md`](networking.md).
 | `pkg drift` | Every installed package whose recipe is newer than what is installed, against the number installed (#217) |
 | `pkg rebuilds` | Image rebuilds queued but not started. Publishing a recipe queues one for every image tracking that package `rolling` (#236) |
 | `pkg verify` | Installed packages that are recorded but **not actually in their image**, and packages whose headers include files that do not resolve (#281, #289). Reports only; checks every file of every package |
-| `pkg build-log [--name=NAME [--image=IMAGE]]` | Follow a running build's output live; exits when the build ends. 404 when nothing is building. `--name` is required when several builds run (#245); a host build is found by `--name` alone |
-| `pkg build-logs [--last \| --file=NAME]` | The complete retained output of recent builds (#57). No arguments lists them with sizes; `--last` prints the newest; `--file=` prints one |
+| `pkg build log [--name=NAME [--image=IMAGE]]` | Follow a running build's output live; exits when the build ends. 404 when nothing is building. `--name` is required when several builds run (#245); a host build is found by `--name` alone |
+| `pkg build logs [--last \| --file=NAME]` | The complete retained output of recent builds (#57). No arguments lists them with sizes; `--last` prints the newest; `--file=` prints one |
 | `pkg buildenv [ls]` / `pkg buildenv rm NAME` | Composed build environments held on this host, and reclaim one now ([ADR-0221](../adr/0221-build-environments-are-reclaimed-by-last-use.md)) |
 | `pkg recipes` | Every published recipe version |
 | `pkg recipe add --name=NAME --file=PATH [--source=NAME]` | Publish a recipe version on this host. A published `(name, version)` is never overwritten. The file is a CPDL `build.cbs`; shell recipes do not exist (#569). `--source=` names the recipe source a new package belongs to; with one source it is implied, and an owned package stays with its owner (ADR-0324) |
@@ -524,16 +544,16 @@ See [`networking.md`](networking.md).
 | `pkg policy set NAME --policy=highest\|newest\|pinned [--version=V]` | `newest` takes the most recently published recipe; `pinned` holds a version that `update-all` and `follow_rolling` cannot move |
 | `pkg policy clear NAME` | Back to the default |
 | `pkg upstreams` | The upstream discovery kinds a recipe may declare, and their channels ([ADR-0255](../adr/0255-a-recipe-is-a-rule-not-a-version.md)) |
-| `pkg source-catalogue` | What upstream has published, against what this platform has recipes for |
+| `pkg source catalogue` | What upstream has published, against what this platform has recipes for |
 | `pkg trusted-origins ls \| add ORIGIN \| rm ORIGIN \| set [ORIGIN...]` | The origins trusted to authenticate a release by origin (ADR-0323, rung 4): a recipe's `verify origin` counts only when its source's origin is listed. A fresh host trusts none; add the owner's forge with `add https://git.home.arpa` |
 | `pkg bad-versions ls \| clear NAME VERSION` | Package versions that failed at runtime after a roll (ADR-0323): the container went back, and rolling skips any image version carrying one until the package has a newer recipe or it is cleared here. `@IMAGE` names an image version marked when no package differed |
 | `pkg upstream-keys ls NAME \| add NAME --fingerprint=FPR --file=KEY.asc \| rm NAME FPR` | OpenPGP keys that may authenticate NAME's upstream releases (ADR-0318), with the SOURCE whose catalogue supplied each (ADR-0326) -- the normal route, as `recipes/keys/NAME@FPR.asc`. `add` and `rm` are for a host's own key: `add` is refused unless FPR is the key's own fingerprint, and neither touches a catalogue key |
-| `pkg source-policy ls` | Which upstream release each package builds |
-| `pkg source-policy set-default [--channel=C] [--depth=n-<lines>.<releases>]` / `pkg source-policy set NAME [--channel=C] [--depth=D]` / `pkg source-policy clear NAME` | Set the default, set one package's policy, or return it to the default |
-| `pkg source-policy set NAME --pinned=on\|off` | Hold a package where it is (#565): discovery writes no new revision for it, and the catalogue reports the release as held. Alone, it changes only the hold; `clear` keeps a hold |
-| `pkg cache-config show` / `pkg cache-config set --max-bytes=N` | The local build-artifact cache's size cap |
-| `pkg cache-status` | Cache occupancy |
-| `pkg cache-clear` | Remove every cached artifact |
+| `pkg source policy ls` | Which upstream release each package builds |
+| `pkg source policy set-default [--channel=C] [--depth=n-<lines>.<releases>]` / `pkg source policy set NAME [--channel=C] [--depth=D]` / `pkg source policy clear NAME` | Set the default, set one package's policy, or return it to the default |
+| `pkg source policy set NAME --pinned=on\|off` | Hold a package where it is (#565): discovery writes no new revision for it, and the catalogue reports the release as held. Alone, it changes only the hold; `clear` keeps a hold |
+| `pkg cache config show` / `pkg cache config set --max-bytes=N` | The local build-artifact cache's size cap |
+| `pkg cache status` | Cache occupancy |
+| `pkg cache clear` | Remove every cached artifact |
 | `pkg repository ls` / `pkg repository add NAME --url=URL [--token=TOKEN] [--push=on\|off]` / `pkg repository set NAME [--url=URL] [--token=TOKEN \| --clear-token] [--push=on\|off]` / `pkg repository rm NAME` | Where built packages come from, in order ([ADR-0324](../adr/0324-many-recipe-sources-and-many-package-repositories.md)): mirrors tried in turn, every copy verified, so order is speed and never trust. `--push=on` makes a fresh build publish its result there ([ADR-0201](../adr/0201-artifacts-are-retrievable-and-self-publishing.md)); off by default, needs a token. Every repository marked push gets its own copy |
 | `pkg artifact-publish NAME` | Publish an already-built artifact without rebuilding it |
 | `pkg artifact-export NAME [--out=FILE]` | Download a hostbuild package's artifact (`kernel`, `cix`) to a local file, a `.cixpkg` written by `cbs package` and named `{name}-{version}.cixpkg` by default (ADR-0328) |

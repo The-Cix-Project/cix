@@ -274,7 +274,7 @@ static int url_encode_component(const char *in, char *out, size_t out_size)
  * It presents as an intermittent hang rather than as corruption,
  * because whether the frame is eaten depends entirely on whether it
  * arrives before the reader stops. In cixctl console it costs the
- * shell prompt; in cixctl pkg build-log, the first log lines; in
+ * shell prompt; in cixctl pkg build log, the first log lines; in
  * test_console_exec it cost the ONLY frame the test was waiting for,
  * five times in the last ten releases, which is how this was found.
  *

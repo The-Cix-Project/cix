@@ -42,7 +42,7 @@ const char *kmodscan_outcome_name(enum kmodscan_outcome o);
 /* What ran a sweep. */
 enum kmodscan_trigger {
 	KMODSCAN_TRIGGER_START,
-	KMODSCAN_TRIGGER_REQUEST,  /* POST /v1/system/kmod-scan */
+	KMODSCAN_TRIGGER_REQUEST,  /* POST /v1/system/kmod/scan */
 	KMODSCAN_TRIGGER_OVERFLOW, /* the uevent socket dropped events */
 };
 
@@ -58,7 +58,7 @@ struct kmodscan_entry {
 };
 
 /* A job's result: every alias it met and what happened to each module.
- * A sweep's report is GET /v1/system/kmod-scan; an explicit load's has
+ * A sweep's report is GET /v1/system/kmod/scan; an explicit load's has
  * one alias, the name as asked. */
 struct kmodscan_report {
 	char **aliases;
@@ -128,7 +128,7 @@ int kmodscan_report_read(struct kmodscan_report *r, int fd);
 void kmodscan_report_say(const struct kmodscan_report *r, enum kmod_origin origin);
 
 /*
- * The setter for GET /v1/system/kmod-scan: r, a finished sweep's report,
+ * The setter for GET /v1/system/kmod/scan: r, a finished sweep's report,
  * becomes the last one (r is left empty), its lines and its summary are
  * said, no sweep is pending any more, and the read is announced.
  */
@@ -165,7 +165,7 @@ int kmodscan_restore_json(const struct json_value *o);
  * start-up loads are not run at all (not --init-mode). */
 void kmodscan_not_run(const char *why);
 
-/* GET /v1/system/kmod-scan: the last sweep's report. */
+/* GET /v1/system/kmod/scan: the last sweep's report. */
 void kmodscan_write_json(struct json_writer *w);
 
 /*

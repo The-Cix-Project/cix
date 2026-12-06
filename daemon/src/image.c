@@ -1,6 +1,7 @@
 #include "image.h"
 #include "json.h"
 #include "namecheck.h"
+#include "generated/cix_api.h" /* cix_api_name_reserved(), ADR-0418 */
 #include "persist.h"
 #include "pkg.h"
 #include "registry.h"
@@ -37,9 +38,12 @@ void image_init(const char *images_dir)
 	snprintf(g_images_dir, sizeof(g_images_dir), "%s", images_dir);
 }
 
+/* ADR-0418: `gc` and `recipes` sit beside /images/{name}, so an image
+ * by either name could be made and never read. */
 static int image_name_is_valid(const char *name)
 {
-	return simple_name_is_valid(name, PKG_IMAGE_NAME_MAX);
+	return simple_name_is_valid(name, PKG_IMAGE_NAME_MAX) &&
+	       !cix_api_name_reserved("/images", name);
 }
 
 static void manifest_path(const char *name, char *out, size_t out_size)

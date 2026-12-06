@@ -192,7 +192,7 @@ static void respond_diskrole_error(int fd, enum diskrole_error err)
 	case DISKROLE_ERR_DUPLICATE:
 		respond_error(fd, 409, "Conflict",
 		              "this disk already has a role assigned, under this name or, if it came "
-		              "back under another one, under the name it had (GET /v1/storage-roles, "
+		              "back under another one, under the name it had (GET /v1/storage/roles, "
 		              "fs_uuid)");
 		break;
 	case DISKROLE_ERR_FULL:
@@ -370,7 +370,7 @@ void handle_diskrole_delete(int fd, const char *disk_name)
 		              "this disk is the active rebuildable-storage, log-storage or data-storage "
 		              "placement, the configured backup-config disk, or the current swap placement "
 		              "(issue #28) -- migrate away first (POST .../migrate to a different disk or "
-		              "disk: null, PUT /v1/system/backup-config with a different disk/null, or "
+		              "disk: null, PUT /v1/system/backup/config with a different disk/null, or "
 		              "POST /v1/system/swap with a different disk/omitted) before removing its role");
 		return;
 	}
@@ -414,7 +414,7 @@ void respond_diskformat_error(int fd, enum diskformat_error err)
 		break;
 	case DISKFORMAT_ERR_NO_ROLE:
 		respond_error(fd, 400, "Bad Request",
-		              "this disk has no assigned role -- assign one via POST /v1/storage-roles first");
+		              "this disk has no assigned role -- assign one via POST /v1/storage/roles first");
 		break;
 	case DISKFORMAT_ERR_BUSY:
 		respond_error(fd, 409, "Conflict", "a format job is already running");
@@ -635,7 +635,7 @@ static void respond_diskpart_error(int fd, enum diskpart_error err)
 	case DISKPART_ERR_HAS_ROLE:
 		respond_error(fd, 409, "Conflict",
 		              "this disk or partition already has a role assigned -- remove it first "
-		              "(DELETE /v1/storage-roles/{name})");
+		              "(DELETE /v1/storage/roles/{name})");
 		break;
 	case DISKPART_ERR_MOUNTED:
 		respond_error(fd, 409, "Conflict",

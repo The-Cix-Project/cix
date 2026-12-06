@@ -1682,7 +1682,7 @@ static int install_expect_queued(const struct cix_client *c, const char *body,
 		ok = 0;
 	}
 	cix_response_free(&r);
-	snprintf(path, sizeof(path), "/v1/pkg/install-queue/%s/%s", image, name);
+	snprintf(path, sizeof(path), "/v1/pkg/install/queue/%s/%s", image, name);
 	memset(&r, 0, sizeof(r));
 	if (cix_client_request(c, "DELETE", path, NULL, &r) != 0 || r.status != 204) {
 		fprintf(stderr, "FAIL: %s: removing the queued install answered %d\n", label, r.status);
@@ -2866,7 +2866,7 @@ int main(void)
 
 							memset(&lr, 0, sizeof(lr));
 							if (logf != NULL && logf[0] != '\0' &&
-							    cix_client_request(&client, "GET", "/v1/pkg/build-logs", NULL,
+							    cix_client_request(&client, "GET", "/v1/pkg/build/logs", NULL,
 							                       &lr) == 0 &&
 							    lr.status == 200) {
 								const struct json_value *ll = json_object_get(lr.json, "logs");
@@ -3228,7 +3228,7 @@ int main(void)
 
 		/* The publish recorded the owner, and a named source wins. */
 		memset(&r, 0, sizeof(r));
-		if (cix_client_request(&client, "GET", "/v1/pkg/source-ownership", NULL, &r) != 0 ||
+		if (cix_client_request(&client, "GET", "/v1/pkg/sources/ownership", NULL, &r) != 0 ||
 		    r.body == NULL || strstr(r.body, "package:tokown") == NULL ||
 		    strstr(r.body, "package:tokother") == NULL) {
 			fprintf(stderr, "FAIL: ADR-0324 publishing with a source must record it as the "
@@ -3534,7 +3534,7 @@ int main(void)
 		}
 
 		memset(&r, 0, sizeof(r));
-		if (cix_client_request(&client, "GET", "/v1/pkg/build-logs", NULL, &r) != 0 ||
+		if (cix_client_request(&client, "GET", "/v1/pkg/build/logs", NULL, &r) != 0 ||
 		    r.status != 200) {
 			fprintf(stderr, "FAIL: #57 GET build-logs, status=%d\n", r.status);
 			ok = 0;
@@ -3566,7 +3566,7 @@ int main(void)
 		if (logfile[0] != '\0') {
 			char path[512];
 
-			snprintf(path, sizeof(path), "/v1/pkg/build-logs/%s", logfile);
+			snprintf(path, sizeof(path), "/v1/pkg/build/logs/%s", logfile);
 			memset(&r, 0, sizeof(r));
 			if (cix_client_request(&client, "GET", path, NULL, &r) != 0 || r.status != 200) {
 				fprintf(stderr, "FAIL: #57 reading %s, status=%d\n", path, r.status);
@@ -3590,7 +3590,7 @@ int main(void)
 		 * request and this opens a file with it, so traversal is
 		 * refused rather than sanitised into something plausible. */
 		memset(&r, 0, sizeof(r));
-		if (cix_client_request(&client, "GET", "/v1/pkg/build-logs/../../../etc/passwd", NULL, &r) ==
+		if (cix_client_request(&client, "GET", "/v1/pkg/build/logs/../../../etc/passwd", NULL, &r) ==
 		        0 &&
 		    r.status == 200) {
 			fprintf(stderr, "FAIL: #57 path traversal in a build-log name was served\n");
@@ -6143,7 +6143,7 @@ skip_rolling_rebuild:
 		}
 		if (dok) {
 			memset(&r, 0, sizeof(r));
-			if (cix_client_request(&client, "GET", "/v1/pkg/build-logs", NULL, &r) == 0 &&
+			if (cix_client_request(&client, "GET", "/v1/pkg/build/logs", NULL, &r) == 0 &&
 			    r.status == 200 && r.json != NULL) {
 				const struct json_value *logs = json_object_get(r.json, "logs");
 				size_t k;
@@ -6249,7 +6249,7 @@ skip_rolling_rebuild:
 		}
 		if (ook) {
 			memset(&r, 0, sizeof(r));
-			if (cix_client_request(&client, "GET", "/v1/pkg/build-logs", NULL, &r) == 0 &&
+			if (cix_client_request(&client, "GET", "/v1/pkg/build/logs", NULL, &r) == 0 &&
 			    r.status == 200 && r.json != NULL) {
 				const struct json_value *logs = json_object_get(r.json, "logs");
 				size_t k;
@@ -7606,9 +7606,9 @@ skip_hostbuild:
 			}
 			cix_response_free(&r);
 			memset(&r, 0, sizeof(r));
-			if (cix_client_request(&client, "GET", "/v1/pkg/install-queue", NULL, &r) != 0 ||
+			if (cix_client_request(&client, "GET", "/v1/pkg/install/queue", NULL, &r) != 0 ||
 			    r.status != 200 || r.body == NULL || strstr(r.body, "\"uses701b\"") == NULL) {
-				fprintf(stderr, "FAIL: #711 uses701b is not in GET /v1/pkg/install-queue: %s\n",
+				fprintf(stderr, "FAIL: #711 uses701b is not in GET /v1/pkg/install/queue: %s\n",
 				        r.body != NULL ? r.body : "");
 				ok = 0;
 			}
@@ -7656,7 +7656,7 @@ skip_hostbuild:
 				}
 			}
 			memset(&r, 0, sizeof(r));
-			if (cix_client_request(&client, "GET", "/v1/pkg/install-queue", NULL, &r) != 0 ||
+			if (cix_client_request(&client, "GET", "/v1/pkg/install/queue", NULL, &r) != 0 ||
 			    r.status != 200 || r.body == NULL || strstr(r.body, "\"depth\":0") == NULL) {
 				fprintf(stderr, "FAIL: #711 the install queue is not empty afterwards: %s\n",
 				        r.body != NULL ? r.body : "");
@@ -9668,7 +9668,7 @@ skip_resume:
 		/* No source is writable: nothing is committed. */
 		if (stage_ok) {
 			memset(&r, 0, sizeof(r));
-			if (cix_client_request(&client, "POST", "/v1/pkg/recipe-commit", json_body, &r) != 0 ||
+			if (cix_client_request(&client, "POST", "/v1/pkg/recipes/commit", json_body, &r) != 0 ||
 			    r.status != 409 || r.body == NULL || strstr(r.body, "writable") == NULL) {
 				fprintf(stderr, "FAIL: ADR-0324 a commit with no writable source must be 409 "
 				                "naming it, got %d: %s\n",
@@ -9735,7 +9735,7 @@ skip_resume:
 		/* The commit itself: forge first, then the store. */
 		if (stage_ok) {
 			memset(&r, 0, sizeof(r));
-			if (cix_client_request(&client, "POST", "/v1/pkg/recipe-commit", json_body, &r) != 0 ||
+			if (cix_client_request(&client, "POST", "/v1/pkg/recipes/commit", json_body, &r) != 0 ||
 			    r.status != 202) {
 				fprintf(stderr, "FAIL: ADR-0323 POST recipe-commit expected 202, got %d: %s\n",
 				        r.status, r.body != NULL ? r.body : "");
@@ -9751,7 +9751,7 @@ skip_resume:
 			st_c[0] = '\0';
 			for (waited = 0; waited < 120; waited++) {
 				memset(&r, 0, sizeof(r));
-				if (cix_client_request(&client, "GET", "/v1/pkg/recipe-commit", NULL, &r) == 0 &&
+				if (cix_client_request(&client, "GET", "/v1/pkg/recipes/commit", NULL, &r) == 0 &&
 				    r.json != NULL && json_str_field(r.json, "state") != NULL &&
 				    strcmp(json_str_field(r.json, "state"), "running") != 0)
 					break;
@@ -9819,7 +9819,7 @@ skip_resume:
 
 			/* The same version again: refused before git. */
 			memset(&r, 0, sizeof(r));
-			if (cix_client_request(&client, "POST", "/v1/pkg/recipe-commit", json_body, &r) != 0 ||
+			if (cix_client_request(&client, "POST", "/v1/pkg/recipes/commit", json_body, &r) != 0 ||
 			    r.status != 409) {
 				fprintf(stderr, "FAIL: ADR-0323 committing a published version again must be "
 				                "409, got %d\n",
@@ -9830,7 +9830,7 @@ skip_resume:
 
 			/* A recipe that would not publish never reaches git. */
 			memset(&r, 0, sizeof(r));
-			if (cix_client_request(&client, "POST", "/v1/pkg/recipe-commit",
+			if (cix_client_request(&client, "POST", "/v1/pkg/recipes/commit",
 			                       "{\"name\":\"commitpkg\",\"content\":\"package {\"}", &r) != 0 ||
 			    r.status != 400) {
 				fprintf(stderr, "FAIL: ADR-0323 an invalid recipe must be 400 before any "
@@ -9872,7 +9872,7 @@ skip_resume:
 			cix_response_free(&r);
 			for (waited = 0; waited < 120; waited++) {
 				memset(&r, 0, sizeof(r));
-				if (cix_client_request(&client, "GET", "/v1/pkg/recipe-commit", NULL, &r) == 0 &&
+				if (cix_client_request(&client, "GET", "/v1/pkg/recipes/commit", NULL, &r) == 0 &&
 				    r.json != NULL && json_str_field(r.json, "state") != NULL &&
 				    strcmp(json_str_field(r.json, "state"), "running") != 0)
 					break;
@@ -10013,7 +10013,7 @@ skip_resume:
 			jw_free(&w);
 			memset(&r, 0, sizeof(r));
 			if (two == NULL ||
-			    cix_client_request(&client, "POST", "/v1/pkg/recipe-commit", two, &r) != 0 ||
+			    cix_client_request(&client, "POST", "/v1/pkg/recipes/commit", two, &r) != 0 ||
 			    r.status != 202) {
 				fprintf(stderr, "FAIL: ADR-0323 POST commitpkg 1.1 expected 202, got %d\n",
 				        r.status);
@@ -10022,7 +10022,7 @@ skip_resume:
 			cix_response_free(&r);
 			for (waited = 0; waited < 120; waited++) {
 				memset(&r, 0, sizeof(r));
-				if (cix_client_request(&client, "GET", "/v1/pkg/recipe-commit", NULL, &r) == 0 &&
+				if (cix_client_request(&client, "GET", "/v1/pkg/recipes/commit", NULL, &r) == 0 &&
 				    r.json != NULL && json_str_field(r.json, "state") != NULL &&
 				    strcmp(json_str_field(r.json, "state"), "running") != 0)
 					break;
@@ -10065,7 +10065,7 @@ skip_resume:
 					snprintf(withsrc, blen + 32, "%.*s,\"source\":\"forge2\"}", (int)(blen - 1),
 					         two);
 					memset(&r, 0, sizeof(r));
-					if (cix_client_request(&client, "POST", "/v1/pkg/recipe-commit", withsrc,
+					if (cix_client_request(&client, "POST", "/v1/pkg/recipes/commit", withsrc,
 					                       &r) != 0 ||
 					    r.status != 409 || r.body == NULL ||
 					    strstr(r.body, "belongs to source forge") == NULL) {
@@ -10122,7 +10122,7 @@ skip_resume:
 		}
 
 		/*
-		 * ADR-0323's author stage: POST /pkg/recipe-revise writes the next
+		 * ADR-0323's author stage: POST /pkg/recipes/revise writes the next
 		 * revision with cbs revise and commits it exactly as a commit is.
 		 * Refusals first -- no recipe, a malformed digest, no
 		 * verification, a version that is not newer -- then a real one,
@@ -10159,7 +10159,7 @@ skip_resume:
 
 			for (k = 0; k < sizeof(refused) / sizeof(refused[0]); k++) {
 				memset(&r, 0, sizeof(r));
-				if (cix_client_request(&client, "POST", "/v1/pkg/recipe-revise", refused[k].body,
+				if (cix_client_request(&client, "POST", "/v1/pkg/recipes/revise", refused[k].body,
 				                       &r) != 0 ||
 				    r.status != refused[k].status || r.body == NULL ||
 				    strstr(r.body, refused[k].says) == NULL) {
@@ -10177,7 +10177,7 @@ skip_resume:
 			         "\"verification\":\"the test fixture's own tarball\"}",
 			         test_http_src(tarball), sha);
 			memset(&r, 0, sizeof(r));
-			if (cix_client_request(&client, "POST", "/v1/pkg/recipe-revise", rbody, &r) != 0 ||
+			if (cix_client_request(&client, "POST", "/v1/pkg/recipes/revise", rbody, &r) != 0 ||
 			    r.status != 202) {
 				fprintf(stderr, "FAIL: ADR-0323 POST recipe-revise expected 202, got %d: %s\n",
 				        r.status, r.body != NULL ? r.body : "");
@@ -10186,7 +10186,7 @@ skip_resume:
 			cix_response_free(&r);
 			for (waited = 0; waited < 120; waited++) {
 				memset(&r, 0, sizeof(r));
-				if (cix_client_request(&client, "GET", "/v1/pkg/recipe-commit", NULL, &r) == 0 &&
+				if (cix_client_request(&client, "GET", "/v1/pkg/recipes/commit", NULL, &r) == 0 &&
 				    r.json != NULL && json_str_field(r.json, "state") != NULL &&
 				    strcmp(json_str_field(r.json, "state"), "running") != 0)
 					break;
@@ -10248,7 +10248,7 @@ skip_resume:
 			         "\"verification\":\"the test fixture's own tarball\"}",
 			         test_http_src(tarball), sha);
 			memset(&r, 0, sizeof(r));
-			if (cix_client_request(&client, "POST", "/v1/pkg/recipe-revise", rbody, &r) != 0) {
+			if (cix_client_request(&client, "POST", "/v1/pkg/recipes/revise", rbody, &r) != 0) {
 				fprintf(stderr, "FAIL: ADR-0323 POST recipe-revise 1.3 got no answer\n");
 				ok = 0;
 			} else if (r.status == 400) {
@@ -10261,7 +10261,7 @@ skip_resume:
 				cix_response_free(&r);
 				for (waited = 0; waited < 120; waited++) {
 					memset(&r, 0, sizeof(r));
-					if (cix_client_request(&client, "GET", "/v1/pkg/recipe-commit", NULL, &r) == 0 &&
+					if (cix_client_request(&client, "GET", "/v1/pkg/recipes/commit", NULL, &r) == 0 &&
 					    r.json != NULL && json_str_field(r.json, "state") != NULL &&
 					    strcmp(json_str_field(r.json, "state"), "running") != 0)
 						break;
@@ -10324,7 +10324,7 @@ skip_resume:
 			jw_str(&w, recipe);
 			jw_obj_close(&w);
 			memset(&r, 0, sizeof(r));
-			if (cix_client_request(&client, "POST", "/v1/pkg/recipe-commit", w.buf, &r) != 0 ||
+			if (cix_client_request(&client, "POST", "/v1/pkg/recipes/commit", w.buf, &r) != 0 ||
 			    r.status != 202) {
 				fprintf(stderr, "FAIL: cix#567 committing commitpkg 1.4 expected 202, got %d: %s\n",
 				        r.status, r.body != NULL ? r.body : "");
@@ -10334,7 +10334,7 @@ skip_resume:
 			jw_free(&w);
 			for (waited = 0; waited < 120; waited++) {
 				memset(&r, 0, sizeof(r));
-				if (cix_client_request(&client, "GET", "/v1/pkg/recipe-commit", NULL, &r) == 0 &&
+				if (cix_client_request(&client, "GET", "/v1/pkg/recipes/commit", NULL, &r) == 0 &&
 				    r.json != NULL && json_str_field(r.json, "state") != NULL &&
 				    strcmp(json_str_field(r.json, "state"), "running") != 0)
 					break;
@@ -10348,7 +10348,7 @@ skip_resume:
 			         "\"verification\":\"the test fixture's own tarball\"}",
 			         test_http_src(tarball), sha);
 			memset(&r, 0, sizeof(r));
-			if (cix_client_request(&client, "POST", "/v1/pkg/recipe-revise", rbody, &r) != 0 ||
+			if (cix_client_request(&client, "POST", "/v1/pkg/recipes/revise", rbody, &r) != 0 ||
 			    r.status != 400 || r.body == NULL ||
 			    strstr(r.body, "still names the old release 1.4") == NULL ||
 			    strstr(r.body, "${version}") == NULL) {
@@ -10494,7 +10494,7 @@ skip_resume:
 
 				found = 0;
 				memset(&r, 0, sizeof(r));
-				if (cix_client_request(&client, "GET", "/v1/pkg/source-catalogue", NULL, &r) == 0 &&
+				if (cix_client_request(&client, "GET", "/v1/pkg/sources/catalogue", NULL, &r) == 0 &&
 				    r.json != NULL &&
 				    (pkgs = json_object_get(r.json, "packages")) != NULL &&
 				    pkgs->type == JSON_ARRAY) {
@@ -10708,7 +10708,7 @@ skip_resume:
 				size_t k;
 
 				memset(&r, 0, sizeof(r));
-				if (cix_client_request(&client, "GET", "/v1/pkg/source-catalogue", NULL, &r) == 0 &&
+				if (cix_client_request(&client, "GET", "/v1/pkg/sources/catalogue", NULL, &r) == 0 &&
 				    r.json != NULL &&
 				    (pkgs = json_object_get(r.json, "packages")) != NULL &&
 				    pkgs->type == JSON_ARRAY) {
@@ -10763,7 +10763,7 @@ skip_resume:
 				int shape_ok = 1;
 
 				memset(&r, 0, sizeof(r));
-				if (cix_client_request(&client, "GET", "/v1/pkg/source-catalogue", NULL, &r) != 0 ||
+				if (cix_client_request(&client, "GET", "/v1/pkg/sources/catalogue", NULL, &r) != 0 ||
 				    r.status != 200 || r.json == NULL) {
 					fprintf(stderr, "FAIL: cix#574 GET source-catalogue, status=%d\n", r.status);
 					ok = 0;
@@ -10927,7 +10927,7 @@ skip_resume:
 				fprintf(stderr, "      schedule: %.400s\n", r.body != NULL ? r.body : "");
 				cix_response_free(&r);
 				memset(&r, 0, sizeof(r));
-				cix_client_request(&client, "GET", "/v1/pkg/recipe-commit", NULL, &r);
+				cix_client_request(&client, "GET", "/v1/pkg/recipes/commit", NULL, &r);
 				fprintf(stderr, "      recipe-commit: %.400s\n", r.body != NULL ? r.body : "");
 				cix_response_free(&r);
 				ok = 0;
@@ -11081,7 +11081,7 @@ skip_resume:
 				cix_response_free(&r);
 			}
 			memset(&r, 0, sizeof(r));
-			if (cix_client_request(&client, "GET", "/v1/pkg/source-ownership", NULL, &r) != 0 ||
+			if (cix_client_request(&client, "GET", "/v1/pkg/sources/ownership", NULL, &r) != 0 ||
 			    r.body == NULL || strstr(r.body, "\"item\":\"package:shared\"") == NULL ||
 			    strstr(r.body, "srca, srcb") == NULL) {
 				fprintf(stderr, "FAIL: ADR-0324 source-ownership must hold package:shared, "
@@ -11093,7 +11093,7 @@ skip_resume:
 
 			/* Chosen: it arrives from srcb. */
 			memset(&r, 0, sizeof(r));
-			if (cix_client_request(&client, "PUT", "/v1/pkg/source-ownership",
+			if (cix_client_request(&client, "PUT", "/v1/pkg/sources/ownership",
 			                       "{\"item\":\"package:shared\",\"source\":\"srcb\"}", &r) != 0 ||
 			    r.status != 200) {
 				fprintf(stderr, "FAIL: ADR-0324 choosing srcb for shared, status=%d\n", r.status);
@@ -11125,7 +11125,7 @@ skip_resume:
 			/* The choice moves to srca: its copy is a different recipe
 			 * under the same version, so it is refused, not merged. */
 			memset(&r, 0, sizeof(r));
-			cix_client_request(&client, "PUT", "/v1/pkg/source-ownership",
+			cix_client_request(&client, "PUT", "/v1/pkg/sources/ownership",
 			                   "{\"item\":\"package:shared\",\"source\":\"srca\"}", &r);
 			cix_response_free(&r);
 			if (sync_and_wait(&client, st_s, sizeof(st_s), &r) != 0 || !str_eq(st_s, "success") ||
@@ -11161,7 +11161,7 @@ skip_resume:
 				ok = 0;
 			}
 			memset(&r, 0, sizeof(r));
-			cix_client_request(&client, "PUT", "/v1/pkg/source-ownership",
+			cix_client_request(&client, "PUT", "/v1/pkg/sources/ownership",
 			                   "{\"item\":\"package:shared\",\"source\":\"srcb\"}", &r);
 			cix_response_free(&r);
 			if (sync_and_wait(&client, st_s, sizeof(st_s), &r) != 0 || !str_eq(st_s, "success") ||
@@ -11500,7 +11500,7 @@ skip_resume:
 					}
 				}
 				memset(&r, 0, sizeof(r));
-				cix_client_request(&client, "PUT", "/v1/pkg/source-ownership",
+				cix_client_request(&client, "PUT", "/v1/pkg/sources/ownership",
 				                   "{\"item\":\"package:unlisted\",\"source\":\"srcb\"}", &r);
 				cix_response_free(&r);
 				if (run_cmd("tar -cf '%s/api/v1/repos/%s/archive/main.tar.gz' -C '%s/tree/%.2s' "

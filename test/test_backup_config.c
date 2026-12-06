@@ -119,8 +119,8 @@ int main(void)
 
 	/* 1. Default state, fresh daemon: no disk, disabled, no schedule. */
 	memset(&r, 0, sizeof(r));
-	if (cix_client_request(&client, "GET", "/v1/system/backup-config", NULL, &r) != 0 || r.status != 200) {
-		fprintf(stderr, "FAIL: GET /v1/system/backup-config, status=%d\n", r.status);
+	if (cix_client_request(&client, "GET", "/v1/system/backup/config", NULL, &r) != 0 || r.status != 200) {
+		fprintf(stderr, "FAIL: GET /v1/system/backup/config, status=%d\n", r.status);
 		ok = 0;
 	} else {
 		const struct json_value *jdisk = json_object_get(r.json, "disk");
@@ -145,9 +145,9 @@ int main(void)
 	cix_response_free(&r);
 
 	memset(&r, 0, sizeof(r));
-	if (cix_client_request(&client, "GET", "/v1/system/backup-config/status", NULL, &r) != 0 ||
+	if (cix_client_request(&client, "GET", "/v1/system/backup/config/status", NULL, &r) != 0 ||
 	    r.status != 200) {
-		fprintf(stderr, "FAIL: GET /v1/system/backup-config/status, status=%d\n", r.status);
+		fprintf(stderr, "FAIL: GET /v1/system/backup/config/status, status=%d\n", r.status);
 		ok = 0;
 	} else {
 		const char *state = json_str_field(r.json, "state");
@@ -163,7 +163,7 @@ int main(void)
 	/* 2. Snapshot-now with no disk configured -> real, immediate,
 	 * synchronous failure -- always deterministic, no hardware needed. */
 	memset(&r, 0, sizeof(r));
-	if (cix_client_request(&client, "POST", "/v1/system/backup-config/snapshot-now", NULL, &r) != 0 ||
+	if (cix_client_request(&client, "POST", "/v1/system/backup/config/snapshot-now", NULL, &r) != 0 ||
 	    r.status != 200) {
 		fprintf(stderr, "FAIL: POST snapshot-now (no disk), status=%d\n", r.status);
 		ok = 0;
@@ -188,7 +188,7 @@ int main(void)
 	 * note, mirroring daemon-config): setting one field must not touch
 	 * the others. */
 	memset(&r, 0, sizeof(r));
-	if (cix_client_request(&client, "PUT", "/v1/system/backup-config", "{\"enabled\":true}", &r) != 0 ||
+	if (cix_client_request(&client, "PUT", "/v1/system/backup/config", "{\"enabled\":true}", &r) != 0 ||
 	    r.status != 200) {
 		fprintf(stderr, "FAIL: PUT backup-config (enabled only), status=%d\n", r.status);
 		ok = 0;
@@ -196,7 +196,7 @@ int main(void)
 	cix_response_free(&r);
 
 	memset(&r, 0, sizeof(r));
-	if (cix_client_request(&client, "GET", "/v1/system/backup-config", NULL, &r) != 0 || r.status != 200) {
+	if (cix_client_request(&client, "GET", "/v1/system/backup/config", NULL, &r) != 0 || r.status != 200) {
 		fprintf(stderr, "FAIL: GET backup-config after partial updates, status=%d\n", r.status);
 		ok = 0;
 	} else {
@@ -214,7 +214,7 @@ int main(void)
 	 * still sending it would otherwise believe it had set a schedule.
 	 */
 	memset(&r, 0, sizeof(r));
-	if (cix_client_request(&client, "PUT", "/v1/system/backup-config", "{\"interval_hours\":6}", &r) !=
+	if (cix_client_request(&client, "PUT", "/v1/system/backup/config", "{\"interval_hours\":6}", &r) !=
 	            0 ||
 	    r.status != 400) {
 		fprintf(stderr, "FAIL: PUT backup-config with the removed interval_hours expected 400, "
@@ -260,8 +260,8 @@ int main(void)
 		snprintf(body, sizeof(body), "{\"disk_name\":\"%s\",\"role\":\"volume-storage\"}",
 		         non_os_disk);
 		memset(&r, 0, sizeof(r));
-		if (cix_client_request(&client, "POST", "/v1/storage-roles", body, &r) != 0 || r.status != 201) {
-			fprintf(stderr, "FAIL: POST /v1/storage-roles (volume-storage), status=%d\n",
+		if (cix_client_request(&client, "POST", "/v1/storage/roles", body, &r) != 0 || r.status != 201) {
+			fprintf(stderr, "FAIL: POST /v1/storage/roles (volume-storage), status=%d\n",
 			        r.status);
 			ok = 0;
 		}
@@ -269,7 +269,7 @@ int main(void)
 
 		snprintf(body, sizeof(body), "{\"disk\":\"%s\"}", non_os_disk);
 		memset(&r, 0, sizeof(r));
-		if (cix_client_request(&client, "PUT", "/v1/system/backup-config", body, &r) != 0 ||
+		if (cix_client_request(&client, "PUT", "/v1/system/backup/config", body, &r) != 0 ||
 		    r.status != 200) {
 			fprintf(stderr, "FAIL: PUT backup-config with a wrong-role disk, status=%d\n",
 			        r.status);
@@ -278,7 +278,7 @@ int main(void)
 		cix_response_free(&r);
 
 		memset(&r, 0, sizeof(r));
-		if (cix_client_request(&client, "POST", "/v1/system/backup-config/snapshot-now", NULL, &r) !=
+		if (cix_client_request(&client, "POST", "/v1/system/backup/config/snapshot-now", NULL, &r) !=
 		            0 ||
 		    r.status != 200) {
 			fprintf(stderr, "FAIL: POST snapshot-now (wrong role), status=%d\n", r.status);
@@ -304,13 +304,13 @@ int main(void)
 		 * as-designed behavior -- exercised deliberately in scenario 7
 		 * below, not a bug to route around silently here. */
 		memset(&r, 0, sizeof(r));
-		cix_client_request(&client, "PUT", "/v1/system/backup-config", "{\"disk\":null}", &r);
+		cix_client_request(&client, "PUT", "/v1/system/backup/config", "{\"disk\":null}", &r);
 		cix_response_free(&r);
 
 		{
 			char path[96];
 
-			snprintf(path, sizeof(path), "/v1/storage-roles/%s", non_os_disk);
+			snprintf(path, sizeof(path), "/v1/storage/roles/%s", non_os_disk);
 			memset(&r, 0, sizeof(r));
 			cix_client_request(&client, "DELETE", path, NULL, &r);
 			cix_response_free(&r);
@@ -321,15 +321,15 @@ int main(void)
 		 * can't safely exercise) -> a distinct, clear reason. */
 		snprintf(body, sizeof(body), "{\"disk_name\":\"%s\",\"role\":\"backup\"}", non_os_disk);
 		memset(&r, 0, sizeof(r));
-		if (cix_client_request(&client, "POST", "/v1/storage-roles", body, &r) != 0 || r.status != 201) {
-			fprintf(stderr, "FAIL: POST /v1/storage-roles (backup), status=%d\n", r.status);
+		if (cix_client_request(&client, "POST", "/v1/storage/roles", body, &r) != 0 || r.status != 201) {
+			fprintf(stderr, "FAIL: POST /v1/storage/roles (backup), status=%d\n", r.status);
 			ok = 0;
 		}
 		cix_response_free(&r);
 
 		snprintf(body, sizeof(body), "{\"disk\":\"%s\"}", non_os_disk);
 		memset(&r, 0, sizeof(r));
-		if (cix_client_request(&client, "PUT", "/v1/system/backup-config", body, &r) != 0 ||
+		if (cix_client_request(&client, "PUT", "/v1/system/backup/config", body, &r) != 0 ||
 		    r.status != 200) {
 			fprintf(stderr, "FAIL: PUT backup-config with the now-correct-role disk, status=%d\n",
 			        r.status);
@@ -338,7 +338,7 @@ int main(void)
 		cix_response_free(&r);
 
 		memset(&r, 0, sizeof(r));
-		if (cix_client_request(&client, "POST", "/v1/system/backup-config/snapshot-now", NULL, &r) !=
+		if (cix_client_request(&client, "POST", "/v1/system/backup/config/snapshot-now", NULL, &r) !=
 		            0 ||
 		    r.status != 200) {
 			fprintf(stderr, "FAIL: POST snapshot-now (role-correct, unmounted), status=%d\n",
@@ -362,7 +362,7 @@ int main(void)
 		{
 			char path[96];
 
-			snprintf(path, sizeof(path), "/v1/storage-roles/%s", non_os_disk);
+			snprintf(path, sizeof(path), "/v1/storage/roles/%s", non_os_disk);
 			memset(&r, 0, sizeof(r));
 			if (cix_client_request(&client, "DELETE", path, NULL, &r) != 0 || r.status != 409) {
 				fprintf(stderr,
@@ -377,7 +377,7 @@ int main(void)
 		/* Cleanup: clear the backup-config disk first (via PUT
 		 * disk:null), then the role removal above is unblocked. */
 		memset(&r, 0, sizeof(r));
-		if (cix_client_request(&client, "PUT", "/v1/system/backup-config", "{\"disk\":null}", &r) !=
+		if (cix_client_request(&client, "PUT", "/v1/system/backup/config", "{\"disk\":null}", &r) !=
 		            0 ||
 		    r.status != 200) {
 			fprintf(stderr, "FAIL: PUT backup-config disk:null (cleanup), status=%d\n",
@@ -389,7 +389,7 @@ int main(void)
 		{
 			char path[96];
 
-			snprintf(path, sizeof(path), "/v1/storage-roles/%s", non_os_disk);
+			snprintf(path, sizeof(path), "/v1/storage/roles/%s", non_os_disk);
 			memset(&r, 0, sizeof(r));
 			if (cix_client_request(&client, "DELETE", path, NULL, &r) != 0 || r.status != 204) {
 				fprintf(stderr,

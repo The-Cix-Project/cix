@@ -800,7 +800,7 @@ int pkgsource_resolve(const char *item, const char *requested, int writable_only
 		if (!have) {
 			snprintf(err, err_size,
 			         "%.*s %s is offered by %s and no source has been chosen for it -- name "
-			         "one, or choose one first (PUT /v1/pkg/source-ownership)",
+			         "one, or choose one first (PUT /v1/pkg/sources/ownership)",
 			         kind_len, item, name, owner);
 			return -1;
 		}

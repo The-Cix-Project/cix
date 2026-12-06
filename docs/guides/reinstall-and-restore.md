@@ -70,7 +70,7 @@ installer formats.
 
 **Volumes have their own backups, and they are the answer here** (issue #96):
 `cixctl volume backups NAME --enable [--retain=N]` opts a volume into the shared
-snapshot schedule (`PUT /v1/system/volume-backup-config`), `cixctl volume backup
+snapshot schedule (`PUT /v1/system/volume-backup config`), `cixctl volume backup
 NAME` takes one now, and `cixctl volume restore NAME SNAPSHOT` replaces the
 volume's contents with one. **Enable them before you reinstall**, and make sure
 the snapshots live on a disk the installer will not format — they are no use on

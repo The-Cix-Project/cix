@@ -9282,7 +9282,7 @@ async function refreshBuildLogs() {
 
 /*
  * Generated (#592), from `BuildLogEntry`, promoted out of
- * GET /pkg/build-logs' inline items for this table. `modified_at`
+ * GET /pkg/build/logs' inline items for this table. `modified_at`
  * needs no formatting here any more: the schema says it is an instant.
  *
  * #432's reason for this table's guard still holds and is now
@@ -9311,7 +9311,7 @@ function renderBuildLogs(logs) {
  * One floating window for every build log the dashboard shows: a saved
  * log from the Log tab, read once, and a build in flight from the Build
  * overview, followed live over GET /v1/pkg/build/log (a WebSocket, the
- * same one `cixctl pkg build-log` uses). These were two separate inline
+ * same one `cixctl pkg build log` uses). These were two separate inline
  * viewers, and both were a snapshot of the moment they were opened.
  */
 
@@ -9685,7 +9685,7 @@ document.getElementById("running-config-copy").addEventListener("click", async (
 /*
  * Everything this host does on a clock (ADR-0257).
  *
- * The action is picked from GET /schedule-actions, never typed: a
+ * The action is picked from GET /schedules/actions, never typed: a
  * free-text command field on a shell-less host is a shell-exec
  * endpoint, and the closed registry is the security boundary rather
  * than a convenience.
@@ -11960,7 +11960,7 @@ document.getElementById("pkg-cache-clear").addEventListener("click", async () =>
  * The session idle timeout, on the Sessions tab: the setting decides
  * when every row below it expires.
  *
- * PUT /system/hostauth-config replaces the whole config, and an
+ * PUT /system/hostauth/config replaces the whole config, and an
  * omitted ldap_* field reverts to its default -- disabled. So Save
  * reads the config afresh and writes every field back with only the
  * timeout changed, rather than sending the timeout alone, which would
@@ -14713,7 +14713,7 @@ function renderDrift(drift) {
  *
  * The log is the point. A red row with no route to WHY is the
  * true-but-useless diagnostic this platform keeps having to fix
- * elsewhere; the logs already exist (GET /pkg/build-logs) and the page
+ * elsewhere; the logs already exist (GET /pkg/build/logs) and the page
  * simply never asked for them.
  */
 async function openPipelineDrawer(kind, row) {

@@ -5,7 +5,7 @@
 
 /*
  * What lives in the daemon's data directory, and who owns each piece of
- * it (#249, GET /v1/system/data-dir).
+ * it (#249, GET /v1/system/data/dir).
  *
  * The data directory is where every placement that has not been moved
  * to a disk of its own keeps its tree. Nothing could say what was in

@@ -60,7 +60,7 @@ That one call configures both halves (#419, [ADR-0282](../adr/0282-glauths-liste
 **3. The daemon uses it too — a separate switch, because it is a separate client.**
 
 ```sh
-cixctl hostauth-config set --ldap-tls --ldap-port=636
+cixctl hostauth config set --ldap-tls --ldap-port=636
 ```
 
 `cixd` is itself an LDAP client: `POST /login` with `ldap_enabled: true` binds against each entry in `ldap_servers`. With `--ldap-tls` that bind is LDAPS, verified against **this host's own CA** — read from the PKI store at the moment it dials, so a CA reset or an [ADR-0281](../adr/0281-the-ca-leaves-the-box-encrypted-or-it-is-lost.md) import takes effect without a restart (#416).
@@ -245,13 +245,13 @@ Delivers a freshly-generated `bind.secret` (never persisted in plaintext anywher
 
 ### Break-glass recovery (ADR-0146)
 
-Host-auth gating (`GET`/`PUT /system/hostauth-config` and `/system/hostauth/permissions`, [`docs/api/README.md`'s "Host authentication"](../api/README.md#host-authentication-adr-0144)) has no in-band bypass once active, by design — nothing reachable over the REST API can turn it off from the outside. If every login genuinely stops working (every user holding `identity:write` has had their credential rejected, or the LDAP backend serving stale/empty config after a reboot — see [ADR-0146](../adr/0146-ldap-startup-resync-and-break-glass-recovery.md) for the real incident that motivated this tool), the only way back in is physical or hypervisor console access to the machine itself:
+Host-auth gating (`GET`/`PUT /system/hostauth/config` and `/system/hostauth/permissions`, [`docs/api/README.md`'s "Host authentication"](../api/README.md#host-authentication-adr-0144)) has no in-band bypass once active, by design — nothing reachable over the REST API can turn it off from the outside. If every login genuinely stops working (every user holding `identity:write` has had their credential rejected, or the LDAP backend serving stale/empty config after a reboot — see [ADR-0146](../adr/0146-ldap-startup-resync-and-break-glass-recovery.md) for the real incident that motivated this tool), the only way back in is physical or hypervisor console access to the machine itself:
 
 1. Attach the same installer ISO used to originally install this system (`docs/guides/installing.md`) as boot media, and force a reboot.
 2. At the GRUB menu, select **"Cix Recovery"** instead of the normal install entry.
 3. The tool mounts the installed system's `cix-config` partition, where `state/hostauth_config.json` lives (falling back to `cix-containers` for a system whose daemon has not yet moved its state there, `image/src/cix-recover.c`), shows the current host-auth config for confirmation, and requires typing `RESET` (all capitals) before changing anything.
 4. Confirming resets `admin_groups` back to empty and, with it, the permission mapping ([ADR-0317](../adr/0317-permissions-are-declared-by-the-api-contract.md)): the file is rewritten without it, so the next start finds no group granted anything. That is the same state a fresh install starts in, where nobody holds `identity:write` and every API request is answered with no login. Every other setting (LDAP backend config, session idle timeout, every container, every LDAP user/group record) is left completely untouched.
-5. Remove the recovery media and reboot into the normal installed system. Every API request is open again — reconfigure a real admin group (`cixctl hostauth-config set --admin-group=...`), or grant groups their permissions (`PUT /v1/system/hostauth/permissions/{group}`), before anyone relies on gating again.
+5. Remove the recovery media and reboot into the normal installed system. Every API request is open again — reconfigure a real admin group (`cixctl hostauth config set --admin-group=...`), or grant groups their permissions (`PUT /v1/system/hostauth/permissions/{group}`), before anyone relies on gating again.
 
 This is deliberately **not** a network-reachable escape hatch: reaching this tool at all requires the same level of access needed to attach different boot media and power-cycle the machine, which a remote attacker manipulating the REST API alone can never do. The typed confirmation is a second, independent gate on top of that physical-access requirement — a stray or accidental boot into this entry can't silently disable write-gating.
 

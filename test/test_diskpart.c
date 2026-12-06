@@ -832,7 +832,7 @@ int main(void)
 	/* 2. create-table/add-partition on a nonexistent disk -> 404. */
 	if (ok) {
 		memset(&r, 0, sizeof(r));
-		if (cix_client_request(&client, "POST", "/v1/storage/nosuchdisk12345/partition-table",
+		if (cix_client_request(&client, "POST", "/v1/storage/nosuchdisk12345/partitions/table",
 		                       "{\"confirm_disk_name\":\"nosuchdisk12345\"}", &r) != 0 ||
 		    r.status != 404) {
 			fprintf(stderr, "FAIL: partition-table on nonexistent disk: expected 404, got %d\n",
@@ -857,7 +857,7 @@ int main(void)
 	if (ok) {
 		char path[128], body[128];
 
-		snprintf(path, sizeof(path), "/v1/storage/%s/partition-table", part_name);
+		snprintf(path, sizeof(path), "/v1/storage/%s/partitions/table", part_name);
 		snprintf(body, sizeof(body), "{\"confirm_disk_name\":\"%s\"}", part_name);
 		memset(&r, 0, sizeof(r));
 		if (cix_client_request(&client, "POST", path, body, &r) != 0 || r.status != 400) {
@@ -873,7 +873,7 @@ int main(void)
 	if (ok) {
 		char path[128];
 
-		snprintf(path, sizeof(path), "/v1/storage/%s/partition-table", part_parent);
+		snprintf(path, sizeof(path), "/v1/storage/%s/partitions/table", part_parent);
 		memset(&r, 0, sizeof(r));
 		if (cix_client_request(&client, "POST", path, "{\"confirm_disk_name\":\"not-the-right-name\"}",
 		                       &r) != 0 ||
@@ -942,7 +942,7 @@ int main(void)
 	/* 9. invalid disk-name charset -> 400, distinct from not-found. */
 	if (ok) {
 		memset(&r, 0, sizeof(r));
-		if (cix_client_request(&client, "POST", "/v1/storage/bad$name/partition-table",
+		if (cix_client_request(&client, "POST", "/v1/storage/bad$name/partitions/table",
 		                       "{\"confirm_disk_name\":\"bad$name\"}", &r) != 0 ||
 		    r.status != 400) {
 			fprintf(stderr, "FAIL: partition-table with invalid disk name: expected 400, got %d\n",
@@ -963,7 +963,7 @@ int main(void)
 
 		snprintf(body, sizeof(body), "{\"disk_name\":\"%s\",\"role\":\"backup\"}", part_parent);
 		memset(&r, 0, sizeof(r));
-		if (cix_client_request(&client, "POST", "/v1/storage-roles", body, &r) != 0 || r.status != 201) {
+		if (cix_client_request(&client, "POST", "/v1/storage/roles", body, &r) != 0 || r.status != 201) {
 			fprintf(stderr, "FAIL: assigning backup role to %s: expected 201, got %d\n",
 			        part_parent, r.status);
 			ok = 0;
@@ -973,7 +973,7 @@ int main(void)
 	if (ok) {
 		char path[128], body[128];
 
-		snprintf(path, sizeof(path), "/v1/storage/%s/partition-table", part_parent);
+		snprintf(path, sizeof(path), "/v1/storage/%s/partitions/table", part_parent);
 		snprintf(body, sizeof(body), "{\"confirm_disk_name\":\"%s\"}", part_parent);
 		memset(&r, 0, sizeof(r));
 		if (cix_client_request(&client, "POST", path, body, &r) != 0 || r.status != 409) {
@@ -1000,7 +1000,7 @@ int main(void)
 	{
 		char path[128];
 
-		snprintf(path, sizeof(path), "/v1/storage-roles/%s", part_parent);
+		snprintf(path, sizeof(path), "/v1/storage/roles/%s", part_parent);
 		memset(&r, 0, sizeof(r));
 		cix_client_request(&client, "DELETE", path, NULL, &r);
 		cix_response_free(&r);
@@ -1017,7 +1017,7 @@ int main(void)
 
 		snprintf(body, sizeof(body), "{\"disk_name\":\"%s\",\"role\":\"backup\"}", part_name);
 		memset(&r, 0, sizeof(r));
-		if (cix_client_request(&client, "POST", "/v1/storage-roles", body, &r) != 0 || r.status != 201) {
+		if (cix_client_request(&client, "POST", "/v1/storage/roles", body, &r) != 0 || r.status != 201) {
 			fprintf(stderr, "FAIL: assigning backup role to partition %s: expected 201, got %d\n",
 			        part_name, r.status);
 			ok = 0;
@@ -1040,7 +1040,7 @@ int main(void)
 	{
 		char path[128];
 
-		snprintf(path, sizeof(path), "/v1/storage-roles/%s", part_name);
+		snprintf(path, sizeof(path), "/v1/storage/roles/%s", part_name);
 		memset(&r, 0, sizeof(r));
 		cix_client_request(&client, "DELETE", path, NULL, &r);
 		cix_response_free(&r);

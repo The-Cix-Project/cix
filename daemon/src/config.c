@@ -131,7 +131,7 @@ static void cfg_volumes(struct json_writer *w) { volume_write_json_list(w); }
  * a document that would not parse at all.
  *
  * Wrapped here rather than changed there, because its existing caller
- * (GET /system/backup-config) depends on exactly that shape, and this
+ * (GET /system/backup/config) depends on exactly that shape, and this
  * is the second caller arriving -- the cost of adding one belongs to
  * the new caller, not to the working one.
  *

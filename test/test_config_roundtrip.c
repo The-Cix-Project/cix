@@ -260,7 +260,7 @@ int main(void)
 		check(0, "A reads net.ipv4.ip_forward");
 	}
 	cix_response_free(&r);
-	expect(&a, "PUT", "/v1/system/kmod-config/e1000e",
+	expect(&a, "PUT", "/v1/system/kmod/config/e1000e",
 	       "{\"default_options\":{\"debug\":\"1\"},\"autoload\":true}", 200,
 	       "a module's configuration");
 

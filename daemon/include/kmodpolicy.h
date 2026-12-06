@@ -7,7 +7,7 @@
 /*
  * ADR-0348: one policy decides every module load, whoever asks for it.
  *
- * The policy is GET/PUT /v1/system/kmod-policy, persisted beside
+ * The policy is GET/PUT /v1/system/kmod/policy, persisted beside
  * kmod-config: an autoload mode, a blacklist and an allowlist. The
  * verdict is kmod_policy_verdict(), a pure function of the policy, the
  * module, its dependency list and the origin of the request, so the

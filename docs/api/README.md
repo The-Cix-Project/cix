@@ -20,8 +20,8 @@ Default base URL: `http://127.0.0.1/v1` (port 80, loopback-only by default; see 
 | GET | `/whoami` | Is the caller's own bearer token currently authenticated, and its permissions -- `public`, never consumes a single-use session (ADR-0164) |
 | GET, POST | `/whoami/app-passwords` | The same, for the session's own user -- needs a login session, not an app password (#543) |
 | DELETE | `/whoami/app-passwords/{app}` | Revoke one of your own |
-| GET | `/system/hostauth-config` | Current admin-group list, session idle timeout, live-LDAP backend config |
-| PUT | `/system/hostauth-config` | Replace host-auth config (full replacement of admin_groups/idle_timeout_seconds; ldap_* fields optional, including `ldap_tls` for the daemon's own bind) |
+| GET | `/system/hostauth/config` | Current admin-group list, session idle timeout, live-LDAP backend config |
+| PUT | `/system/hostauth/config` | Replace host-auth config (full replacement of admin_groups/idle_timeout_seconds; ldap_* fields optional, including `ldap_tls` for the daemon's own bind) |
 | GET | `/system/hostauth/sessions` | Every active session (username, expires-in, login time, source address) -- never a raw token, before or after issuance (ADR-0152) |
 | DELETE | `/system/hostauth/sessions/{username}` | Revoke every active session for that user -- "log out everywhere" |
 | GET | `/system/hostauth/permissions` | The permission vocabulary, and which permissions each group holds (ADR-0317) |
@@ -29,12 +29,12 @@ Default base URL: `http://127.0.0.1/v1` (port 80, loopback-only by default; see 
 | DELETE | `/system/hostauth/permissions/{group}` | Remove one group's entry, under the same refusal |
 | GET | `/system/boot` | Build version/time, A/B slot, kernel version (`uname`), which device backs each of the platform's five partitions this boot, and the `cix-root` version the running root was sealed from with any version that failed to deploy (ADR-0379) |
 | GET | `/system/stalls` | Times the control plane stopped going round its own loop, recorded by a watchdog process (issue #100) — each record names the daemon's own child processes and what each was doing, so a `wchan` of `do_wait` says *which* wait (issue #399) |
-| GET | `/system/data-dir` | What lives in the daemon's data directory and who owns it (#249): one entry per name, its allocated bytes, the placement that owns it, and whether that owner still lives there (`in_use`) or moved to `live_path` and left the tree behind. Separately mounted subtrees are not walked. `?entry=NAME` lists one level down: a child of `containers` says whether that container is still defined, and `.discard` is the delete queue's trash. Made in a helper child while the request waits |
+| GET | `/system/data/dir` | What lives in the daemon's data directory and who owns it (#249): one entry per name, its allocated bytes, the placement that owns it, and whether that owner still lives there (`in_use`) or moved to `live_path` and left the tree behind. Separately mounted subtrees are not walked. `?entry=NAME` lists one level down: a child of `containers` says whether that container is still defined, and `.discard` is the delete queue's trash. Made in a helper child while the request waits |
 | GET | `/system/kernel-policy` | Which kernel line this box tracks, what that channel currently points at, and how far behind the running kernel is (issue #65) |
 | PUT | `/system/kernel-policy` | Set the channel — `pinned` / `longterm` / `stable` / `mainline` |
 | POST | `/system/kernel-policy/refresh` | Re-ask kernel.org what each channel is at (202; the fetch is async) |
-| GET | `/system/boot-console` | The installed system's own boot console parameters, and what each loader entry currently carries (issue #24) |
-| PUT | `/system/boot-console` | Set them — rewrites the loader entries on the ESP, effective next boot |
+| GET | `/system/boot/console` | The installed system's own boot console parameters, and what each loader entry currently carries (issue #24) |
+| PUT | `/system/boot/console` | Set them — rewrites the loader entries on the ESP, effective next boot |
 | GET | `/system/esp` | The ESP's boot configuration — `loader.conf`'s default **pattern**, every loader entry, and `selected_entry`: which one the firmware will actually boot next (issue #128) |
 | PUT | `/system/esp` | Set the default pattern and/or timeout. A default matching no entry is refused, not warned about |
 | DELETE | `/system/esp/entries/{name}` | Remove one stale loader entry; refuses the last remaining entry for the running slot |
@@ -46,18 +46,18 @@ Default base URL: `http://127.0.0.1/v1` (port 80, loopback-only by default; see 
 | POST | `/system/update` | Write a fresh control-plane squashfs and/or a fresh kernel onto this daemon's own inactive A/B slot |
 | GET | `/system/assembly` | What control-plane assembly is doing right now (issue #182, ADR-0230): `waiting_for` names what an asked-for assembly waits on in the cix-root image, `refused` why it will not start, and `root_image_version` the cix-root version the last one sealed (ADR-0371 phase 3a) |
 | POST | `/system/assembly` | Assemble a control-plane root now — the same assembly the host roll asks for (issue #308). The root is the cix-root image's current version, sealed by its own `usr/libexec/cix/mkbootroot`, so this may first install the kernel hostbuild's `kernel-modules` into cix-root; `409` when cix-root or that mkbootroot is missing (ADR-0371, ADR-0380) |
-| GET | `/system/boot-next` | What is armed to boot next, if anything |
-| POST | `/system/boot-next` | Boot a slot **once**, then revert to normal selection (#154) |
+| GET | `/system/boot/next` | What is armed to boot next, if anything |
+| POST | `/system/boot/next` | Boot a slot **once**, then revert to normal selection (#154) |
 | — | container `userns` field | User namespaces by default; opt-out per container or platform-wide (ADR-0207) |
-| DELETE | `/system/boot-next` | Disarm |
-| GET | `/system/boot-manager` | The ESP's installed boot manager binary -- size, sha256, whether a backup exists (#469) |
-| POST | `/system/boot-manager` | Replace it -- the one file both A/B slots share, with no per-slot fallback |
+| DELETE | `/system/boot/next` | Disarm |
+| GET | `/system/boot/manager` | The ESP's installed boot manager binary -- size, sha256, whether a backup exists (#469) |
+| POST | `/system/boot/manager` | Replace it -- the one file both A/B slots share, with no per-slot fallback |
 | GET | `/system/backup` | Bundle platform configuration state (container defs, networks, DNS, package state, site config) |
 | POST | `/system/restore` | Write a previously-backed-up bundle back to its real state files |
-| GET | `/system/backup-config` | Which disk (if any) automatic backup snapshots write to and whether enabled; when is the `system.backup` schedule (ADR-0257) |
-| PUT | `/system/backup-config` | Update backup-snapshot config (only the fields given are changed) |
-| GET | `/system/backup-config/status` | Outcome of the most recent backup-snapshot attempt |
-| POST | `/system/backup-config/snapshot-now` | Write a backup snapshot to the configured disk right now |
+| GET | `/system/backup/config` | Which disk (if any) automatic backup snapshots write to and whether enabled; when is the `system.backup` schedule (ADR-0257) |
+| PUT | `/system/backup/config` | Update backup-snapshot config (only the fields given are changed) |
+| GET | `/system/backup/config/status` | Outcome of the most recent backup-snapshot attempt |
+| POST | `/system/backup/config/snapshot-now` | Write a backup snapshot to the configured disk right now |
 | GET | `/system/site` | This install's declared identity (`instance_name`/`site_name`/`domain_suffix`) |
 | PUT | `/system/site` | Set this install's site identity |
 | GET | `/system/daemon-config` | cixd's own listen port and HTTP/HTTPS exposure |
@@ -118,14 +118,14 @@ Default base URL: `http://127.0.0.1/v1` (port 80, loopback-only by default; see 
 | GET | `/system/kmod/{name}` | Real `modinfo` for a built/available module, whether loaded or not |
 | POST | `/system/kmod/{name}` | Load it (real `modprobe`, in the module queue); a name may be an alias; options fall back to its own persisted default |
 | DELETE | `/system/kmod/{name}` | Unload it (real `modprobe -r`) |
-| GET | `/system/kmod-config` | Every module with persisted default options and/or boot autoload |
-| PUT | `/system/kmod-config/{name}` | Set default options and/or autoload; only fields given are touched |
-| DELETE | `/system/kmod-config/{name}` | Clear a module's persisted config; never touches whether it's loaded |
-| GET | `/system/kmod-policy` | The policy every module load is decided by: autoload, blacklist, allowlist (ADR-0348) |
-| PUT | `/system/kmod-policy` | Change it; each field given replaces that field. Blacklisting never unloads |
-| GET | `/system/kmod-scan` | The last sweep's report: every modalias, its module, what happened |
-| POST | `/system/kmod-scan` | Queue a sweep of the devices present now; `202`, the report replaces the GET when it finishes |
-| POST | `/system/kmod-build` | Rebuild the kernel with extra in-tree `=m` modules; poll via `/pkg/hostbuild/kernel` |
+| GET | `/system/kmod/config` | Every module with persisted default options and/or boot autoload |
+| PUT | `/system/kmod/config/{name}` | Set default options and/or autoload; only fields given are touched |
+| DELETE | `/system/kmod/config/{name}` | Clear a module's persisted config; never touches whether it's loaded |
+| GET | `/system/kmod/policy` | The policy every module load is decided by: autoload, blacklist, allowlist (ADR-0348) |
+| PUT | `/system/kmod/policy` | Change it; each field given replaces that field. Blacklisting never unloads |
+| GET | `/system/kmod/scan` | The last sweep's report: every modalias, its module, what happened |
+| POST | `/system/kmod/scan` | Queue a sweep of the devices present now; `202`, the report replaces the GET when it finishes |
+| POST | `/system/kmod/build` | Rebuild the kernel with extra in-tree `=m` modules; poll via `/pkg/hostbuild/kernel` |
 | GET | `/system/rolling-config` | The rolling-restart jitter window (`jitter_window_seconds`) and the rollback window (`rollback_window_seconds`, ADR-0323) |
 | PUT | `/system/rolling-config` | Set either or both: `jitter_window_seconds` 0-3600 (0 restarts immediately), `rollback_window_seconds` 10-3600, how long a rolled container has to be ready before it goes back to the version it ran. A 400 changes neither |
 | GET | `/system/pkg-build-config` | The configured pkg install/hostbuild concurrency ceiling (`max_concurrent_jobs`), the shared build memory/CPU budget (`memory_max`/`cpu_max`, ADR-0165, one parent cgroup per #85), the most a recipe's declared `resources { memory }` may raise it to (`memory_max_ceiling`, cix#558) and what the build parent has right now (`memory_max_effective`), plus `active_jobs`/`active_job_names` showing what currently holds those slots |
@@ -170,7 +170,7 @@ Default base URL: `http://127.0.0.1/v1` (port 80, loopback-only by default; see 
 | GET | `/deployments` | List deployments (metadata only) (ADR-0151, renamed #371) |
 | POST | `/deployments` | Add/replace a deployment -- content must be a real `POST /containers` body, its own `"name"` matching the deployment's. **A name a recipe source owns is refused with 409** (ADR-0396): it changes in git first, through the commit below |
 | GET | `/deployments/{name}` | One deployment's full detail: its raw, unsubstituted text, the `version` this host synced or committed it at (`null` when unknown, ADR-0396) |
-| POST | `/deployments/{name}/commit` | Commit a deployment to the writable source that owns it as `recipes/deployment/<name>@<version>.json`, then store it here: git first, as `POST /pkg/recipe-commit` is for a package (ADR-0396, #740). `{version, content, source?}`; the version must be above the one this host holds. 202; poll `GET /pkg/recipe-commit`, whose `kind` is `deployment`. While it runs, an apply of that deployment answers `409` with `Retry-After` (#781), since it would render the content stored before the commit |
+| POST | `/deployments/{name}/commit` | Commit a deployment to the writable source that owns it as `recipes/deployment/<name>@<version>.json`, then store it here: git first, as `POST /pkg/recipes/commit` is for a package (ADR-0396, #740). `{version, content, source?}`; the version must be above the one this host holds. 202; poll `GET /pkg/recipes/commit`, whose `kind` is `deployment`. While it runs, an apply of that deployment answers `409` with `Retry-After` (#781), since it would render the content stored before the commit |
 | DELETE | `/deployments/{name}` | Remove a deployment |
 | POST | `/deployments/{name}/apply` | Render `{name}`'s own stored recipe (substituting any `{{SECRET:KEY}}` tokens from the request's own `secrets` object, and `{{LDAP:URI}}`/`{{LDAP:BASE_DN}}`/`{{LDAP:BIND_DN}}`/`{{LDAP:BIND_PASSWORD}}` tokens from the daemon's own LDAP client config, issue #66 — no per-apply secret, no copied values. `{{LDAP:URI}}` resolves to the same **effective** list the daemon's own `nslcd.conf` rendering uses — the registered servers' live addresses unless an explicit `client_uri` overrides them, health-filtered either way — rather than to the raw stored field, so a deployment that never typed a copy of its own server list still renders a usable URI (#327)) and create the container from it (201). **If the image it names exists but has not been built yet, this returns `202` and waits for it rather than failing** — ADR-0270, see below |
 | GET | `/devices` | List host devices, each with the state every grant is decided by (ADR-0344), and the firmware its driver declares that the host lacks (`firmware`, ADR-0381) |
@@ -183,23 +183,23 @@ Default base URL: `http://127.0.0.1/v1` (port 80, loopback-only by default; see 
 | GET | `/storage` | List real host block devices, including their partitions, for multi-disk management |
 | GET | `/storage/quota` | The quota mode a new btrfs gets (`simple` by default, or `full`) and the mode each mounted btrfs really has, read from its qgroup status item (ADR-0359) |
 | PUT | `/storage/quota` | Set the quota mode a btrfs cixd formats from now on gets; existing filesystems keep theirs, because simple accounting never counts what was written before it was on (ADR-0359) |
-| GET | `/storage-roles` | List persisted disk role assignments |
-| POST | `/storage-roles` | Assign a role (volume-storage/backup/rebuildable-storage/log-storage/swap/data-storage) to a disk or partition |
-| DELETE | `/storage-roles/{name}` | Remove a disk's role assignment |
+| GET | `/storage/roles` | List persisted disk role assignments |
+| POST | `/storage/roles` | Assign a role (volume-storage/backup/rebuildable-storage/log-storage/swap/data-storage) to a disk or partition |
+| DELETE | `/storage/roles/{name}` | Remove a disk's role assignment |
 | GET | `/storage/{name}/format` | Status of the most recent (or running) format+mount job for this disk |
 | POST | `/storage/{name}/format` | Destructive: mkfs (ext4 or btrfs) + mount an already role-assigned disk |
 | POST | `/storage/{name}/unmount` | Detach an already-mounted, non-OS disk from the running system, without touching its content |
-| POST | `/storage/{name}/partition-table` | Destructive: writes a fresh, empty GPT partition table to a whole disk |
+| POST | `/storage/{name}/partitions/table` | Destructive: writes a fresh, empty GPT partition table to a whole disk |
 | POST | `/storage/{name}/partitions` | Append one new partition to a disk's existing table |
 | DELETE | `/storage/{name}/partitions/{partition_name}` | Remove one partition |
-| GET | `/system/log-storage` | Which disk (if any) is the active placement for the consolidated log store |
-| GET | `/system/log-storage/migrate` | Status of the most recent (or running) log-storage migration |
-| POST | `/system/log-storage/migrate` | Move the consolidated log store to a new disk, or back to the default |
+| GET | `/system/logs/storage` | Which disk (if any) is the active placement for the consolidated log store |
+| GET | `/system/logs/storage/migrate` | Status of the most recent (or running) log-storage migration |
+| POST | `/system/logs/storage/migrate` | Move the consolidated log store to a new disk, or back to the default |
 | GET | `/system/rebuildable-storage` | Which disk (if any) is the active placement for images/packages/artifacts |
 | GET | `/system/rebuildable-storage/migrate` | Status of the most recent (or running) rebuildable-storage migration |
 | POST | `/system/rebuildable-storage/migrate` | Move images/packages/artifacts to a new disk, or back to the default |
-| GET | `/system/data-storage` | Which disk (if any) the data directory is placed on (ADR-0364); `null` means the cix-containers partition, and `degraded` that the placed disk was absent at boot |
-| POST | `/system/data-storage/migrate` | Record a move of the data directory to a `data-storage` disk, or back to cix-containers with `null`, for the next boot to make; the log store is carried, and rebuildable storage, volumes and an enabled swap file must already be on disks (409 names which). A disk changed and not yet probed is also a 409, with `Retry-After` ([ADR-0377](../adr/0377-a-block-device-is-read-only-in-a-helper-child.md)). The outcome is `last_move` on the GET |
+| GET | `/system/data/storage` | Which disk (if any) the data directory is placed on (ADR-0364); `null` means the cix-containers partition, and `degraded` that the placed disk was absent at boot |
+| POST | `/system/data/storage/migrate` | Record a move of the data directory to a `data-storage` disk, or back to cix-containers with `null`, for the next boot to make; the log store is carried, and rebuildable storage, volumes and an enabled swap file must already be on disks (409 names which). A disk changed and not yet probed is also a 409, with `Retry-After` ([ADR-0377](../adr/0377-a-block-device-is-read-only-in-a-helper-child.md)). The outcome is `last_move` on the GET |
 | POST | `/containers/{name}/volumes` | Attach a volume to an existing container -- edits the definition, applies on next start (issue #92) |
 | DELETE | `/containers/{name}/volumes/{volume_name}` | Detach it again; never touches the volume or its data |
 | POST | `/storage/{name}/partitions/{partition_name}/resize` | Grow a partition **and** the filesystem inside it — grow only (issue #94) |
@@ -311,11 +311,11 @@ Default base URL: `http://127.0.0.1/v1` (port 80, loopback-only by default; see 
 | POST | `/pkg/sources` | Add a source. Read and untrusted for keys unless `write` / `trust_keys` say otherwise; `write` needs gitea |
 | PUT | `/pkg/sources/{name}` | Partial update of one source; `"token": ""` clears its token, and the name never changes |
 | DELETE | `/pkg/sources/{name}` | Remove a source, what it offered, and any choice naming it. Recipes already published stay |
-| GET | `/pkg/source-ownership` | Items more than one source offers with no choice made (held: synced from none) and the operator's choices |
-| PUT | `/pkg/source-ownership` | Choose the source an item (`package:NAME`, `image:NAME` or `deployment:NAME`) comes from; `"source": ""` clears the choice |
-| POST | `/pkg/recipe-commit` | Commit a CPDL recipe as `recipes/package/<name>@<version>.cbs` to the writable source that owns its package (or the `source` named, for a new package), then publish it here (ADR-0323, ADR-0324). Validated by every test a publish applies first, so nothing that would not publish reaches git. 202; one at a time |
-| GET | `/pkg/recipe-commit` | The last recipe commit: state, path, commit sha, whether it was published here, and why not if it was not |
-| POST | `/pkg/recipe-revise` | The author stage (ADR-0323): write the next revision of a package's newest recipe with `cbs revise` -- `version`, release 1, the main source's `url` and `sha256`, the artifact approval removed, and a changelog naming the digest and the `verification` -- keeping every other byte, then commit and publish it exactly as `/pkg/recipe-commit` does. 404 for a package with no recipe (never a first one), 409 for a version not newer than the newest revision, 400 for a revision that would still name the old release outside a comment, the main url and the changelog, naming the line to write as `${version}` (cix#567). 202; poll `GET /pkg/recipe-commit` |
+| GET | `/pkg/sources/ownership` | Items more than one source offers with no choice made (held: synced from none) and the operator's choices |
+| PUT | `/pkg/sources/ownership` | Choose the source an item (`package:NAME`, `image:NAME` or `deployment:NAME`) comes from; `"source": ""` clears the choice |
+| POST | `/pkg/recipes/commit` | Commit a CPDL recipe as `recipes/package/<name>@<version>.cbs` to the writable source that owns its package (or the `source` named, for a new package), then publish it here (ADR-0323, ADR-0324). Validated by every test a publish applies first, so nothing that would not publish reaches git. 202; one at a time |
+| GET | `/pkg/recipes/commit` | The last recipe commit: state, path, commit sha, whether it was published here, and why not if it was not |
+| POST | `/pkg/recipes/revise` | The author stage (ADR-0323): write the next revision of a package's newest recipe with `cbs revise` -- `version`, release 1, the main source's `url` and `sha256`, the artifact approval removed, and a changelog naming the digest and the `verification` -- keeping every other byte, then commit and publish it exactly as `/pkg/recipes/commit` does. 404 for a package with no recipe (never a first one), 409 for a version not newer than the newest revision, 400 for a revision that would still name the old release outside a comment, the main url and the changelog, naming the line to write as `${version}` (cix#567). 202; poll `GET /pkg/recipes/commit` |
 | POST | `/pkg/sync` | Start an async fetch-and-merge of every configured recipe source (async — returns immediately) |
 | GET | `/pkg/policies` | Per-package rolling policy — which version an omitted version resolves to (issue #64) |
 | PUT | `/pkg/policies/{name}` | Set it: `highest` (default), `newest`, or `pinned` with a version |
@@ -332,8 +332,8 @@ Default base URL: `http://127.0.0.1/v1` (port 80, loopback-only by default; see 
 | PUT | `/schedules/{name}` | Create or replace one |
 | DELETE | `/schedules/{name}` | Remove one |
 | POST | `/schedules/{name}/run` | Run one now, even if disabled |
-| GET | `/schedule-actions` | The actions a schedule may run — a registry, never free text |
-| GET | `/pkg/source-catalogue` | One row per package: what its policy resolves to, and whether a recipe builds it (ADR-0255) |
+| GET | `/schedules/actions` | The actions a schedule may run — a registry, never free text |
+| GET | `/pkg/sources/catalogue` | One row per package: what its policy resolves to, and whether a recipe builds it (ADR-0255) |
 | GET | `/pkg/trusted-origins` | The origins this host trusts to authenticate a release by where it comes from (ADR-0323, rung 4). A fresh host trusts none |
 | PUT | `/pkg/trusted-origins` | Replace the list, `{"origins": ["https://git.home.arpa"]}`. Each entry is a canonical `scheme://host[:port]`, listed once. The only way an origin becomes trusted: an operator's call, never discovery |
 | GET | `/pkg/bad-versions` | Package versions that failed at runtime after a roll (ADR-0323 answer 4): the container went back to the image version it ran before, and every package that differed is marked; when none did, the image version itself is marked as `@<image>`. Rolling skips an image version carrying a mark. A mark ends when the package has a newer recipe |
@@ -342,17 +342,17 @@ Default base URL: `http://127.0.0.1/v1` (port 80, loopback-only by default; see 
 | POST | `/pkg/{name}/upstream-keys` | Install one, `{"fingerprint": "...", "key": "<armored public key>"}`. The fingerprint is the operator's out-of-band pin, and the key is refused unless it is the key's own; never discovery, never trust on first use. 201 with the package's keys |
 | DELETE | `/pkg/{name}/upstream-keys/{fingerprint}` | Remove an operator's key; a release naming it is no longer authenticated. 404 when there is no such key; 409 for one a catalogue supplies, which is removed from that source's `recipes/keys` instead |
 | GET | `/pkg/upstreams` | The discovery kinds a recipe may declare, and the channels each publishes (ADR-0255) |
-| GET | `/pkg/source-policy` | Which upstream *release* packages build — the default plus per-package overrides |
-| PUT | `/pkg/source-policy` | Set the platform-wide default (channel preference + depth) |
+| GET | `/pkg/sources/policy` | Which upstream *release* packages build — the default plus per-package overrides |
+| PUT | `/pkg/sources/policy` | Set the platform-wide default (channel preference + depth) |
 | PUT | `/pkg/{name}/source-policy` | Override it for one package, or hold it: `{"pinned": true}` keeps discovery from authoring the package and `false` lifts the hold. A body naming only `pinned` changes only the hold (#565) |
 | DELETE | `/pkg/{name}/source-policy` | Back to the platform default channel and depth; a hold is kept |
-| GET | `/pkg/build-logs` | Every persisted build log, newest first — the complete output of each recent build (issue #57) |
-| GET | `/pkg/build-logs/{file}` | One build log as plain text, tail-first if it is larger than the response cap |
+| GET | `/pkg/build/logs` | Every persisted build log, newest first — the complete output of each recent build (issue #57) |
+| GET | `/pkg/build/logs/{file}` | One build log as plain text, tail-first if it is larger than the response cap |
 | GET | `/pkg/sync` | The most recent (or currently running) sync's status |
 | GET | `/pkg/drift` | Every installed package whose recipe on disk is newer than what is installed — the aggregate `available_version` has always reported one at a time |
 | GET | `/pkg/verify` | Every installed package whose own recorded files are **not present** in its image's current rootfs (#281), or whose installed headers make includes that do not resolve (#289) |
-| GET | `/pkg/cache-config` | The configured local build-artifact cache size cap, and the source cache's (`source_max_bytes`, ADR-0382) |
-| PUT | `/pkg/cache-config` | Set the cache's size cap, the source cache's, or both (always a real cap — no "unlimited" mode) |
+| GET | `/pkg/cache/config` | The configured local build-artifact cache size cap, and the source cache's (`source_max_bytes`, ADR-0382) |
+| PUT | `/pkg/cache/config` | Set the cache's size cap, the source cache's, or both (always a real cap — no "unlimited" mode) |
 | GET | `/pkg/cache` | Current local build-artifact cache occupancy, and the source cache's (`source_total_bytes`, `source_entry_count`, ADR-0382) |
 | DELETE | `/pkg/cache` | Clear every cached artifact and every cached source (ADR-0382) — an explicit operator reset |
 | GET | `/pkg/repositories` | The package repositories this host pulls built packages from, in order -- mirrors, every copy verified (ADR-0324) |
@@ -369,8 +369,8 @@ Default base URL: `http://127.0.0.1/v1` (port 80, loopback-only by default; see 
 | GET | `/pkg/hostbuild/{name}` | Inspect one hostbuild job's current state |
 | POST | `/pkg/resume` | Build again in a `keep_on_failure`-preserved build container, over its kept workspace and with no fetch. `cbs build` still runs every phase, the source extraction included, so a recipe whose prepare is not repeatable cannot resume yet (#779). A staging failure names its step and errno (#763). It installs, as one image version, what the same install built before it; a runtime dependency neither installed nor kept is `409` (ADR-0416) |
 | GET | `/pkg/rebuilds` | Image rebuilds this host has queued but not started — what publishing a recipe committed it to (issue #236) |
-| GET | `/pkg/install-queue` | Explicit installs waiting for work in flight to end, oldest first ([ADR-0393](../adr/0393-an-install-that-must-wait-is-queued.md), #711): an install blocked only by a job for the same package and image, a shared dependency being installed (#701), or every build slot taken is queued and answered `202 {"queued": true, "position": N, "waiting_for": ...}`, kept across restarts, and started when a package job ends, before the rolling drain |
-| DELETE | `/pkg/install-queue/{image}/{name}` | Remove one queued install before it starts (ADR-0393) |
+| GET | `/pkg/install/queue` | Explicit installs waiting for work in flight to end, oldest first ([ADR-0393](../adr/0393-an-install-that-must-wait-is-queued.md), #711): an install blocked only by a job for the same package and image, a shared dependency being installed (#701), or every build slot taken is queued and answered `202 {"queued": true, "position": N, "waiting_for": ...}`, kept across restarts, and started when a package job ends, before the rolling drain |
+| DELETE | `/pkg/install/queue/{image}/{name}` | Remove one queued install before it starts (ADR-0393) |
 | POST | `/pkg/cancel` | Stop an in-flight build **or fetch**; the entry becomes failed with kind `cancelled` |
 | GET | `/pkg/build/log` | Upgrade to a WebSocket; live-tail a currently-running install/hostbuild job's own stdout/stderr |
 | GET | `/pkg` | List every known package (installed or in-flight) with its state |
@@ -417,6 +417,29 @@ Every error response is `{"error": "message"}` with an appropriate 4xx/5xx statu
 `failed` on its own could not be acted on: a package that could not be *reached* and one that failed to *build* read identically, and every caller had to pattern-match an error string to tell them apart. `cixctl pkg ls` shows the stage and status as `failed:build/failed`; the dashboard shows them next to the state with the message on hover.
 
 The stage is set in the one function that records a failure, `pkg_fail()`, and it is a required parameter of that function — a failure cannot be recorded without saying where it happened.
+
+## Paths moved in 0.2.57-769 (ADR-0418)
+
+A family of resources is one name ([ADR-0418](../adr/0418-the-cli-is-derived-from-the-contract-and-a-resource-family-is-one-name.md) rule 2). In 0.2.57-769 the 31 paths that split a family moved under its word, with no alias: an old path is a 404. Operation names did not change, so MCP tool names and every generated client are unaffected; a hand-written client changes its paths.
+
+| Before | Now |
+|---|---|
+| `/pkg/build-logs`, `/pkg/build-logs/{file}` | `/pkg/build/logs`, `/pkg/build/logs/{file}` |
+| `/pkg/cache-config` | `/pkg/cache/config` |
+| `/pkg/install-queue`, `/pkg/install-queue/{image}/{name}` | `/pkg/install/queue`, `/pkg/install/queue/{image}/{name}` |
+| `/pkg/recipe-commit`, `/pkg/recipe-revise` | `/pkg/recipes/commit`, `/pkg/recipes/revise` |
+| `/pkg/source-catalogue`, `/pkg/source-ownership`, `/pkg/source-policy` | `/pkg/sources/catalogue`, `/pkg/sources/ownership`, `/pkg/sources/policy` |
+| `/schedule-actions` | `/schedules/actions` |
+| `/storage-roles`, `/storage-roles/{name}` | `/storage/roles`, `/storage/roles/{name}` |
+| `/storage/{name}/partition-table` | `/storage/{name}/partitions/table` |
+| `/system/backup-config` (and `/snapshot-now`, `/status`) | `/system/backup/config` (and the same two) |
+| `/system/boot-console`, `/system/boot-manager`, `/system/boot-next` | `/system/boot/console`, `/system/boot/manager`, `/system/boot/next` |
+| `/system/data-dir`, `/system/data-storage` (and `/migrate`) | `/system/data/dir`, `/system/data/storage` (and `/migrate`) |
+| `/system/hostauth-config` | `/system/hostauth/config` |
+| `/system/kmod-build`, `-config` (and `/{name}`), `-policy`, `-scan` | `/system/kmod/build`, `/config` (and `/{name}`), `/policy`, `/scan` |
+| `/system/log-storage` (and `/migrate`) | `/system/logs/storage` (and `/migrate`) |
+
+**A literal beside a `{name}` is a reserved name** of that collection: a source cannot be called `catalogue`, a package `cache`, an image `gc`. The list is derived from the contract's own paths (`cix_api_name_reserved()`, generated by `apigen`), so it is every such word the contract has. A name that arrives in a body (a source, an image, a package's recipe) is refused with 400. A name in a path (a schedule, a kernel module) never reaches its `{name}`, because the router prefers the literal route.
 
 ## The running configuration as one document (ADR-0206)
 
@@ -737,12 +760,12 @@ Authorization: Bearer 6245f4...
 
 **Whether gating is actually in force is reported, and its precondition is protected (#370, restated by #541).** This host once answered unauthenticated writes for four days and nothing anywhere said so — `/health` returned `{"status":"ok"}`, nothing was logged at boot, and the dashboard rendered an open box exactly like a secured one. Two things follow:
 
-- **It is visible.** `GET /system/hostauth-config` carries a computed `gating_active`, `GET /health` carries `auth_gating_active`, the log store gets a `warning` at every boot where gating is inactive, and the dashboard shows a banner. `status` in `/health` deliberately stays `"ok"` — a fresh install has no one holding `identity:write` by design and would otherwise report unhealthy forever, and liveness and authentication are different questions. `/health` is `public`, so the field reaches the operator who needs it.
-- **Nothing ordinary may leave nobody holding `identity:write`, once someone does.** Refused with `409`: deleting the only group that grants it to anyone, or changing that group's `gidnumber` (members carry gids and nothing rewrites theirs when the group's own gid moves, so it empties); deleting, disabling, or removing from those groups the last user who holds it; taking it from the last group that grants it through `PUT /system/hostauth/permissions/{group}`; and a `PUT /system/hostauth-config` whose `admin_groups` would do the same. **Renaming a group is allowed** — [ADR-0147](../adr/0147-ldap-user-group-rename.md) moves its grants with it. Two limits keep this from obstructing anything else: **only the last holder is protected** (while another remains, removing one is ordinary), and **only turning ACTIVE gating off is refused**, so granting permissions before any user holds them still works and remains the normal way to enable gating for the first time.
+- **It is visible.** `GET /system/hostauth/config` carries a computed `gating_active`, `GET /health` carries `auth_gating_active`, the log store gets a `warning` at every boot where gating is inactive, and the dashboard shows a banner. `status` in `/health` deliberately stays `"ok"` — a fresh install has no one holding `identity:write` by design and would otherwise report unhealthy forever, and liveness and authentication are different questions. `/health` is `public`, so the field reaches the operator who needs it.
+- **Nothing ordinary may leave nobody holding `identity:write`, once someone does.** Refused with `409`: deleting the only group that grants it to anyone, or changing that group's `gidnumber` (members carry gids and nothing rewrites theirs when the group's own gid moves, so it empties); deleting, disabling, or removing from those groups the last user who holds it; taking it from the last group that grants it through `PUT /system/hostauth/permissions/{group}`; and a `PUT /system/hostauth/config` whose `admin_groups` would do the same. **Renaming a group is allowed** — [ADR-0147](../adr/0147-ldap-user-group-rename.md) moves its grants with it. Two limits keep this from obstructing anything else: **only the last holder is protected** (while another remains, removing one is ordinary), and **only turning ACTIVE gating off is refused**, so granting permissions before any user holds them still works and remains the normal way to enable gating for the first time.
 
 Deliberately *not* done: making gating fail closed when its precondition is broken. That would turn an orphaned configuration into an API lockout recoverable only via `cix-recover` on a shell-less host. State arriving from outside the API — a restored config, or a reinstall — still cannot be refused, which is what the visibility half is for. See [ADR-0268](../adr/0268-gating-is-visible-and-its-preconditions-are-protected.md).
 
-**Sessions are a sliding idle window, and they survive a restart** ([ADR-0325](../adr/0325-a-login-survives-a-restart.md)) — the host keeps each session as the sha256 of its token, never the token, so a release deployed or a reboot does not sign anyone out; a session whose window lapsed while the daemon was down is gone, as it would have been. `idle_timeout_seconds` (`PUT /system/hostauth-config`) refreshes on every request that presents a still-valid token; `0` means something deliberately stronger — no session reuse at all: a token is consumed the instant it is checked once, by a read as much as by a write, and every subsequent request needs a fresh `POST /login`. Only `public` operations leave a token untouched. The dashboard sets the timeout on the host's **Sessions** tab. Because this `PUT` replaces the whole config, and an omitted `ldap_*` field reverts to disabled, the dashboard reads the current config first and writes every field back with only `idle_timeout_seconds` changed.
+**Sessions are a sliding idle window, and they survive a restart** ([ADR-0325](../adr/0325-a-login-survives-a-restart.md)) — the host keeps each session as the sha256 of its token, never the token, so a release deployed or a reboot does not sign anyone out; a session whose window lapsed while the daemon was down is gone, as it would have been. `idle_timeout_seconds` (`PUT /system/hostauth/config`) refreshes on every request that presents a still-valid token; `0` means something deliberately stronger — no session reuse at all: a token is consumed the instant it is checked once, by a read as much as by a write, and every subsequent request needs a fresh `POST /login`. Only `public` operations leave a token untouched. The dashboard sets the timeout on the host's **Sessions** tab. Because this `PUT` replaces the whole config, and an omitted `ldap_*` field reverts to disabled, the dashboard reads the current config first and writes every field back with only `idle_timeout_seconds` changed.
 
 **Session introspection (ADR-0152)**: `GET /system/hostauth/sessions` lists every currently active session: `username`; `expires_in_seconds`, `null` specifically for the `idle_timeout_seconds=0` single-use case, since no fixed "expires in" applies there; `logged_in_at`, when `POST /login` issued it, in Unix seconds; and `source_ip`, the address of the client that logged in, as cixd saw it on the TCP connection. Both are recorded at login and never updated by use, so a token carried to another machine still shows where it was issued. The raw token itself is never included — it is shown exactly once, in `POST /login`'s own response, and never again anywhere. `DELETE /system/hostauth/sessions/{username}` revokes every active session for that user at once ("log out everywhere") rather than one specific session — the only genuine per-session identifier is the raw token, which this API deliberately never surfaces again after issuance, so there is no safe way to target just one. Always `204`, even for a user with no active session (the same idempotent posture `POST /logout` has for an unknown token).
 
@@ -958,7 +981,7 @@ live in that field's `description`, where the CLI's help and this document get t
 
 **Which groups hold which permissions ([#540](https://git.home.arpa/itdlabs/cix/issues/540)).** `GET /system/hostauth/permissions` returns `{"vocabulary": [...], "groups": {"<group>": ["containers:read", ...]}}`, and `PUT /system/hostauth/permissions/{group}` with `{"permissions": [...]}` replaces one group's set. A user holds the union over every group they are in, read on every request, so a grant or a membership change takes effect on the next request of a session already open. A word outside the vocabulary is a `400` naming it. `GET /whoami` reports the caller's own set as `permissions`.
 
-The mapping is the one stored statement; `admin_groups` in `hostauth-config` is derived from it -- the groups holding every permission. A `PUT /system/hostauth-config` naming a group grants it every permission, and a group that held every permission and is no longer named loses its entry. On the first start after upgrading to #540, each existing admin group was granted every permission, so nobody gained or lost anything. Deleting an LDAP group removes its entry, so a new group of the same name inherits nothing; renaming one moves its grants.
+The mapping is the one stored statement; `admin_groups` in `hostauth-config` is derived from it -- the groups holding every permission. A `PUT /system/hostauth/config` naming a group grants it every permission, and a group that held every permission and is no longer named loses its entry. On the first start after upgrading to #540, each existing admin group was granted every permission, so nobody gained or lost anything. Deleting an LDAP group removes its entry, so a new group of the same name inherits nothing; renaming one moves its grants.
 
 **Standard groups ([#542](https://git.home.arpa/itdlabs/cix/issues/542), ADR-0317 section 7).** A host is given four groups, in the directory and in the mapping: `cix-admins` (every permission), `cix-operators` (`public`, every `read`, every `operate`), `cix-readers` (every `read`) and `cix-agents` (`mcp:call` and every `read`, the group for an MCP agent, ADR-0368). The sets are derived from the vocabulary by suffix when a group is provisioned. After that a group holds what it was saved with: a permission a later build adds reaches an admin group by itself (ADR-0369), and any other group only by an operator's grant. It happens once per host and group — `hostauth_config.json` records each one done by name — so a standard group you delete stays deleted, and a standard group a later build adds still reaches a host that has the others, the same rule the default package sources and schedule follow. A group that already exists under one of those names, in the directory or the mapping, is never re-granted: on a host whose own admin group is already called `cix-admins`, that group keeps exactly what it had. They start with no members, so they change nothing until someone is put in one.
 
@@ -974,8 +997,8 @@ Authorization: Basic base64("agent-1:3f9c...")
 ```
 
 - **It carries exactly its user's permissions**, so least privilege for a machine is a dedicated user in a narrower group -- there are no per-credential scopes. There are two exceptions, and both take a login session. `authenticated` means a *session*, so an app password cannot manage app passwords through `/whoami/app-passwords`, and a leaked one cannot mint successors that outlive its revocation. `identity:write` is never an app password's either ([ADR-0370](../adr/0370-an-app-password-never-writes-identities.md)), even when its user holds it: an app password cannot create or change users, groups, permissions or app passwords. It is the credential an agent or a script holds, and one that could would be able to widen its own reach.
-- **The owner may name users whose app passwords do write identities** ([ADR-0410](../adr/0410-a-named-users-app-passwords-may-write-identities.md)): `app_password_identity_writers` in `PUT /system/hostauth-config`, at most 8, optional and unchanged when absent. For a user on that list, `identity:write` is decided by its groups like any other permission, through its app passwords too. It exists for one site agent (lab) that manages the site's accounts; the list is empty by default, which is ADR-0370 unchanged. **Even then, only ordinary identities** ([ADR-0411](../adr/0411-an-app-password-never-writes-an-identity-that-can-write-identities.md)): an app password never changes an account that holds `identity:write`, `system:write` or `config:write` (every admin among them), a group that grants one, a membership of such a group, permissions or the host-auth configuration. Each answers `403` naming the identity and takes a login session, so an agent cannot take over an admin's account or make itself one. `protected_groups` in the same configuration lists further groups protected the same way, with their members ([ADR-0413](../adr/0413-an-owner-listed-group-is-protected-like-an-identity-writing-one.md)), for a group whose writes the owner does not delegate, such as an agent group.
-- **Some deployments are the owner's alone** ([ADR-0412](../adr/0412-an-owner-only-deployment-changes-only-from-an-owners-session.md)): `owner_only` in `PUT /system/hostauth-config` names deployments, and `owner_users` names the owners. For anyone but an owner's *login session* (never an app password, never another admin), every operation on a marked deployment, its container (same name) or a volume that container mounts answers `403`, except its status reads (`getDeployment`, `getContainer`, `getContainerStats`, `getVolume`, `getVolumeUsage`, `getVolumeBackups`). Reading its files, opening its console, creating a container or deployment by its name, or mounting its volume elsewhere are refused too. Once `owner_users` names anyone, only an owner's login session changes the host-auth configuration or an owner's own account, so no other session can become an owner; until he names himself, any admin session could. Server registrations naming a marked container are refused too. Marked containers still follow rolling packages and image recipes; the guard covers requests, not the daemon's own rolls.
+- **The owner may name users whose app passwords do write identities** ([ADR-0410](../adr/0410-a-named-users-app-passwords-may-write-identities.md)): `app_password_identity_writers` in `PUT /system/hostauth/config`, at most 8, optional and unchanged when absent. For a user on that list, `identity:write` is decided by its groups like any other permission, through its app passwords too. It exists for one site agent (lab) that manages the site's accounts; the list is empty by default, which is ADR-0370 unchanged. **Even then, only ordinary identities** ([ADR-0411](../adr/0411-an-app-password-never-writes-an-identity-that-can-write-identities.md)): an app password never changes an account that holds `identity:write`, `system:write` or `config:write` (every admin among them), a group that grants one, a membership of such a group, permissions or the host-auth configuration. Each answers `403` naming the identity and takes a login session, so an agent cannot take over an admin's account or make itself one. `protected_groups` in the same configuration lists further groups protected the same way, with their members ([ADR-0413](../adr/0413-an-owner-listed-group-is-protected-like-an-identity-writing-one.md)), for a group whose writes the owner does not delegate, such as an agent group.
+- **Some deployments are the owner's alone** ([ADR-0412](../adr/0412-an-owner-only-deployment-changes-only-from-an-owners-session.md)): `owner_only` in `PUT /system/hostauth/config` names deployments, and `owner_users` names the owners. For anyone but an owner's *login session* (never an app password, never another admin), every operation on a marked deployment, its container (same name) or a volume that container mounts answers `403`, except its status reads (`getDeployment`, `getContainer`, `getContainerStats`, `getVolume`, `getVolumeUsage`, `getVolumeBackups`). Reading its files, opening its console, creating a container or deployment by its name, or mounting its volume elsewhere are refused too. Once `owner_users` names anyone, only an owner's login session changes the host-auth configuration or an owner's own account, so no other session can become an owner; until he names himself, any admin session could. Server registrations naming a marked container are refused too. Marked containers still follow rolling packages and image recipes; the guard covers requests, not the daemon's own rolls.
 - **The main password is not accepted per request** -- it goes through `POST /login` and a session. Basic is checked against the user's app passwords only.
 - **cixd checks its own store on every request**, which is what makes revocation immediate and what makes it work on a host with no LDAP server at all. A bcrypt comparison costs about 350 ms on 192.168.15.95, so a verified secret is remembered in memory against the stored hash it matched (as a SHA-256); the memo is only ever reached through a hash the store still holds, so revoking one ends it at once. A user holds at most 8.
 - **The first use of one waits for its check, off the event loop** ([ADR-0340](../adr/0340-a-credential-is-checked-off-the-loop-and-the-request-waits-for-it.md)). A secret the memo has not seen needs that comparison, which runs in a helper process: the request is held until it finishes and then answers as it otherwise would, about 350 ms later, while every other request goes on being served. If no check can start -- at most half the host's CPUs run at once, and 32 more may wait -- the request is answered `503` with `Retry-After: 1`. That is not a failed authentication and does not count toward the [#547 throttle](#per-source-ip-throttling-for-failed-https-handshakes-adr-0134). Creating one makes its secret and hash off the loop too ([#610](https://git.home.arpa/itdlabs/cix/issues/610)), so a `POST` to either app-passwords endpoint waits about 350 ms for its `201` and can answer the same `503`.
@@ -1371,7 +1394,7 @@ POST /v1/system/swap
 {"size_mb": 8192, "disk": "sdc"}
 ```
 
-— placing the swap file on a real disk carrying the `swap` storage role (`POST /storage-roles {"disk": "sdc", "role": "swap"}` first) instead of the default OS-disk location. Validated at the exact moment of this call (present, mounted, currently carrying the `swap` role) — the same "operator names a disk, real validation happens where the real action happens" posture the [backup disk config](#backup-and-restore) already established, not a separate migration mechanism: there's no existing swap *content* worth preserving across a placement change, unlike state/rebuildable/log storage's own live directories, so this reuses `storageplacement.h`'s pure "which disk" pointer with no `storagemigrate.c`-style move job behind it. Every `POST` repoints, whether `disk` is given or not — omitting it explicitly means the default location, not "whatever the last call left it at." `GET`'s own `disk` field reflects the *configured* placement regardless of whether swap is currently enabled; `path` (like today) is only meaningful while enabled. A disk currently backing active swap placement is protected the same way the other four storage singletons already are — its role can't be removed nor the disk reformatted while it's the active swap placement (`409`).
+— placing the swap file on a real disk carrying the `swap` storage role (`POST /storage/roles {"disk": "sdc", "role": "swap"}` first) instead of the default OS-disk location. Validated at the exact moment of this call (present, mounted, currently carrying the `swap` role) — the same "operator names a disk, real validation happens where the real action happens" posture the [backup disk config](#backup-and-restore) already established, not a separate migration mechanism: there's no existing swap *content* worth preserving across a placement change, unlike state/rebuildable/log storage's own live directories, so this reuses `storageplacement.h`'s pure "which disk" pointer with no `storagemigrate.c`-style move job behind it. Every `POST` repoints, whether `disk` is given or not — omitting it explicitly means the default location, not "whatever the last call left it at." `GET`'s own `disk` field reflects the *configured* placement regardless of whether swap is currently enabled; `path` (like today) is only meaningful while enabled. A disk currently backing active swap placement is protected the same way the other four storage singletons already are — its role can't be removed nor the disk reformatted while it's the active swap placement (`409`).
 
 ## A consolidated log
 
@@ -1577,7 +1600,7 @@ Both use the word "pinned" and they are **not** the same question:
 
 | | Question | Endpoint |
 |---|---|---|
-| **Source policy** | Which upstream *release* do we build? | `/pkg/source-policy` |
+| **Source policy** | Which upstream *release* do we build? | `/pkg/sources/policy` |
 | **Artifact policy** ([ADR-0188](../adr/0188-per-package-rolling-policy.md)) | Which *built artifact* does an image take? | `/pkg/policies` |
 
 Source decides what gets **built**; artifact decides what gets **consumed**. Keeping them apart is what lets a package roll its source while an image holds an older artifact — the control a staged rollout needs, and unexpressible if they were merged.
@@ -1632,18 +1655,18 @@ glibc n-0.1 -> depth asks for release 1 back within line 2.44, which publishes o
 
 ### The default acts
 
-`PUT /pkg/source-policy` sets a platform-wide default, and a rollable recipe then rolls without being named package by package — a default that has to be set for every package is a feature that exists and is off. What makes that safe is that rolling stops short of the running host: it moves artifacts and images, which are cheap to rebuild and discard, never a booted machine. Deploying is still a deliberate act.
+`PUT /pkg/sources/policy` sets a platform-wide default, and a rollable recipe then rolls without being named package by package — a default that has to be set for every package is a feature that exists and is off. What makes that safe is that rolling stops short of the running host: it moves artifacts and images, which are cheap to rebuild and discard, never a booted machine. Deploying is still a deliberate act.
 
-**A package can be held** (#565): `cixctl pkg source-policy set NAME --pinned=on`. Its catalogue row still reports the release its policy resolves to, as `author / not-implemented` "held by the operator", and discovery writes nothing for it until `--pinned=off`. The hold is separate from the channel and depth. Pinning records neither, and lifting the hold returns the package to exactly what it ran under before.
+**A package can be held** (#565): `cixctl pkg source policy set NAME --pinned=on`. Its catalogue row still reports the release its policy resolves to, as `author / not-implemented` "held by the operator", and discovery writes nothing for it until `--pinned=off`. The hold is separate from the channel and depth. Pinning records neither, and lifting the hold returns the package to exactly what it ran under before.
 
 The default channel is a **preference, not a mandate**. It applies wherever the package's kind actually publishes it and is dropped where it does not, so one global setting cannot silently mean different things to different upstreams. When it is dropped and the kind does need a channel, the error names the package an operator can fix rather than complaining about a global setting that is correct elsewhere.
 
 ```
 cixctl pkg upstreams
-cixctl pkg source-policy ls
-cixctl pkg source-policy set-default --channel=stable --depth=n
-cixctl pkg source-policy set kernel --channel=longterm --depth=n-1
-cixctl pkg source-policy clear kernel
+cixctl pkg source policy ls
+cixctl pkg source policy set-default --channel=stable --depth=n
+cixctl pkg source policy set kernel --channel=longterm --depth=n-1
+cixctl pkg source policy clear kernel
 ```
 
 ## Schedules — one scheduler for everything on a clock (ADR-0257)
@@ -1689,7 +1712,7 @@ One direction only. Nothing parses `daily at 02:00 for 3h` back, so there is no 
 
 ### Actions are a registry, and that is a security boundary
 
-`GET /schedule-actions` lists what a job may run. It is never free text, and that is not a style preference: **a free-text command field on a host with no shell is a shell-exec endpoint wearing a friendly name.** A refusal names what *is* available:
+`GET /schedules/actions` lists what a job may run. It is never free text, and that is not a style preference: **a free-text command field on a host with no shell is a shell-exec endpoint wearing a friendly name.** A refusal names what *is* available:
 
 ```
 PUT /v1/schedules/x {"action":"rm -rf /", ...}
@@ -1895,10 +1918,10 @@ Every approval writes an audit line naming the user, the gate and the target ([A
 
 ## The source catalogue — what upstream has that we do not
 
-`GET /pkg/source-catalogue` is the list this whole axis exists to produce. One row per package: the release its effective policy resolves to, the newest recipe on disk, and a verdict.
+`GET /pkg/sources/catalogue` is the list this whole axis exists to produce. One row per package: the release its effective policy resolves to, the newest recipe on disk, and a verdict.
 
 ```
-cixctl pkg source-catalogue
+cixctl pkg source catalogue
 
 PACKAGE          STAGE     STATUS           CHANNEL    RESOLVED   NEWEST RECIPE
 kernel           author    blocked          longterm   6.18.46    7.2.3-2
@@ -2033,11 +2056,11 @@ This applies to an **explicitly configured `client_uri`** as well, not only to t
 There are two independent TLS switches, because there are two independent populations of LDAP client, and conflating them is how a change protects one and silently leaves the other in clear.
 
 - **`client_tls` on `PUT /v1/ldap/config`** (#414) configures the clients *inside containers* — `nslcd`, `ldapsearch`, anything handed the `{{LDAP:URI}}` token. With `client_tls: true`, `effective_client_uri` names `ldaps://<ip>:<server_tls_port>` instead of `ldap://<ip>:<server_plaintext_port>`, and the certificate the server presents carries the container's IP as an `IP:` SAN, not just its name — a TLS client checks the name it *dialled* against the matching SAN type, so a server reached by address needs an address SAN or verification fails against an otherwise-correct certificate. There is no separate `client_tls_port`: #419 removed it, because there is one port per listener and the port clients get is the server's own. `client_tls` now selects *which enabled listener* clients are pointed at, and naming a disabled one is a 400 rather than a URI nothing answers.
-- **`ldap_tls` on `PUT /v1/system/hostauth-config`** (#416) configures *cixd itself*. The daemon is an LDAP client too: `POST /login` with `ldap_enabled: true` performs a real bind against each entry in `ldap_servers`, and until #416 that bind had no TLS support at all — so `client_tls` neither affected nor protected it, and a bind credential still crossed the wire in clear on any install where it was in use. Both are LDAPS (TLS from the first byte, not StartTLS).
+- **`ldap_tls` on `PUT /v1/system/hostauth/config`** (#416) configures *cixd itself*. The daemon is an LDAP client too: `POST /login` with `ldap_enabled: true` performs a real bind against each entry in `ldap_servers`, and until #416 that bind had no TLS support at all — so `client_tls` neither affected nor protected it, and a bind credential still crossed the wire in clear on any install where it was in use. Both are LDAPS (TLS from the first byte, not StartTLS).
 
 - **`server_plaintext` / `server_tls` (+ their ports) on `PUT /v1/ldap/config`** (#419, [ADR-0282](../adr/0282-glauths-listeners-are-configuration.md)) configure the *servers* — rendered straight into each registered glauth's own config file as `[ldap]`/`[ldaps]` `enabled` and `listen`, The value is also applied to what is **staged** for that container on its next start, before `clone3()` — glauth binds its listeners at startup and its config watcher reloads only the record datastore, so a value written into a live config is never adopted, and without the staging half a restart would re-stage the recipe's own value over it. Measured on v2.57.114 before that half existed: `[ldap] enabled` read true in both live configs while 3893 stayed refused, and a real stop/start did not change it. So a listener change reaches a **running** server when that server restarts — `cixctl ldap config set --restart-servers` does that one at a time, each back before the next is touched, and is off by default because this is the directory that authenticates the control plane. Until the first PUT carrying one of these, `listeners_managed` is `false` and the daemon writes neither section, leaving each server's own config in charge — the same posture the `baseDN` rewrite takes before `ldap_base_dn` is ever set, and for the same reason: a default derived from nothing would rewrite a live listener on the first boot after upgrade. Both listeners off is a 400; turning `server_tls` on while a registered running server has no delivered certificate is a 409 naming that container, because glauth exits on reload if told to serve TLS without one.
 
-The daemon verifies against **its own CA**, not an image's staged trust bundle: `cixd` runs on the host root and *is* the certificate authority, so it loads the current chain from the PKI store directly rather than from a file on disk that could go stale after a CA reset or import. `PUT /system/hostauth-config` refuses `ldap_tls: true` together with `ldap_enabled: true` when no root CA is bootstrapped — there would be nothing to verify against, and "enabled with nothing to bind against" is never a valid saved state.
+The daemon verifies against **its own CA**, not an image's staged trust bundle: `cixd` runs on the host root and *is* the certificate authority, so it loads the current chain from the PKI store directly rather than from a file on disk that could go stale after a CA reset or import. `PUT /system/hostauth/config` refuses `ldap_tls: true` together with `ldap_enabled: true` when no root CA is bootstrapped — there would be nothing to verify against, and "enabled with nothing to bind against" is never a valid saved state.
 
 A failed handshake is a *connect-class* failure, so `POST /login` moves on to the next configured server and, if none answers, falls back to the local user records — a misconfigured `ldap_tls` degrades to local authentication rather than locking an operator out. The cause is written to the log store with the OpenSSL error text, because an unexplained fallback is indistinguishable from a wrong password.
 
@@ -2171,17 +2194,17 @@ Real `modinfo <name>` output, parsed -- the one place this can't be replaced by 
 **Persisted per-module defaults + boot autoload** -- `kmod-config`, a small persisted table distinct from, and unrelated to, ADR-0061's own hardcoded, hardware-detection boot module list:
 
 ```
-PUT /v1/system/kmod-config/e1000e
+PUT /v1/system/kmod/config/e1000e
 {"default_options": {"debug": "1"}, "autoload": true}
 ```
 
-Read-modify-write, matching `daemon-config`'s own established `PUT` shape -- either field alone updates just that field (`400` if neither is given). `default_options` is what a bare `POST /v1/system/kmod/{name}` with no body falls back to; `autoload` marks this module for reload on every future boot, applied last of four ordered boot-time steps (`load_boot_modules()` -- ADR-0061's own fixed hardware-detection list -- then `apply_configured_sysctls()`, then the management network, then this one) -- deliberately last, since operator-configured autoload is the least boot-critical of the four. Best-effort per module at boot: a module that fails to load (hardware not present, or never actually got built) is logged and skipped, never a reason to fail boot, matching `load_boot_modules()`'s own established posture. `GET /v1/system/kmod-config` lists every module with a persisted entry; `DELETE /v1/system/kmod-config/{name}` clears both fields (`404` if there wasn't one) -- it never touches whether the module is currently loaded.
+Read-modify-write, matching `daemon-config`'s own established `PUT` shape -- either field alone updates just that field (`400` if neither is given). `default_options` is what a bare `POST /v1/system/kmod/{name}` with no body falls back to; `autoload` marks this module for reload on every future boot, applied last of four ordered boot-time steps (`load_boot_modules()` -- ADR-0061's own fixed hardware-detection list -- then `apply_configured_sysctls()`, then the management network, then this one) -- deliberately last, since operator-configured autoload is the least boot-critical of the four. Best-effort per module at boot: a module that fails to load (hardware not present, or never actually got built) is logged and skipped, never a reason to fail boot, matching `load_boot_modules()`'s own established posture. `GET /v1/system/kmod/config` lists every module with a persisted entry; `DELETE /v1/system/kmod/config/{name}` clears both fields (`404` if there wasn't one) -- it never touches whether the module is currently loaded.
 
 ## One policy decides every module load (ADR-0348)
 
 ```
-GET /v1/system/kmod-policy
-PUT /v1/system/kmod-policy
+GET /v1/system/kmod/policy
+PUT /v1/system/kmod/policy
 {"autoload": "both", "blacklist": ["floppy"], "allowlist": []}
 ```
 
@@ -2194,8 +2217,8 @@ The kernel's own `request_module()` route loads nothing on a Cix host: `kernel.m
 **After start, `modprobe` never runs on the daemon's event loop.** Every load and unload goes through one queue served by a helper child, one `modprobe` at a time with up to 256 waiting: a plugged device, a sweep, and an explicit `POST` or `DELETE` of `/v1/system/kmod/{name}`, which waits its turn and is answered when its `modprobe` has run. A full queue answers `503` with `Retry-After`. A plugged device is a uevent with `ACTION=add` and a `MODALIAS=`; each module that claims the alias is decided and loaded with its `kmod-config` options, and a load, refusal or failure is logged once.
 
 ```
-GET /v1/system/kmod-scan
-POST /v1/system/kmod-scan
+GET /v1/system/kmod/scan
+POST /v1/system/kmod/scan
 ```
 
 A sweep walks `/sys/devices` for each distinct `modalias`, resolves it with `modprobe -R`, and decides and loads each module through the policy, with that module's `kmod-config` options. One runs at start, before the API serves anything, when `autoload` includes coldplug: the order is the NIC list, the sweep, `kmod-config` autoload, then boot autostart, so a container never starts before a driver it needs. `POST` queues one and answers `202` with `running` true; it is the operator's request, so it runs whatever `autoload` says. And one runs when the kernel's uevent socket overflowed, so plugged devices may have been missed, when `autoload` includes hotplug. `trigger` says which: `start`, `request` or `overflow`.
@@ -2205,7 +2228,7 @@ A sweep walks `/sys/devices` for each distinct `modalias`, resolves it with `mod
 ## Building an extra kernel module (ADR-0159 Phase B)
 
 ```
-POST /v1/system/kmod-build
+POST /v1/system/kmod/build
 {"config_symbols": ["CONFIG_DUMMY"]}
 ```
 
@@ -2213,7 +2236,7 @@ For a driver that isn't already in this platform's own curated `=m` module set, 
 
 Deliberately **not** a new, separate, persistent kernel-build-tree mechanism -- an initial design draft proposed exactly that (a `KDIR` kept around indefinitely for on-demand module builds), abandoned per direct "keep the mechanics simple, no extra moving parts" feedback in favor of reusing the already-proven whole-kernel rebuild this platform's own `kernel.recipe` already does, which guarantees kernel/module ABI match by construction rather than needing new freshness-tracking bookkeeping. The real, honestly-stated tradeoff: this rebuilds the *whole* kernel (heavier than compiling one driver) and needs a reboot to take effect -- the resulting `bzImage` + `lib/modules/` tree only actually applies via the existing A/B kernel-update cutover, never a live, same-boot addition. Genuinely out-of-tree (third-party, not-in-mainline) module support is deliberately left undesigned until a real, concrete need for it shows up (ADR-0159's own Phase C).
 
-A kernel build is exactly the shape of failure the `keep_on_failure` mechanism (ADR-0175, see [Debugging a failed build](#debugging-a-failed-build-keep_on_failure-adr-0175-issue-35) above) exists for -- pass `"keep_on_failure": true` here too (`cixctl kmod-build ... --keep-on-failure`) to preserve a crashing host-build container for real inspection instead of losing it the instant the build fails.
+A kernel build is exactly the shape of failure the `keep_on_failure` mechanism (ADR-0175, see [Debugging a failed build](#debugging-a-failed-build-keep_on_failure-adr-0175-issue-35) above) exists for -- pass `"keep_on_failure": true` here too (`cixctl kmod build ... --keep-on-failure`) to preserve a crashing host-build container for real inspection instead of losing it the instant the build fails.
 
 ## NTP: host clock sync (ADR-0110)
 
@@ -2368,7 +2391,7 @@ A real, immediate `SIGKILL` — no grace period, unlike `DELETE /containers/{nam
 GET /v1/containers/{name}/files?path=/etc/hosts
 ```
 
-The read-path counterpart to `POST /containers`' own `files[]` (write-only, host-to-container, staged before the container's own `clone3()`). Response is raw bytes (`application/octet-stream`), not JSON — one of this daemon's few non-JSON responses, beside the web dashboard's own static assets, `GET /pkg/{name}/artifact/export/download`, `GET /pkg/build-logs/{file}` and the three WebSocket upgrades (`/containers/{name}/console`, `/pkg/build/log`, `/events`).
+The read-path counterpart to `POST /containers`' own `files[]` (write-only, host-to-container, staged before the container's own `clone3()`). Response is raw bytes (`application/octet-stream`), not JSON — one of this daemon's few non-JSON responses, beside the web dashboard's own static assets, `GET /pkg/{name}/artifact/export/download`, `GET /pkg/build/logs/{file}` and the three WebSocket upgrades (`/containers/{name}/console`, `/pkg/build/log`, `/events`).
 
 Path resolution depends on whether the container is currently running: while running, the file is read through `/proc/<pid>/root/<path>` (the container's own mount namespace and root, no privilege boundary crossed since the daemon already runs as real root). Once the container is down — **whether it exited on its own or was cleanly stopped** — the file is read from its rootfs on the host, the snapshot of its image that holds the whole of its tree ([ADR-0360](../adr/0360-the-container-store-is-btrfs-and-build-containers-are-snapshots.md)). There is no further fallback to the image: the image's copy of a file the container does not have is not the container's file (#394), so `X-Cix-Source` is `container` or `writable`, never `image` any more.
 
@@ -2504,11 +2527,11 @@ On a successful upgrade, whatever of the build's output was already captured is 
 
 ADR-0157 Phase 2: several builds can genuinely be in flight at once, up to `pkg-build-config`'s own `max_concurrent_jobs` (10 by default, and at most). Optional `?name=`/`?image=` query params pick which one to attach to — omitting `name` falls back to "the one build in progress" when that's unambiguous (zero or one running); with two builds running at once, omitting `name` gets a `400` asking for an explicit one rather than guessing which the caller meant.
 
-**`?image=` is not defaulted to `base` here, and that is the one place this endpoint deliberately differs from every image-optional endpoint that installs something** ([#476](https://git.home.arpa/itdlabs/cix/issues/476)). A `name` with no `image` means "whichever image is building that package" — the caller is asking about a job that already exists and already chose its own target, so there is nothing to default. Defaulting it made a running host build unreachable by name, because a host build's job is filed under the internal `__hostbuild` image an operator has no reason to know: `cixctl pkg build-log --name=cix` answered `404 no build in progress` for the whole of a running `cix` host build. If two images really are building the same package at once, a bare `name` gets a `400` naming `image` as the way to disambiguate rather than attaching to an arbitrary one.
+**`?image=` is not defaulted to `base` here, and that is the one place this endpoint deliberately differs from every image-optional endpoint that installs something** ([#476](https://git.home.arpa/itdlabs/cix/issues/476)). A `name` with no `image` means "whichever image is building that package" — the caller is asking about a job that already exists and already chose its own target, so there is nothing to default. Defaulting it made a running host build unreachable by name, because a host build's job is filed under the internal `__hostbuild` image an operator has no reason to know: `cixctl pkg build log --name=cix` answered `404 no build in progress` for the whole of a running `cix` host build. If two images really are building the same package at once, a bare `name` gets a `400` naming `image` as the way to disambiguate rather than attaching to an arbitrary one.
 
 The two `404`s are also distinct now, because they mean different things to an operator. When nothing matching is building, the message names the builds that *are* — so a lookup miss can never be reported as "there is no build" while one is running. When the build exists but has no live output to attach to at that instant (during the source fetch, between chain steps, or while the artifact is finalized, all states in which no build container exists) the message says to retry shortly.
 
-`cixctl pkg build-log [--name=NAME [--image=IMAGE]]` is the CLI client — no raw terminal mode, no input relay (this stream is one-way), just prints each chunk to stdout as it arrives and exits cleanly once the daemon's own CLOSE frame lands. `--name`/`--image` map straight onto the query parameters above and are what make the command usable while several builds are running, which a recipe publish causes by itself. Without them the bare command is refused with `400 multiple builds in progress` and no way to comply ([#245](https://git.home.arpa/itdlabs/cix/issues/245)) — the endpoint had accepted both parameters since ADR-0157 Phase 2 and the CLI simply never sent them.
+`cixctl pkg build log [--name=NAME [--image=IMAGE]]` is the CLI client — no raw terminal mode, no input relay (this stream is one-way), just prints each chunk to stdout as it arrives and exits cleanly once the daemon's own CLOSE frame lands. `--name`/`--image` map straight onto the query parameters above and are what make the command usable while several builds are running, which a recipe publish causes by itself. Without them the bare command is refused with `400 multiple builds in progress` and no way to comply ([#245](https://git.home.arpa/itdlabs/cix/issues/245)) — the endpoint had accepted both parameters since ADR-0157 Phase 2 and the CLI simply never sent them.
 
 ### Which container a running build is in (`build_container`, issue #407)
 
@@ -3048,7 +3071,7 @@ A `mac` mapping names an interface, so `devices[]` refuses it with `400` naming 
 GET /v1/storage
 ```
 
-Real host block devices, live-enumerated from `/sys/class/block` on every call, the same "real hardware, never persisted" convention `GET /devices` already established. Since task #844, every partition on a disk is also listed as its own ordinary entry (`is_partition`/`parent_disk`) alongside the whole disk itself — a partition is independently assignable everywhere a whole disk name is accepted (`POST /storage-roles`, `POST /storage/{name}/format`, and see "Partition-level disk management" below). `model`/`removable` are always empty/`false` for a partition entry — neither sysfs attribute exists per-partition, only on the parent whole disk. `is_os_disk` flags the one disk holding this platform's own fixed ESP/root-a/root-b/config/containers layout, and (propagated) every one of its own partitions — never a candidate for a role of its own or for formatting/repartitioning; every other disk or partition is available for a role assignment and, once role-assigned, formatting.
+Real host block devices, live-enumerated from `/sys/class/block` on every call, the same "real hardware, never persisted" convention `GET /devices` already established. Since task #844, every partition on a disk is also listed as its own ordinary entry (`is_partition`/`parent_disk`) alongside the whole disk itself — a partition is independently assignable everywhere a whole disk name is accepted (`POST /storage/roles`, `POST /storage/{name}/format`, and see "Partition-level disk management" below). `model`/`removable` are always empty/`false` for a partition entry — neither sysfs attribute exists per-partition, only on the parent whole disk. `is_os_disk` flags the one disk holding this platform's own fixed ESP/root-a/root-b/config/containers layout, and (propagated) every one of its own partitions — never a candidate for a role of its own or for formatting/repartitioning; every other disk or partition is available for a role assignment and, once role-assigned, formatting.
 
 `mounted`/`mount_path` are real, current ground truth read fresh from `/proc/mounts` on every call — true if any partition on the disk (or the whole-disk device itself) is currently mounted, regardless of whether this daemon is the one that mounted it. Deliberately independent of the disk format job's own `state` (`GET /storage/{name}/format`, `"ready"` once a format+mount this daemon itself ran succeeds), which is purely in-memory, per-daemon-process state — forgotten across a restart even though the real mount persists, and blind to a disk mounted by hand or from before this mechanism existed. `GET /storage` is the one place to check whether a disk is *actually* mounted right now.
 
@@ -3057,7 +3080,7 @@ Real host block devices, live-enumerated from `/sys/class/block` on every call, 
 ### Persisted disk roles
 
 ```
-POST /v1/storage-roles
+POST /v1/storage/roles
 {"disk_name": "sdb", "role": "backup"}
 ```
 
@@ -3078,7 +3101,7 @@ POST /v1/storage/sdb/format
 {"confirm_disk_name": "sdb", "fs_type": "btrfs"}
 ```
 
-Multi-disk management Phase C: destructively formats and mounts a disk that already has an assigned role (`POST /storage-roles` — a disk with no role is `400`, `"assign one via POST /v1/storage-roles first"`). Deliberately a **separate, explicit** action from role assignment — assigning a role never has a destructive side effect of its own — confirmed with the operator during design rather than assumed. `confirm_disk_name` in the request body must match `disk_name` in the URL exactly (`400` otherwise): a deliberate double-confirmation before overwriting every byte of existing content on the disk. Always rejected for the OS disk, same as role assignment.
+Multi-disk management Phase C: destructively formats and mounts a disk that already has an assigned role (`POST /storage/roles` — a disk with no role is `400`, `"assign one via POST /v1/storage/roles first"`). Deliberately a **separate, explicit** action from role assignment — assigning a role never has a destructive side effect of its own — confirmed with the operator during design rather than assumed. `confirm_disk_name` in the request body must match `disk_name` in the URL exactly (`400` otherwise): a deliberate double-confirmation before overwriting every byte of existing content on the disk. Always rejected for the OS disk, same as role assignment.
 
 `fs_type` is optional (ADR-0104): `"btrfs"` (the default since ADR-0207) or `"ext4"` — `400` for any other value. Both `mkfs` programs are in every control-plane root, which is the `cix-root` image's tree (ADR-0371).
 
@@ -3098,7 +3121,7 @@ POST /v1/storage/sdb/unmount
 {"confirm_disk_name": "sdb"}
 ```
 
-Found live: a disk with its role already removed (`DELETE /storage-roles/{name}`) had no way to actually be let go of — it just stayed mounted forever, and a real, currently-mounted-but-role-less disk was found to correlate with a genuine `mountns_pivot()` `EXDEV` ("Invalid cross-device link") failure in every subsequent container creation on the box where it was found. A real, synchronous `umount2(2)` against whatever `GET /storage` currently reports as this disk's own `mount_path` — synchronous, not async like format, since a plain `umount2(2)` is fast. Unlike `POST .../format`, this never touches the filesystem's own on-disk content, only its attachment to the running system; a later `POST .../format` (destructive) or a real `mount(2)` are the only ways back. Deliberately does **not** require an assigned role the way format does — the opposite precondition direction, since unmounting a role-less disk is exactly the case this exists to cover. Same double-confirmation shape as format, and the identical two data-safety checks: `409` if this disk is the active placement for log-storage, rebuildable-storage, or swap, or the currently configured backup-config disk, or a `container-storage`-role disk one or more containers currently have their own storage on — unmounting any of those out from under whatever relies on it would break it the instant this succeeds, migrate away first. `400` if the disk is the OS disk, doesn't exist, or isn't currently mounted at all. One further `409` is **structural rather than a migration away** (issue #249): the filesystem carrying the daemon's own data directory is refused by rule. The data directory is fixed at control-plane assembly (`cixd --data-dir=`) and there is no runtime endpoint that moves it, so no sequence of migrations frees that filesystem — emptying its *contents* changes nothing about its *mount*. This used to fall through to `umount2(2)` and surface as a `500`, which was luck rather than a guarantee: it returned `EBUSY` only because the daemon happened to hold files open under its own data directory, and an idle daemon would have let the unmount **succeed**, leaving the control plane running against whatever empty directory the mountpoint was covering. Response is the disk's own current state (`GET /storage` shape):
+Found live: a disk with its role already removed (`DELETE /storage/roles/{name}`) had no way to actually be let go of — it just stayed mounted forever, and a real, currently-mounted-but-role-less disk was found to correlate with a genuine `mountns_pivot()` `EXDEV` ("Invalid cross-device link") failure in every subsequent container creation on the box where it was found. A real, synchronous `umount2(2)` against whatever `GET /storage` currently reports as this disk's own `mount_path` — synchronous, not async like format, since a plain `umount2(2)` is fast. Unlike `POST .../format`, this never touches the filesystem's own on-disk content, only its attachment to the running system; a later `POST .../format` (destructive) or a real `mount(2)` are the only ways back. Deliberately does **not** require an assigned role the way format does — the opposite precondition direction, since unmounting a role-less disk is exactly the case this exists to cover. Same double-confirmation shape as format, and the identical two data-safety checks: `409` if this disk is the active placement for log-storage, rebuildable-storage, or swap, or the currently configured backup-config disk, or a `container-storage`-role disk one or more containers currently have their own storage on — unmounting any of those out from under whatever relies on it would break it the instant this succeeds, migrate away first. `400` if the disk is the OS disk, doesn't exist, or isn't currently mounted at all. One further `409` is **structural rather than a migration away** (issue #249): the filesystem carrying the daemon's own data directory is refused by rule. The data directory is fixed at control-plane assembly (`cixd --data-dir=`) and there is no runtime endpoint that moves it, so no sequence of migrations frees that filesystem — emptying its *contents* changes nothing about its *mount*. This used to fall through to `umount2(2)` and surface as a `500`, which was luck rather than a guarantee: it returned `EBUSY` only because the daemon happened to hold files open under its own data directory, and an idle daemon would have let the unmount **succeed**, leaving the control plane running against whatever empty directory the mountpoint was covering. Response is the disk's own current state (`GET /storage` shape):
 
 ```
 {"name": "sdb", "mounted": false, "mount_path": "", ...}
@@ -3107,7 +3130,7 @@ Found live: a disk with its role already removed (`DELETE /storage-roles/{name}`
 ### Partition-level disk management (task #844, ADR-0158)
 
 ```
-POST /v1/storage/sdb/partition-table
+POST /v1/storage/sdb/partitions/table
 {"confirm_disk_name": "sdb"}
 ```
 
@@ -3128,7 +3151,7 @@ Appends one new partition to a disk's existing table via `sfdisk --append` — n
 DELETE /v1/storage/sdb/partitions/sdb1
 ```
 
-Removes one partition — every other partition on the disk is untouched. `404` if `partition_name` doesn't currently exist or doesn't actually belong to `disk_name`; `400` if it isn't actually a partition at all (a whole disk name given where a partition was expected); `409` if it's part of the OS disk's own layout, still has a role assigned (`DELETE /storage-roles/{name}` first, same no-silent-data-loss convention role removal already has elsewhere), or is currently mounted.
+Removes one partition — every other partition on the disk is untouched. `404` if `partition_name` doesn't currently exist or doesn't actually belong to `disk_name`; `400` if it isn't actually a partition at all (a whole disk name given where a partition was expected); `409` if it's part of the OS disk's own layout, still has a role assigned (`DELETE /storage/roles/{name}` first, same no-silent-data-loss convention role removal already has elsewhere), or is currently mounted.
 
 A disk is used in exactly one of two mutually-exclusive modes: role assigned directly to the whole disk (the original model), or partitioned with roles assigned to the individual partitions instead — `diskrole.c`/`diskformat.c` needed no code changes of their own for this, since both already operate purely on whatever `GET /storage` reports, partition or whole disk alike.
 
@@ -3146,11 +3169,11 @@ A partition also carries `part_label` — its own name in the GPT, which is what
 
 Disks and partitions come back in a stable, meaningful order rather than `readdir()`'s: disks sorted naturally by name (so `dm-2` precedes `dm-10`), each partition grouped under its parent and ordered by **start sector** — its real order on the disk, which is also the order that makes "the free space after this one" obvious to read.
 
-Every disk and partition row also carries `fs_type` and `role` (issue #90). `fs_type` is read from the device's own superblock — `ext4`, `btrfs`, `vfat`, `swap`, `squashfs`, or `""` for none recognised, which on a partition means genuinely unformatted. It is answered regardless of role, which is the point: the OS layout carries no role at all, and its partitions are exactly where "is this formatted, and as what" is least guessable. It is read directly rather than by shelling out to `blkid`, because a compiled-in binary path that was never staged into the control-plane image is precisely how partitioning came to be broken for a whole release (see above). `role` is joined in here rather than leaving every client to fetch `GET /storage-roles` and match by name, which is what every client was doing.
+Every disk and partition row also carries `fs_type` and `role` (issue #90). `fs_type` is read from the device's own superblock — `ext4`, `btrfs`, `vfat`, `swap`, `squashfs`, or `""` for none recognised, which on a partition means genuinely unformatted. It is answered regardless of role, which is the point: the OS layout carries no role at all, and its partitions are exactly where "is this formatted, and as what" is least guessable. It is read directly rather than by shelling out to `blkid`, because a compiled-in binary path that was never staged into the control-plane image is precisely how partitioning came to be broken for a whole release (see above). `role` is joined in here rather than leaving every client to fetch `GET /storage/roles` and match by name, which is what every client was doing.
 
 **The superblock is read by the disk snapshot, never by the request** ([ADR-0377](../adr/0377-a-block-device-is-read-only-in-a-helper-child.md)). `fs_type`, `fs_uuid`, `part_label` and a mounted device's `used_bytes`/`free_bytes` come from a snapshot that a helper child refreshes in three cases: whenever a device changes (a format, a partition write, a kernel block event), every 30 s, and once at start. So `GET /storage` never waits on a busy disk. While a device has changed and not been probed since, those fields are `null` and the dashboard shows "probing". `null` is never "no filesystem", which is still `""`. `probed_at` is the time of the probe the values came from. A format's status reads `running` until its disk is known again, so a client that waits for `ready` sees the new filesystem. Growing a partition whose filesystem is not known yet is a `409` with `Retry-After`.
 
-`mounted` on a partition means that partition itself is mounted, and `mount_path` is its own mountpoint. A whole disk carries a separate `has_mounted_partition` for "something on this disk is in use" — that is what makes `POST .../partition-table` and `POST .../partitions` return `409`, and it is reported so an operator with no shell can see why. The two were one field until partitions became addressable, at which point a genuinely mounted partition started reporting `mounted: false` while its parent reported the partition's mountpoint as its own. That mattered because `DELETE .../partitions/{name}` reads exactly this flag to refuse deleting a partition that is in use — confirmed on real hardware: the delete returned `204` and removed a partition whose ext4 was live and mounted.
+`mounted` on a partition means that partition itself is mounted, and `mount_path` is its own mountpoint. A whole disk carries a separate `has_mounted_partition` for "something on this disk is in use" — that is what makes `POST .../partitions/table` and `POST .../partitions` return `409`, and it is reported so an operator with no shell can see why. The two were one field until partitions became addressable, at which point a genuinely mounted partition started reporting `mounted: false` while its parent reported the partition's mountpoint as its own. That mattered because `DELETE .../partitions/{name}` reads exactly this flag to refuse deleting a partition that is in use — confirmed on real hardware: the delete returned `204` and removed a partition whose ext4 was live and mounted.
 
 ## Multi-disk storage placement (ADR-0141)
 
@@ -3161,7 +3184,7 @@ current placement, start a migration, poll its status — and its own
 independent job slot, so the two can run concurrently.
 
 Each target disk must already carry the matching role (`POST
-/storage-roles`) and be currently mounted. `disk` is required in a migrate
+/storage/roles`) and be currently mounted. `disk` is required in a migrate
 body: a real disk name, or `null` to migrate *back* to the default
 OS-disk placement, which is a real symmetric operation rather than a
 dead end. Omitting the field entirely is a `400`, deliberately distinct
@@ -3194,9 +3217,9 @@ fresh empty state over the real one. Durability is `GET /system/backup`.
 ### Log-storage placement (ADR-0141 Phase 3)
 
 ```
-GET  /v1/system/log-storage              {"disk": null}
-GET  /v1/system/log-storage/migrate      {"state": "none"}
-POST /v1/system/log-storage/migrate      {"disk": "sdd"}
+GET  /v1/system/logs/storage              {"disk": null}
+GET  /v1/system/logs/storage/migrate      {"state": "none"}
+POST /v1/system/logs/storage/migrate      {"disk": "sdd"}
 ```
 
 For where the consolidated log store (kernel dmesg, this daemon's own diagnostics, the per-request audit trail, every container's stdout/stderr — ADR-0070/ADR-0126) lives, with its own independent job slot (a log-storage migration and a rebuildable-storage migration can run concurrently, each acting on its own kind). The one real difference under the hood, not in the contract: `logstore.c` holds a persistently-open file handle across writes (`ensure_current_segment_open()` only reopens when it's `NULL`, not per write) — the finalize step closes it and lets the next write naturally reopen (in append mode, resuming the same logical segment) against the already-migrated new location, rather than leaving it silently still writing to the old disk.
@@ -3213,7 +3236,7 @@ Same contract, for where container images, installed packages, build artifacts, 
 
 ### Container-storage migration (removed, ADR-0360)
 
-`POST /v1/containers/{name}/migrate-storage` moved a container's base to a disk with the `container-storage` role ([ADR-0142](../adr/0142-disk-health-passthrough-and-io-stats.md) Section 4). [ADR-0360](../adr/0360-the-container-store-is-btrfs-and-build-containers-are-snapshots.md) removed it with the container `disk` it moved: a container's rootfs is a snapshot beside the image store and its base holds nothing else of its own. The role is now `volume-storage` and places volumes only, and a stored assignment of the old name is renamed when the daemon starts. `DELETE /v1/storage-roles/{name}`, unmount and `POST /v1/storage/{name}/format` refuse (`409`) a disk that holds a volume, which they never did before: the check used to count containers placed with `disk` and nothing else.
+`POST /v1/containers/{name}/migrate-storage` moved a container's base to a disk with the `container-storage` role ([ADR-0142](../adr/0142-disk-health-passthrough-and-io-stats.md) Section 4). [ADR-0360](../adr/0360-the-container-store-is-btrfs-and-build-containers-are-snapshots.md) removed it with the container `disk` it moved: a container's rootfs is a snapshot beside the image store and its base holds nothing else of its own. The role is now `volume-storage` and places volumes only, and a stored assignment of the old name is renamed when the daemon starts. `DELETE /v1/storage/roles/{name}`, unmount and `POST /v1/storage/{name}/format` refuse (`409`) a disk that holds a volume, which they never did before: the check used to count containers placed with `disk` and nothing else.
 
 ## Per-container config files + sysctls + env
 
@@ -3391,16 +3414,16 @@ Changes apply to the live cgroup immediately, not at the next container creation
 ## Build logs, and re-fetching one recipe version
 
 ```
-GET /v1/pkg/build-logs
-GET /v1/pkg/build-logs/{file}
+GET /v1/pkg/build/logs
+GET /v1/pkg/build/logs/{file}
 POST /v1/pkg/sync   {"refetch": "kernel@6.18.40-13"}
 ```
 
 **Every build's complete output is kept** (issue #57). The consolidated log store keeps a ~4KB *tail* of build output and `pkg build-log` is a live-only stream, so until now a finished build's real output survived nowhere unless the recipe itself redirected to a file *and* the container was preserved. That cost two multi-hour round trips on one package: first a verbose `configure` swamped the tail and hid the actual error; then the workaround — redirecting to a file inside the container — silenced the live stream, and a healthy 71-minute build was misread as hung and killed by hand. Two failure modes, one missing primitive.
 
-The daemon now tees each build's stdout/stderr to `<data-dir>/pkg/build-logs/<name>-<version>-<started>.log` as it streams. A build that is killed keeps its log up to the moment it died, which is the case most worth reading. The directory is bounded (oldest pruned when a new build starts) — diagnostics must not fill the disk they exist to debug. `GET /pkg/build-logs/{file}` returns text, tail-first if the log is larger than the response cap, and says so on its own first line rather than only in a header. `cixctl pkg build-logs --last` prints the newest one whole.
+The daemon now tees each build's stdout/stderr to `<data-dir>/pkg/build/logs/<name>-<version>-<started>.log` as it streams. A build that is killed keeps its log up to the moment it died, which is the case most worth reading. The directory is bounded (oldest pruned when a new build starts) — diagnostics must not fill the disk they exist to debug. `GET /pkg/build/logs/{file}` returns text, tail-first if the log is larger than the response cap, and says so on its own first line rather than only in a header. `cixctl pkg build logs --last` prints the newest one whole.
 
-**Each listed log says whose it is** (#550): `name`, `version` and `image`, plus `in_flight` for a build still writing it. They come from what the daemon recorded when it wrote the log: the live job for a build in flight, whose version is the one being built rather than the one it replaces, else the run record naming the file. They are never parsed from the filename, where one package's name can begin another's (`cix-` also prefixes `cix-tests-…`). A file neither accounts for reports `null` for all three. The dashboard finds "the newest log for this package" by these fields, and `cixctl pkg build-logs` shows `name@image` after each file, with `(running)` for one in flight.
+**Each listed log says whose it is** (#550): `name`, `version` and `image`, plus `in_flight` for a build still writing it. They come from what the daemon recorded when it wrote the log: the live job for a build in flight, whose version is the one being built rather than the one it replaces, else the run record naming the file. They are never parsed from the filename, where one package's name can begin another's (`cix-` also prefixes `cix-tests-…`). A file neither accounts for reports `null` for all three. The dashboard finds "the newest log for this package" by these fields, and `cixctl pkg build logs` shows `name@image` after each file, with `(running)` for one in flight.
 
 **`refetch` re-fetches exactly one recipe version** (issue #59). `pkg sync` is additive and never overwrites a `name@version` it has already seen — a sound default, since [ADR-0107](../adr/0107-package-image-versioning.md)'s resolution rules depend on version immutability. During active development of a recipe, though, the only workaround was burning a new version number per iteration, and the catalogue really did collect five dead kernel pins and four dead gcc pins from a single investigation. `{"refetch": "name@version"}` lets that one sync replace that one version. It is one-shot (cleared when the sync completes, so the periodic background sync can never inherit it), and a bare package name is a `400` — immutability is per version, so the escape hatch is too.
 
@@ -3450,8 +3473,8 @@ The policy is applied in the single function every implicit resolution goes thro
 ## Boot console (issue #24)
 
 ```
-GET /v1/system/boot-console
-PUT /v1/system/boot-console   {"consoles": ["tty0", "ttyS0,115200n8"], "extra": "nomodeset"}
+GET /v1/system/boot/console
+PUT /v1/system/boot/console   {"consoles": ["tty0", "ttyS0,115200n8"], "extra": "nomodeset"}
 ```
 
 An installed Cix host boots through `cix-boot.efi`, which reads systemd-boot's loader-entry format ([ADR-0215](../adr/0215-our-own-efi-boot-manager.md)), and every loader entry carried a hardcoded `console=tty0 console=ttyS0`. That is a reasonable default and a poor thing to be stuck with — real hardware sometimes needs a serial console at a particular baud, a framebuffer argument to produce any output at all, or exactly the opposite (`nomodeset`) when the framebuffer is what breaks it. None of it was reachable without reinstalling.
@@ -3464,7 +3487,7 @@ Validation refuses rather than escapes. A console is a bare tty name with option
 
 `GET` reports the configured intent **and** the options line each entry on the ESP currently carries, because those differ on any box whose ESP is not writable from here. On a dev daemon `loader_entries` is empty — a fact, not an error.
 
-`cixctl boot-console show|set --console=… --extra="…"` is the CLI surface; the dashboard has a **Boot Console** tab under System > Host.
+`cixctl boot console show|set --console=… --extra="…"` is the CLI surface; the dashboard has a **Boot Console** tab under System > Host.
 
 **The ESP itself is a REST resource (ADR-0202, issue #128)** — and this one exists because of a real failure that was expensive precisely because the state was invisible. A host could not complete an A/B update: `POST /v1/system/update` wrote the new image and staged a correct loader entry, the machine rebooted, and came back running exactly what it had been running. Repeatedly, with no error anywhere. The cause was one line, `default thinc-*`, written at install time under the project's previous name — because **systemd-boot's `default` is a glob PATTERN, not an entry name**, it went on matching six stale entries and outranking the one correctly-staged new one. Nothing could report that, and until this endpoint existed nothing could even read `loader.conf`.
 
@@ -3825,7 +3848,7 @@ POST /v1/pkg/recipes
 
 `content` is validated (`cbs explain --json` must accept it, and its own package name must equal `name`) *before* anything on disk changes — `400` on a mismatch or a recipe that fails to parse. Unlike the old flat-file layout, publishing an already-existing `(name, version)` pair is `409 Conflict`, not a silent overwrite — fixing a mistake means publishing a new release. `204` on success. `GET /v1/pkg/recipes/{name}` returns one recipe version's full detail (including its raw `build.cbs` text and a `created_at` timestamp, unlike the list view's metadata-only shape) — powers the web dashboard's per-package Recipe tab; an optional `?version=` selects a specific published version, omitted resolves to the highest available. The returned `content` is **redacted**: every recipe source's auth token is put back as the `{{REPO_TOKEN}}` placeholder it is substituted from at fetch time (#60). This endpoint returns a recipe's stored bytes -- and it needed no authentication when this was written, which ADR-0317 changed: every read needs a login now. At the time, 24 recipes written before that placeholder existed carried a live token with push access to the private repository (#405) — a published recipe is immutable (ADR-0107), so those files are unchanged and it is the response that no longer carries what is inside them. `POST /v1/pkg/recipes` redacts on the way in for the same reason, so one cannot be stored again. `DELETE /v1/pkg/recipes/{name}` removes recipe version(s) — `?version=` removes just that one, leaving any other published versions of `name` intact; omitted removes every version. Either way it only affects future `pkg install`/`update-all` lookups, never anything already installed via it. `GET /v1/pkg/recipes` lists every published version this daemon currently knows about — a package name with multiple published versions appears as multiple separate entries, not merged. Recipes are not in this repository at all: they live in the cix-recipes repository as one flat `recipes/package/<name>@<version>.cbs` file each (ADR-0308), they are CPDL and never `build.sh` (ADR-0329), and a host gets them by syncing a source rather than by anything being baked into the installer ISO.
 
-**Every published recipe has a source (ADR-0324).** An optional `source` names the recipe source the package belongs to. A package a source already owns stays with it; naming another is `409`. A package no source owns yet — a new one, or one published here before its source's next sync carries it — takes the named source, or the only source when the host has one, and that is recorded as the operator's ownership choice (it appears in `GET /v1/pkg/source-ownership`). That owner is whose token a `{{REPO_TOKEN}}` fetch carries: a recipe never spends a token held for a different source. With several sources and none named, an unowned package is `409` naming them; a host with no source publishes with no owner. `cixctl pkg recipe add --source=NAME`.
+**Every published recipe has a source (ADR-0324).** An optional `source` names the recipe source the package belongs to. A package a source already owns stays with it; naming another is `409`. A package no source owns yet — a new one, or one published here before its source's next sync carries it — takes the named source, or the only source when the host has one, and that is recorded as the operator's ownership choice (it appears in `GET /v1/pkg/sources/ownership`). That owner is whose token a `{{REPO_TOKEN}}` fetch carries: a recipe never spends a token held for a different source. With several sources and none named, an unowned package is `409` naming them; a host with no source publishes with no owner. `cixctl pkg recipe add --source=NAME`.
 
 **A host stays current with recipe repositories -- any number of them -- instead of every recipe needing an individual manual push (ADR-0121, ADR-0324).** Each is a *source*, added with `POST /v1/pkg/sources`:
 
@@ -3836,18 +3859,18 @@ POST /v1/pkg/sources
 
 `GET /v1/pkg/sources` lists them in order, and `PUT` / `DELETE /v1/pkg/sources/{name}` change or remove one. A `PUT` is a **partial update**: a field left out keeps its value, `"token": ""` clears a token, a token is never returned (only `token_set`), and a source's name never changes. `kind` is one of `gitea`/`github`/`gitlab`, three explicit branches because each forge has its own archive URL and auth convention (`gitea` and `github` have run against real forges, `github` anonymously against the public catalogue on 2026-09-29; `gitlab` follows GitLab's documented API and has not). `url` needs only `<scheme>://<host>/<owner>/<repo>`; a forge *browse* URL pasted verbatim works too (ADR-0133), since only the first two path segments are read.
 
-Each source has a **role** and a **key trust**. `write: true` lets this host commit the recipes it writes to that source (ADR-0323, `POST /v1/pkg/recipe-commit`, gitea only); every other source is read. `trust_keys: true` lets the signing keys the source carries in `docs/keys` be trusted for artifacts; off by default, because a source that supplies keys can vouch for packages.
+Each source has a **role** and a **key trust**. `write: true` lets this host commit the recipes it writes to that source (ADR-0323, `POST /v1/pkg/recipes/commit`, gitea only); every other source is read. `trust_keys: true` lets the signing keys the source carries in `docs/keys` be trusted for artifacts; off by default, because a source that supplies keys can vouch for packages.
 
 **A host that never saved a source list starts with one**: `cix-public`, the public catalogue (`https://github.com/The-Cix-Project/cix-recipes`, `github`, `main`, read, trusted for keys, [ADR-0315](../adr/0315-the-public-catalogue-and-cache-are-the-defaults.md)). A fresh install can therefore sync with no configuration, and does at first boot through the default `recipe-sync` schedule ([ADR-0316](../adr/0316-a-fresh-host-syncs-recipes-on-a-schedule.md)). It also gets an hourly `discover` schedule (`pkg.discover`, #722), without which no rolling package ever moves; a discovery run with no recipe source configured does nothing and fetches nothing. A host upgrading from the single repo config has that config as its first source, named after its repository, with its token and commit switch, and trusted for keys. Removing every source is saved, and survives restarts: the default never comes back.
 
 `POST /v1/pkg/sync` fetches every source and merges each into this host's catalogue. **Merge is additive**: an already-known `(name, version)` is counted as `skipped`, never overwritten (ADR-0107), so a sync never discards a recipe a host has, and an applied artifact approval counts as `approved` (#404). Two rules decide *which source* supplies what:
-- **A package, image or deployment name belongs to exactly one source.** A name offered by one source belongs to it. A name offered by several is **held**: it is merged from none of them until the operator chooses one with `PUT /v1/pkg/source-ownership {"item": "package:glibc", "source": "site"}`. `GET /v1/pkg/source-ownership` lists every held item and every choice. List order never decides.
+- **A package, image or deployment name belongs to exactly one source.** A name offered by one source belongs to it. A name offered by several is **held**: it is merged from none of them until the operator chooses one with `PUT /v1/pkg/sources/ownership {"item": "package:glibc", "source": "site"}`. `GET /v1/pkg/sources/ownership` lists every held item and every choice. List order never decides.
 - **The same version with different content is refused, not picked.** If a source offers a version this host already holds and its recipe means something different, it is counted as `divergent`, logged, and the stored recipe is kept. The comparison is over the recipe text, because `cbs explain` does not carry a phase's operations. Git is authoritative for recipes, so a copy that differs only in comment or blank lines, or that carries an artifact approval this host lacks, is not divergent: the stored text is replaced with git's, this host's own approval is kept, nothing rebuilds, and it is counted as `refreshed`. A recipe a sync could not add is logged with its name and the reason.
 - **A signed source is taken only as signed (ADR-0324 step C).** A source with a `catalogue_key` (a minisign public key, set with `PUT /v1/pkg/sources/{name}`, and stored ending in exactly one newline whatever trailing whitespace it was sent with, since it is staged as a key file) must carry `recipes/INDEX`, the sha256 and path of every recipe and `docs/keys` file, signed in `recipes/INDEX.minisig` with trusted comment `cix catalogue sha256=<index> time=<t>`. The whole tree is refused, and reported as not synced with `catalogue: …` in its `error`, when the index is missing, does not verify, or is older than the newest this host accepted from it. A refused source keeps what it offered before. Otherwise only files the index lists with their bytes are taken, and anything else is refused and logged. The host that may write a source and holds the catalogue key (`/system/catalogue-key`) re-signs it on every sync whose tree has changed, committing the index before it verifies. A source without a key syncs unsigned.
 
 `202`, then poll `GET /v1/pkg/sync`: `state` (`never`/`running`/`success`/`failed`), the totals `added`/`approved`/`skipped`/`divergent`/`refreshed`/`held`, an `error`, `sources`, one entry per source with its own counts and whether it was fetched, and `writeback`: artifact approvals this host holds that git lacks are written back to the owning source when this host may write it -- queued after a build approves its artifact and by every sync that finds one, one commit per batch, written only where git's copy is the same recipe without the approval and naming the blob it read (ADR-0324). One source failing to fetch does not stop the others, and it keeps what it offered before, so a network failure never moves who owns a package. `400` if there is no source, `409` if a sync is already running. When syncs run is a schedule (ADR-0257).
 
-**Installs are also backed by a local build-artifact cache and, optionally, a plain-HTTP precompiled-artifact server (ADR-0122)** — deliberately two separate, independently-configured things from the git-forge recipe repo above: recipes are small, versioned text that belongs in git; a compiled package artifact does not, and reusing the same git-forge fetch mechanism for binaries would mean checking them into that same git tree to make them fetchable. Every successful real build is cached locally (`<name>-<version>.cixpkg`, keyed exactly like the recipe itself — the *local* cache carries no architecture because a host has only one, and stamping it would claim a distinction that does not exist there); installing the identical package into a second image, or reinstalling after deletion, hits the cache instead of re-fetching and recompiling — `GET`/`DELETE /v1/pkg/cache` show/clear what's cached, `GET`/`PUT /v1/pkg/cache-config` show/set its size cap (always a real, enforced cap — least-recently-used entries are evicted first when the cache is over it). Since [ADR-0377](../adr/0377-a-block-device-is-read-only-in-a-helper-child.md) the cache is walked, and evicted, by the disk snapshot's helper child: within about a second of a store, a clear or a lowered cap, and every 30 s. `GET /v1/pkg/cache` and each package's `artifact_cached` answer from that walk and are announced when it lands, so until it runs the cache can exceed its cap by what was just stored. A recipe can additionally opt in to network-fetched precompiled artifacts by declaring an `"artifact_sha256"` in its `metadata { }` block alongside its usual source `sha256` — when package repositories are configured (`/v1/pkg/repositories`, ADR-0324: each a plain-HTTP `url` + optional bearer token, never a git API; a host that has never saved a list starts on the public cache, `cix-public` → `https://cache.cix.world`, pull-only — no token, push off, [ADR-0315](../adr/0315-the-public-catalogue-and-cache-are-the-defaults.md) — and a saved empty list stays empty), an install tries each repository in order at `<url>/<name>-<version>-<arch>.cixpkg` and verifies every copy against the recipe's own declared checksum before ever trusting it. A copy that fails is refused, logged naming the repository, and the next one tried: the repositories are mirrors, and their order decides speed, never trust. Only when every repository misses (none configured, 404, checksum mismatch) does it fall back to the recipe's real source and a real compile, exactly as if the artifact tier didn't exist. A recipe that declares no artifact checksum touches this tier only when this host trusts a release key (see below).
+**Installs are also backed by a local build-artifact cache and, optionally, a plain-HTTP precompiled-artifact server (ADR-0122)** — deliberately two separate, independently-configured things from the git-forge recipe repo above: recipes are small, versioned text that belongs in git; a compiled package artifact does not, and reusing the same git-forge fetch mechanism for binaries would mean checking them into that same git tree to make them fetchable. Every successful real build is cached locally (`<name>-<version>.cixpkg`, keyed exactly like the recipe itself — the *local* cache carries no architecture because a host has only one, and stamping it would claim a distinction that does not exist there); installing the identical package into a second image, or reinstalling after deletion, hits the cache instead of re-fetching and recompiling — `GET`/`DELETE /v1/pkg/cache` show/clear what's cached, `GET`/`PUT /v1/pkg/cache/config` show/set its size cap (always a real, enforced cap — least-recently-used entries are evicted first when the cache is over it). Since [ADR-0377](../adr/0377-a-block-device-is-read-only-in-a-helper-child.md) the cache is walked, and evicted, by the disk snapshot's helper child: within about a second of a store, a clear or a lowered cap, and every 30 s. `GET /v1/pkg/cache` and each package's `artifact_cached` answer from that walk and are announced when it lands, so until it runs the cache can exceed its cap by what was just stored. A recipe can additionally opt in to network-fetched precompiled artifacts by declaring an `"artifact_sha256"` in its `metadata { }` block alongside its usual source `sha256` — when package repositories are configured (`/v1/pkg/repositories`, ADR-0324: each a plain-HTTP `url` + optional bearer token, never a git API; a host that has never saved a list starts on the public cache, `cix-public` → `https://cache.cix.world`, pull-only — no token, push off, [ADR-0315](../adr/0315-the-public-catalogue-and-cache-are-the-defaults.md) — and a saved empty list stays empty), an install tries each repository in order at `<url>/<name>-<version>-<arch>.cixpkg` and verifies every copy against the recipe's own declared checksum before ever trusting it. A copy that fails is refused, logged naming the repository, and the next one tried: the repositories are mirrors, and their order decides speed, never trust. Only when every repository misses (none configured, 404, checksum mismatch) does it fall back to the recipe's real source and a real compile, exactly as if the artifact tier didn't exist. A recipe that declares no artifact checksum touches this tier only when this host trusts a release key (see below).
 
 **A built artifact can leave the host that built it, and can publish itself (ADR-0201, issue #129)** — the artifact tier above describes *pulling*; this is the other direction, and it exists because an artifact's default fate used to be to be forgotten. Two halves. First, **export**: a hostbuild's harvested output (`kernel`, `cix`) lands in a plain host directory that is deliberately never container-visible (ADR-0056), so `GET /containers/{name}/files` cannot reach it — it had no retrieval route at all, meaning the self-hosted kernel, roughly a 50-minute build at the end of a four-stage toolchain chain, existed as bytes in exactly one directory on one machine, excluded from backup and wiped by factory reset. `POST /v1/pkg/{name}/artifact/export` packages it with `cbs package` (202, poll the GET, then pull `?offset=&length=` chunks), producing `<name>-<version>.cixpkg` whatever language the recipe that built it was written in (ADR-0328). The *published* name additionally carries this host's architecture (`<name>-<version>-<arch>.cixpkg`, issue #183): the cache has made architecture part of an artifact's identity since its own ADR-0008 and deliberately never infers one, so a host that does not assert it publishes unlabelled artifacts that have to be stamped by hand afterwards — which really happened, repeatedly. Architecture is added at the single point that builds the request URL for **both** fetch and push, so the two directions cannot drift apart. One export runs at a time. There is no image export: issue #126 once tarred an image's rootfs for ADR-0123's image-artifact fetch, ADR-0209 retired that consumer, and ADR-0328 removed the export with it. Second, **publish on request**: `POST /v1/pkg/{name}/artifact/publish` sends an artifact that already exists to the configured artifact server — the recovery path for a push that failed, was disabled, or predated the server's configuration, none of which should cost a rebuild. A hostbuild's artifact is packaged from the installed tree first (same export), while its push waits in the queue. **The push queue is kept on disk and retried** (#648): a hostbuild's push is queued when the build ends and waits for its export, one export runs at a time with the next started as one ends, a restart carries every queued push over and tries it at once, and a push that gets no answer, a 5xx, a 408 or a 429 is retried after 1 minute, doubling to at most an hour, for up to 12 attempts. Before this the queue was memory and nothing retried, so a host roll that rebooted during the kernel's export lost the kernel's publish. A package name is not unique -- it names one installed entry per image -- and given only a name this means the *hostbuild* entry, that being the artifact this host produced and the only kind whose artifact can be rebuilt from an installed tree; it used to mean whichever entry came first internally, so `kernel`, installed both in `base` and as a hostbuild, was refused with a 409 while its hostbuild artifact sat on disk, and no host-built kernel was ever published (#520). This endpoint ran in production before it appeared in this contract; it entered during the ADR-0218 cutover, whose generated dispatch refuses to route an operation the spec does not declare — the exact drift that ADR makes impossible from now on. **A successful push queues a second one: the artifact's detached minisign signature** (ADR-0279), uploaded beside it as the artifact's own file name plus `.minisig`, with a trusted comment of `cix pkg <name>@<version> sha256=<hex>` — binding the signature to that exact revision and those exact bytes, and covered by minisign's global signature so none of the three can be edited afterwards. That is what lets a host which did not build the package install it without rebuilding, rather than depending on a `artifact_sha256` line that only ever reached the publishing host (#403). **On the install side, a signature is an approval in its own right.** The artifact tier is tried when *either* the recipe carries a `artifact_sha256` *or* this host holds a trusted key, and where both exist both must pass. A recipe with a checksum behaves exactly as ADR-0122 made it — 624 artifacts are published unsigned and stay installable — while a recipe with none now has a way in at all, which is the cold-box case (#306, #403): a freshly installed host can install `glibc` from the cache instead of building it, without any approval line ever having reached git. The signature's trusted comment is compared in full against `cix pkg <name>@<version> sha256=<hex>` built from the bytes just downloaded; a comment that does not say exactly which package, revision and bytes it approves is not an approval of this artifact. A host with an empty trust store verifies nothing and falls back to building from source, which is correct rather than degraded. Artifact first, then signature — the reverse of the ISO rule, because an ISO may not be published unsigned and a package may. A host holding no release key publishes the artifact and logs that it went out unsigned; the publish is not failed for it. If the signature push fails, the artifact stays published and the log names it, because an artifact whose signature never arrived looks complete and is silently rebuilt on every other host.
 
@@ -4041,7 +4064,7 @@ An optional `"version"` field pins the hostbuild to a specific published recipe 
 
 ### Debugging a failed build: `keep_on_failure` (ADR-0175, issue #35)
 
-A build container that fails is normally torn down immediately, like any other exited container — there's nothing left to inspect afterward. Set `"keep_on_failure": true` on `POST /pkg/install`, `POST /pkg/hostbuild`, or `POST /system/kmod-build` to change that: on a build failure (any failure of the recipe's CPDL build), the exited build container is left registered with its rootfs snapshot instead of being removed. The preserved container's own name comes back as `PkgEntry`'s new `kept_build_container` field:
+A build container that fails is normally torn down immediately, like any other exited container — there's nothing left to inspect afterward. Set `"keep_on_failure": true` on `POST /pkg/install`, `POST /pkg/hostbuild`, or `POST /system/kmod/build` to change that: on a build failure (any failure of the recipe's CPDL build), the exited build container is left registered with its rootfs snapshot instead of being removed. The preserved container's own name comes back as `PkgEntry`'s new `kept_build_container` field:
 
 ```
 POST /v1/pkg/install
@@ -4058,7 +4081,7 @@ From there, the preserved container is a completely ordinary, addressable exited
 - `GET /v1/containers/__pkgbuild-0/files?path=/build/cbsws/build/...` (ADR-0055) reads a crashing binary, a core dump, or any partially-built object tree straight out of the failed build's own rootfs (the snapshot of its build environment, with everything the build wrote into it) for real, offline debugging — the same endpoint already used for reading any exited container's files.
 - `DELETE /v1/containers/__pkgbuild-0` tears it down once you're done — an ordinary container delete, nothing preservation-specific about cleanup.
 
-Only ever applies to the single package actually being installed/hostbuilt — an incidental dependency that fails mid-chain is never preserved, matching the existing (and much more common) "just a normal failure" case. `cixctl pkg install --name=NAME --keep-on-failure`, `cixctl pkg hostbuild NAME --keep-on-failure`, and `cixctl kmod-build --keep-on-failure` are the CLI surface.
+Only ever applies to the single package actually being installed/hostbuilt — an incidental dependency that fails mid-chain is never preserved, matching the existing (and much more common) "just a normal failure" case. `cixctl pkg install --name=NAME --keep-on-failure`, `cixctl pkg hostbuild NAME --keep-on-failure`, and `cixctl kmod build --keep-on-failure` are the CLI surface.
 
 ### Continuing a kept build in place: `POST /pkg/resume` (ADR-0177, issue #46)
 
@@ -4264,7 +4287,7 @@ Three rules keep this predictable rather than surprising:
 ## Rolling back: boot a slot once
 
 ```
-POST /v1/system/boot-next
+POST /v1/system/boot/next
 {"slot": "b"}
 ```
 
@@ -4283,12 +4306,12 @@ A one-shot has the property that matters for rollback: it **self-clears**. A mac
 
 **This endpoint's own boot manager support has a real history worth knowing before trusting it.** It was written and tested against real systemd-boot, which does read `LoaderEntryOneShot`. Two days later, ADR-0215 replaced systemd-boot with this project's own freestanding `cix-boot.efi` (`image/src/cix-boot.c`) — a from-scratch UEFI boot manager that imitates systemd-boot's on-disk *entry* format but, until issue #469, imitated none of its EFI-variable interface. The daemon side kept writing a real, correctly-formed NVRAM variable; nothing on the machine ever read it back. Confirmed dead end to end on 192.168.15.95, 2026-09-14: armed `cix-b.conf`, rebooted (a genuinely fresh boot, not a stale response — `kmsg` showed the reset), and the machine came back on the slot it was already running. #469 fixed `cix-boot.c` to read and consume the variable, matching what this section always documented. `PUT /system/esp {"default": ...}` had the same problem for the same root cause -- `cix-boot.c` had never parsed `loader.conf` at all -- and #467 fixed that separately: a minimal freestanding glob matcher and a small `loader.conf` reader, proven live the same way boot-next was -- a pattern naming only the non-running slot genuinely steered a real reboot there. `timeout` stays a deliberate no-op: it bounds an interactive menu's countdown, and this bootloader has no menu at all, so there is nothing for it to bound.
 
-`cixctl boot-next [a|b|clear]` is the CLI surface; with no argument it reports what is armed.
+`cixctl boot next [a|b|clear]` is the CLI surface; with no argument it reports what is armed.
 
 ## Replacing the boot manager itself
 
 ```
-POST /v1/system/boot-manager
+POST /v1/system/boot/manager
 {"path": "/var/lib/cix/rebuildable/artifacts/cix/cix-boot.efi"}
 ```
 
@@ -4296,11 +4319,11 @@ or `{"url": "...", "sha256": "..."}` for the daemon to fetch it instead — the 
 
 This is the one file every future boot depends on, for **both** A/B slots at once — unlike the root squashfs and kernel, there is no per-slot fallback if a bad binary lands here. So it is never touched by `update`, and the write itself is staged (written to a temp file on the ESP, fsync'd) then swapped in with two renames rather than truncated in place; the outgoing binary is kept as `\EFI\BOOT\BOOTX64.EFI.bak` (not restorable through this API — that needs the ESP mounted outside the running host, the same recovery path #469 itself needed once).
 
-Refused (`400`) unless the resolved file starts with the PE `MZ` magic and falls in a plausible size range — a shallow check, not a real PE parse, matching the same gate `cix`'s own recipe already applies to its own build output. Deliberately does **not** reboot, same as `update`: `GET /system/boot-manager` reports what is now installed (size, sha256, whether a backup exists) so an operator can verify before committing to a reboot that actually exercises it.
+Refused (`400`) unless the resolved file starts with the PE `MZ` magic and falls in a plausible size range — a shallow check, not a real PE parse, matching the same gate `cix`'s own recipe already applies to its own build output. Deliberately does **not** reboot, same as `update`: `GET /system/boot/manager` reports what is now installed (size, sha256, whether a backup exists) so an operator can verify before committing to a reboot that actually exercises it.
 
 The fetch and the install run off the daemon's event loop (#633): a `url` fetch is bounded only by the shared curl guards, which is minutes in the worst case, and it used to hold the whole control plane for that long. The request waits in a helper child and is answered when the binary is installed. One install runs at a time, so a second is `409`; a `503` with `Retry-After` means no helper could start, and nothing was written.
 
-`cixctl boot-manager [--path=FILE | --url=URL --sha256=HEX]` is the CLI surface; with no argument it reports what is currently installed.
+`cixctl boot manager [--path=FILE | --url=URL --sha256=HEX]` is the CLI surface; with no argument it reports what is currently installed.
 
 ## Host + package updates
 
@@ -4374,28 +4397,28 @@ The `200` is `{"status": "restored", "recipe_sync": "..."}`: the one thing a res
 ### Automatic backup snapshots (ADR-0141 Phase 5)
 
 ```
-GET /v1/system/backup-config
+GET /v1/system/backup/config
 {"disk": null, "enabled": false}
 ```
 
-Turns the `backup` disk role (present since multi-disk management Phase B, but until this phase a pure inert label nothing ever acted on) into a real, working mechanism. `disk: null` means no automatic snapshots are possible regardless of `enabled` — a disk carrying the `backup` role must be configured first (`POST /storage-roles`).
+Turns the `backup` disk role (present since multi-disk management Phase B, but until this phase a pure inert label nothing ever acted on) into a real, working mechanism. `disk: null` means no automatic snapshots are possible regardless of `enabled` — a disk carrying the `backup` role must be configured first (`POST /storage/roles`).
 
 ```
-PUT /v1/system/backup-config
+PUT /v1/system/backup/config
 {"enabled": true}
 ```
 
 Mirrors `PUT /system/daemon-config`'s own "only the fields given are changed" convention — set just `disk`, just `enabled`, or both. `disk` is *not* validated at PUT time (it doesn't need to already be mounted, or even exist yet) — real validation happens at snapshot time, the same "pure bookkeeping vs. real action" split every other storage-placement endpoint here already uses; check `GET .../status` for what actually happened. When automatic snapshots run is a schedule with action `system.backup` (`/v1/schedules`, [ADR-0257](../adr/0257-one-scheduler-structured-schedules.md)); `interval_hours` here is refused with a `400` saying so. With no such schedule, `POST .../snapshot-now` is the only trigger.
 
 ```
-POST /v1/system/backup-config/snapshot-now
-GET  /v1/system/backup-config/status
+POST /v1/system/backup/config/snapshot-now
+GET  /v1/system/backup/config/status
 {"state": "ok", "last_attempt_unixtime": 1786600000}
 ```
 
 Writes **exactly the same bundle `GET /system/backup` itself produces** — container definitions, networks, DNS records, installed-package state, the recipes no source owns (ADR-0351), site config, and (unchanged from `GET /system/backup`'s own long-standing, deliberate design) **never PKI keys/certs** — to `<mount_path>/backup.json` on the configured disk. A single, always-current snapshot, not a timestamped history: this mechanism exists to guarantee a real, fresh disaster-recovery copy always exists somewhere off the OS disk, not to be a backup-retention system in its own right. The request waits while a helper child makes and writes the bundle (#630), so `POST .../snapshot-now`'s own response *is* the resulting status object — no separate poll needed, though `GET .../status` reports the identical thing for checking after the fact or after an automatic run. `state: "never"` if no attempt (manual or automatic) has ever run this daemon lifetime.
 
-`DELETE /v1/storage-roles/{name}` and `POST /v1/storage/{name}/format` both refuse (`409`) against the currently configured backup-config disk, the same safety net every storage-placement kind already has — reconfigure `backup-config` (a different disk, or `disk: null`) first.
+`DELETE /v1/storage/roles/{name}` and `POST /v1/storage/{name}/format` both refuse (`409`) against the currently configured backup-config disk, the same safety net every storage-placement kind already has — reconfigure `backup-config` (a different disk, or `disk: null`) first.
 
 ## Current scope boundaries (v1, deliberate — see ADR-0007)
 

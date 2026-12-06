@@ -64,7 +64,7 @@ static void respond_volume_error(int fd, enum volume_error e)
 	case VOLUME_ERR_TARGET_WRONG_ROLE:
 		respond_error(fd, 409, "Conflict",
 		              "that disk does not carry the volume-storage role -- a volume is placed only "
-		              "on a disk with that role (POST /v1/storage-roles)");
+		              "on a disk with that role (POST /v1/storage/roles)");
 		return;
 	case VOLUME_ERR_SAME_PLACE:
 		respond_error(fd, 409, "Conflict", "this volume is already there");

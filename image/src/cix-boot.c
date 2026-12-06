@@ -21,7 +21,7 @@
  *      for exactly one boot; consumed (deleted) the instant it is
  *      read, whether or not it matched, so a stale value can never
  *      stick. Before #469 this program read no EFI variable at all, so
- *      POST /v1/system/boot-next armed a real NVRAM variable that
+ *      POST /v1/system/boot/next armed a real NVRAM variable that
  *      nothing here ever looked at -- confirmed dead end to end on
  *      192.168.15.95, 2026-09-14.
  *   3. failing that, narrow to whatever loader.conf's "default"
@@ -304,7 +304,7 @@ static void parse_entry_text(char *text, UINTN len, struct entry *e)
 /*
  * ---- LoaderEntryOneShot: an operator-selected slot, once (#469) ----
  *
- * cixd's esp_boot_next_set() (POST /v1/system/boot-next) already wrote
+ * cixd's esp_boot_next_set() (POST /v1/system/boot/next) already wrote
  * a real UEFI variable -- Linux's efivarfs is just the kernel's own
  * file view onto this same NVRAM store, so what it persisted is
  * exactly what GetVariable() below reads back. What was missing was a

@@ -1,6 +1,6 @@
 /*
  * ADR-0144 end-to-end test: host authentication foundation --
- * POST /v1/login, POST /v1/logout, GET/PUT /v1/system/hostauth-config,
+ * POST /v1/login, POST /v1/logout, GET/PUT /v1/system/hostauth/config,
  * and the write-gating check every mutating request goes through in
  * dispatch(). Covers the local backend (credcheck_work()'s bcrypt check/
  * ldap_user_is_in_group()) in full, plus the live-LDAP backend's own
@@ -427,7 +427,7 @@ static int test_permission_mapping(void)
 	                    "{\"permissions\":[\"containers:read\",\"containers:operate\"]}", 200,
 	                    "PUT a partial group");
 	memset(&r, 0, sizeof(r));
-	if (cix_client_request(&c, "GET", "/v1/system/hostauth-config", NULL, &r) != 0 ||
+	if (cix_client_request(&c, "GET", "/v1/system/hostauth/config", NULL, &r) != 0 ||
 	    r.json == NULL) {
 		ok = 0;
 	} else {
@@ -577,7 +577,7 @@ static int test_permission_mapping(void)
 	                    "{\"name\":\"keeper\",\"uidnumber\":7311,\"primarygroup\":7303,"
 	                    "\"disabled\":true}",
 	                    409, "disabling the only holder of identity:write");
-	ok &= expect_status(&c, ktok, "PUT", "/v1/system/hostauth-config",
+	ok &= expect_status(&c, ktok, "PUT", "/v1/system/hostauth/config",
 	                    "{\"admin_groups\":[],\"idle_timeout_seconds\":900}", 200,
 	                    "clearing admin_groups when the grantor is not in a full group");
 	/* With a second user holding identity:write, removing one of them
@@ -927,7 +927,7 @@ static int test_auth_throttle(void)
 	}
 
 	/* Gating on: an admin group with a member. */
-	ok &= expect_status(&c, NULL, "PUT", "/v1/system/hostauth-config",
+	ok &= expect_status(&c, NULL, "PUT", "/v1/system/hostauth/config",
 	                    "{\"admin_groups\":[\"thradmins\"],\"idle_timeout_seconds\":900}", 200,
 	                    "configure admin_groups");
 	ok &= expect_status(&c, NULL, "POST", "/v1/ldap/groups",
@@ -1155,7 +1155,7 @@ static int test_credcheck_off_loop(void)
 		ok = 0;
 		goto out;
 	}
-	ok &= expect_status(&c, NULL, "PUT", "/v1/system/hostauth-config",
+	ok &= expect_status(&c, NULL, "PUT", "/v1/system/hostauth/config",
 	                    "{\"admin_groups\":[\"ccadmins\"],\"idle_timeout_seconds\":900,"
 	                    "\"ldap_enabled\":true,\"ldap_servers\":[\"127.0.0.1\"],"
 	                    "\"ldap_port\":18190,\"ldap_base_dn\":\"dc=glauth,dc=com\"}",
@@ -1467,7 +1467,7 @@ static int test_vocabulary_growth(void)
 	cix_response_free(&r);
 
 	memset(&r, 0, sizeof(r));
-	if (cix_client_request(&c, "GET", "/v1/system/hostauth-config", NULL, &r) != 0 ||
+	if (cix_client_request(&c, "GET", "/v1/system/hostauth/config", NULL, &r) != 0 ||
 	    r.status != 200 || !body_has(&r, "\"admin_groups\":[\"growadmins\"]")) {
 		fprintf(stderr, "FAIL: #670 admin_groups must still name growadmins: %.300s\n",
 		        r.body != NULL ? r.body : "");
@@ -1547,7 +1547,7 @@ int main(void)
 	/* 2. Configure the admin group -- also an open write, since gating
 	 * still isn't active (no user is a member of "admins" yet). */
 	memset(&r, 0, sizeof(r));
-	if (cix_client_request(&client, "PUT", "/v1/system/hostauth-config",
+	if (cix_client_request(&client, "PUT", "/v1/system/hostauth/config",
 	                       "{\"admin_groups\":[\"admins\"],\"idle_timeout_seconds\":900}", &r) != 0 ||
 	    r.status != 200) {
 		fprintf(stderr, "FAIL: PUT hostauth-config, status=%d\n", r.status);
@@ -1776,7 +1776,7 @@ int main(void)
 
 	/* Pointing admin_groups at a group nobody is in. */
 	memset(&r, 0, sizeof(r));
-	if (request_with_token(&client, "PUT", "/v1/system/hostauth-config", token,
+	if (request_with_token(&client, "PUT", "/v1/system/hostauth/config", token,
 	                        "{\"admin_groups\":[\"unrelated\"],\"idle_timeout_seconds\":900}", &r) !=
 	        0 ||
 	    r.status != 409) {
@@ -1812,7 +1812,7 @@ int main(void)
 	cix_response_free(&r);
 
 	memset(&r, 0, sizeof(r));
-	if (admin_get(&client, "/v1/system/hostauth-config", &r) != 0 ||
+	if (admin_get(&client, "/v1/system/hostauth/config", &r) != 0 ||
 	    r.status != 200 || r.json == NULL || json_bool_field(r.json, "gating_active") != 1) {
 		fprintf(stderr, "FAIL: hostauth-config must report gating_active true, status=%d\n",
 		        r.status);
@@ -2500,7 +2500,7 @@ int main(void)
 
 							memset(&r, 0, sizeof(r));
 							if (request_with_token(&client, "GET",
-							                       "/v1/system/hostauth-config", token, NULL,
+							                       "/v1/system/hostauth/config", token, NULL,
 							                       &r) == 0 &&
 							    r.status == 200 && r.json != NULL) {
 								ag = json_object_get(r.json, "admin_groups");
@@ -2531,7 +2531,7 @@ int main(void)
 
 							memset(&r, 0, sizeof(r));
 							if (idle < 0 ||
-							    request_with_token(&client, "PUT", "/v1/system/hostauth-config",
+							    request_with_token(&client, "PUT", "/v1/system/hostauth/config",
 							                       token, put_named, &r) != 0 ||
 							    r.status != 200 || r.body == NULL ||
 							    strstr(r.body, "\"app_password_identity_writers\":[\"root_admin\"]") ==
@@ -2668,7 +2668,7 @@ int main(void)
 										}
 									}
 									/* Permissions' own configuration. */
-									st = basic_request("PUT", "/v1/system/hostauth-config", "root_admin", admin_secret,
+									st = basic_request("PUT", "/v1/system/hostauth/config", "root_admin", admin_secret,
 									                   put_named, body, sizeof(body));
 									if (st != 403) {
 										fprintf(stderr, "FAIL: ADR-0411 an app password must not change the host-auth "
@@ -2734,7 +2734,7 @@ int main(void)
 										         "%.*s,\"owner_users\":[\"second_admin\"],\"owner_only\":[]}", (int)(pl - 1),
 										         put_named);
 										memset(&r, 0, sizeof(r));
-										if (request_with_token(&client, "PUT", "/v1/system/hostauth-config", token, put_owner,
+										if (request_with_token(&client, "PUT", "/v1/system/hostauth/config", token, put_owner,
 										                       &r) != 0 ||
 										    r.status != 200 || r.body == NULL ||
 										    strstr(r.body, "\"owner_only\":[\"ownedsvc\"]") == NULL) {
@@ -2745,7 +2745,7 @@ int main(void)
 										cix_response_free(&r);
 										if (token2[0] != '\0') {
 											memset(&r, 0, sizeof(r));
-											if (request_with_token(&client, "PUT", "/v1/system/hostauth-config", token2,
+											if (request_with_token(&client, "PUT", "/v1/system/hostauth/config", token2,
 											                       put_steal, &r) != 0 ||
 											    r.status != 403) {
 												fprintf(stderr, "FAIL: ADR-0412 another admin must not change the owners, "
@@ -2853,7 +2853,7 @@ int main(void)
 										         "\"protected_groups\":[\"guarded\"]}",
 										         (int)(pl - 1), put_named);
 										memset(&r, 0, sizeof(r));
-										if (request_with_token(&client, "PUT", "/v1/system/hostauth-config", token, put_owner, &r) !=
+										if (request_with_token(&client, "PUT", "/v1/system/hostauth/config", token, put_owner, &r) !=
 										        0 ||
 										    r.status != 200 || r.body == NULL ||
 										    strstr(r.body, "\"protected_groups\":[\"guarded\"]") == NULL) {
@@ -2881,7 +2881,7 @@ int main(void)
 										snprintf(put_owner, sizeof(put_owner), "%.*s,\"owner_users\":[],\"owner_only\":[],\"protected_groups\":[]}",
 										         (int)(pl - 1), put_named);
 										memset(&r, 0, sizeof(r));
-										if (request_with_token(&client, "PUT", "/v1/system/hostauth-config", token, put_owner,
+										if (request_with_token(&client, "PUT", "/v1/system/hostauth/config", token, put_owner,
 										                       &r) != 0 ||
 										    r.status != 200) {
 											fprintf(stderr, "FAIL: ADR-0412 clearing the owner lists: %d\n", r.status);
@@ -2914,7 +2914,7 @@ int main(void)
 								ok = 0;
 							}
 							memset(&r, 0, sizeof(r));
-							if (request_with_token(&client, "PUT", "/v1/system/hostauth-config",
+							if (request_with_token(&client, "PUT", "/v1/system/hostauth/config",
 							                       token, put_empty, &r) != 0 ||
 							    r.status != 200) {
 								fprintf(stderr, "FAIL: ADR-0410 emptying the list: %d\n",
@@ -3035,7 +3035,7 @@ int main(void)
 
 	/* 12. idle_timeout_seconds=0 -- a fresh login's token is single-use. */
 	memset(&r, 0, sizeof(r));
-	if (request_with_token(&client, "PUT", "/v1/system/hostauth-config", token, NULL, &r) == 0) {
+	if (request_with_token(&client, "PUT", "/v1/system/hostauth/config", token, NULL, &r) == 0) {
 		/* no-op: token already invalid, just draining any stray response */
 	}
 	cix_response_free(&r);
@@ -3063,7 +3063,7 @@ int main(void)
 
 		if (admin_token[0] != '\0') {
 			memset(&r, 0, sizeof(r));
-			if (request_with_token(&client, "PUT", "/v1/system/hostauth-config", admin_token,
+			if (request_with_token(&client, "PUT", "/v1/system/hostauth/config", admin_token,
 			                        "{\"admin_groups\":[\"admins\"],\"idle_timeout_seconds\":0}",
 			                        &r) != 0 ||
 			    r.status != 200) {
@@ -3154,7 +3154,7 @@ int main(void)
 		/* 13a. ldap_enabled=true with zero servers -> rejected. */
 		RELOGIN_ROOT_ADMIN();
 		memset(&r, 0, sizeof(r));
-		if (request_with_token(&client, "PUT", "/v1/system/hostauth-config", admin_token,
+		if (request_with_token(&client, "PUT", "/v1/system/hostauth/config", admin_token,
 		                        "{\"admin_groups\":[\"admins\"],\"idle_timeout_seconds\":0,"
 		                        "\"ldap_enabled\":true,\"ldap_servers\":[],\"ldap_port\":3893,"
 		                        "\"ldap_base_dn\":\"dc=glauth,dc=com\"}",
@@ -3168,7 +3168,7 @@ int main(void)
 		/* 13b. ldap_enabled=true with an empty base DN -> rejected. */
 		RELOGIN_ROOT_ADMIN();
 		memset(&r, 0, sizeof(r));
-		if (request_with_token(&client, "PUT", "/v1/system/hostauth-config", admin_token,
+		if (request_with_token(&client, "PUT", "/v1/system/hostauth/config", admin_token,
 		                        "{\"admin_groups\":[\"admins\"],\"idle_timeout_seconds\":0,"
 		                        "\"ldap_enabled\":true,\"ldap_servers\":[\"127.0.0.1\"],"
 		                        "\"ldap_port\":3893,\"ldap_base_dn\":\"\"}",
@@ -3182,7 +3182,7 @@ int main(void)
 		/* 13c. ldap_port out of range -> rejected, regardless of ldap_enabled. */
 		RELOGIN_ROOT_ADMIN();
 		memset(&r, 0, sizeof(r));
-		if (request_with_token(&client, "PUT", "/v1/system/hostauth-config", admin_token,
+		if (request_with_token(&client, "PUT", "/v1/system/hostauth/config", admin_token,
 		                        "{\"admin_groups\":[\"admins\"],\"idle_timeout_seconds\":0,"
 		                        "\"ldap_enabled\":false,\"ldap_servers\":[],\"ldap_port\":70000,"
 		                        "\"ldap_base_dn\":\"\"}",
@@ -3201,7 +3201,7 @@ int main(void)
 		 */
 		RELOGIN_ROOT_ADMIN();
 		memset(&r, 0, sizeof(r));
-		if (request_with_token(&client, "PUT", "/v1/system/hostauth-config", admin_token,
+		if (request_with_token(&client, "PUT", "/v1/system/hostauth/config", admin_token,
 		                        "{\"admin_groups\":[\"admins\"],\"idle_timeout_seconds\":0,"
 		                        "\"ldap_enabled\":true,\"ldap_servers\":[\"127.0.0.1\"],"
 		                        "\"ldap_port\":18189,\"ldap_base_dn\":\"dc=glauth,dc=com\"}",
@@ -3214,7 +3214,7 @@ int main(void)
 #undef RELOGIN_ROOT_ADMIN
 
 		memset(&r, 0, sizeof(r));
-		if (admin_get(&client, "/v1/system/hostauth-config", &r) != 0 ||
+		if (admin_get(&client, "/v1/system/hostauth/config", &r) != 0 ||
 		    r.status != 200) {
 			fprintf(stderr, "FAIL: GET hostauth-config after LDAP setup, status=%d\n", r.status);
 			ok = 0;
@@ -3327,7 +3327,7 @@ int main(void)
 			if (tls_token[0] != '\0') {
 				memset(&r, 0, sizeof(r));
 				if (request_with_token(
-				        &client, "PUT", "/v1/system/hostauth-config", tls_token,
+				        &client, "PUT", "/v1/system/hostauth/config", tls_token,
 				        "{\"admin_groups\":[\"admins\"],\"idle_timeout_seconds\":0,"
 				        "\"ldap_enabled\":true,\"ldap_servers\":[\"127.0.0.1\"],"
 				        "\"ldap_port\":18189,\"ldap_tls\":true,"
@@ -3382,7 +3382,7 @@ int main(void)
 			if (tls_token[0] != '\0') {
 				memset(&r, 0, sizeof(r));
 				if (request_with_token(
-				        &client, "PUT", "/v1/system/hostauth-config", tls_token,
+				        &client, "PUT", "/v1/system/hostauth/config", tls_token,
 				        "{\"admin_groups\":[\"admins\"],\"idle_timeout_seconds\":0,"
 				        "\"ldap_enabled\":false,\"ldap_servers\":[],"
 				        "\"ldap_port\":18189,\"ldap_tls\":true,"
@@ -3397,7 +3397,7 @@ int main(void)
 				cix_response_free(&r);
 
 				memset(&r, 0, sizeof(r));
-				if (admin_get(&client, "/v1/system/hostauth-config", &r) != 0 ||
+				if (admin_get(&client, "/v1/system/hostauth/config", &r) != 0 ||
 				    r.status != 200) {
 					fprintf(stderr, "FAIL: GET hostauth-config after ldap_tls, status=%d\n",
 					        r.status);
@@ -3461,7 +3461,7 @@ int main(void)
 		 * "root-admins", not "admins" -- the daemon-side propagation,
 		 * not anything this test itself did. */
 		memset(&r, 0, sizeof(r));
-		if (admin_get(&client, "/v1/system/hostauth-config", &r) != 0 ||
+		if (admin_get(&client, "/v1/system/hostauth/config", &r) != 0 ||
 		    r.status != 200 ||
 		    memmem(r.body, r.body_len, "\"root-admins\"", strlen("\"root-admins\"")) == NULL ||
 		    memmem(r.body, r.body_len, "\"admins\"", strlen("\"admins\"")) != NULL) {

@@ -21,7 +21,7 @@
  *   uplink_unattached  the uplink the boot could not attach ("" for
  *                   none), which boot confirmation reads
  *   kmodscan        optional: the last kernel module scan's report, as the
- *                   JSON text GET /v1/system/kmod-scan answers, so the
+ *                   JSON text GET /v1/system/kmod/scan answers, so the
  *                   boot's sweep is still reported after a handover.
  *                   Absent from a 0.2.57-664 or -665 writer's record, and
  *                   ignored by their readers as an unknown key.

@@ -11,7 +11,7 @@
  * checks that no presentation channel invents a path, and none of them
  * compares a response's keys against its schema.
  *
- * That is cix#574, exactly. `GET /v1/pkg/source-catalogue` moved from a
+ * That is cix#574, exactly. `GET /v1/pkg/sources/catalogue` moved from a
  * `state` string plus four counts to an ADR-0256 `stage`/`status` pair
  * plus four differently-named counts; the spec kept declaring the old
  * shape as required and `cixctl` kept reading it, so an operator got a
@@ -263,7 +263,7 @@ int main(void)
 	 * number against is a safety net, not a measure.
 	 *
 	 * So the thing that must not silently stop being true is named:
-	 * cix#574 was `GET /pkg/source-catalogue` answering with a shape
+	 * cix#574 was `GET /pkg/sources/catalogue` answering with a shape
 	 * its contract did not describe, and if that endpoint ever leaves
 	 * this gate -- renamed, parameterised, its `required` list dropped,
 	 * or answering a status this test skips -- the failure says so
@@ -271,7 +271,7 @@ int main(void)
 	 */
 	if (!catalogue_gated) {
 		fprintf(stderr,
-		        "FAIL: GET /v1/pkg/source-catalogue was not gated against its contract, "
+		        "FAIL: GET /v1/pkg/sources/catalogue was not gated against its contract, "
 		        "and it is the endpoint this test exists for (#574). Either its schema "
 		        "stopped declaring required keys, or it did not answer 200 here, or the "
 		        "operationId changed -- all three need a look rather than a silently "

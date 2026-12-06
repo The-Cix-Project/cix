@@ -576,7 +576,7 @@ static int cfg_apply_swap(const struct json_value *live, const struct json_value
 	if (require_whole_section(live, sup, state_fields, err, errsz) != 0)
 		return -1;
 	/* `path` and `disk` are observed (the file's location, and the
-	 * disk carrying it, which POST /v1/storage-roles decides). */
+	 * disk carrying it, which POST /v1/storage/roles decides). */
 	if (need_bool(sup, "enabled", &enabled, err, errsz) != 0 ||
 	    need_int(sup, "size_mb", &size_mb, err, errsz) != 0)
 		return -1;

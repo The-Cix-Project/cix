@@ -3,7 +3,7 @@
  * device involved (#745).
  *
  * One disk has one role record. Measured on the box, 2026-12-04: GET
- * /v1/storage-roles listed sda twice with one filesystem UUID, after the
+ * /v1/storage/roles listed sda twice with one filesystem UUID, after the
  * disk had come back once as sdb and been given its role again under
  * that name. Load keeps the first record naming a disk or a filesystem
  * and saves the list without the rest. The disk names here exist on no

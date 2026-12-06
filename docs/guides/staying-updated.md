@@ -19,7 +19,7 @@ cixctl boot                      # the release running, and the cix-root version
 cixctl schedule show host-roll   # the last roll's line: root: cix-root X -> Y, switched in place ...
 ```
 
-To take releases only in the nightly window, set the `host-roll` job's params to `{"root":"window"}`; to stop them, disable `host-roll`. A release that fails to deploy, or that you leave with `cixctl boot-next`, is not deployed again by itself until a newer one is published or the roll is run by hand. `cix` is never hostbuilt; `pkg hostbuild cix` is refused. The kernel is the one hostbuild package, and it rolls in the window ([`kernel-build-and-ab-updates.md`](kernel-build-and-ab-updates.md)).
+To take releases only in the nightly window, set the `host-roll` job's params to `{"root":"window"}`; to stop them, disable `host-roll`. A release that fails to deploy, or that you leave with `cixctl boot next`, is not deployed again by itself until a newer one is published or the roll is run by hand. `cix` is never hostbuilt; `pkg hostbuild cix` is refused. The kernel is the one hostbuild package, and it rolls in the window ([`kernel-build-and-ab-updates.md`](kernel-build-and-ab-updates.md)).
 
 A root written by hand, below, boots at the next reboot; the newly booted daemon confirms the slot itself once it is healthy (see [how A/B updates work](kernel-build-and-ab-updates.md#background-how-ab-kernel-updates-work-here); root and kernel share the slot and its boot counter). To write a squashfs you already have, use `update` directly. An installed host has no shell, so the daemon fetches the image itself:
 
@@ -63,4 +63,4 @@ Nothing runs `pkg update-all` on its own. Run it yourself, or from any REST clie
 cixctl backup --output=backup.json
 ```
 
-The bundle holds container definitions, networks, DNS records, volume definitions (not their data), package install state, the recipes no source owns (a restore syncs the rest, ADR-0351), and site config. See [Backup and restore](../api/README.md#backup-and-restore) for exactly what it contains and excludes. To take it on a clock, schedule the `system.backup` action; `cixctl backup-config` sets which disk it is written to.
+The bundle holds container definitions, networks, DNS records, volume definitions (not their data), package install state, the recipes no source owns (a restore syncs the rest, ADR-0351), and site config. See [Backup and restore](../api/README.md#backup-and-restore) for exactly what it contains and excludes. To take it on a clock, schedule the `system.backup` action; `cixctl backup config` sets which disk it is written to.

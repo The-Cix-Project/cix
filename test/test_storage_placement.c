@@ -126,8 +126,8 @@ int main(void)
 
 	/* 1. Default state, fresh daemon: no placement, no migration job. */
 	memset(&r, 0, sizeof(r));
-	if (cix_client_request(&client, "GET", "/v1/system/log-storage", NULL, &r) != 0 || r.status != 200) {
-		fprintf(stderr, "FAIL: GET /v1/system/log-storage, status=%d\n", r.status);
+	if (cix_client_request(&client, "GET", "/v1/system/logs/storage", NULL, &r) != 0 || r.status != 200) {
+		fprintf(stderr, "FAIL: GET /v1/system/logs/storage, status=%d\n", r.status);
 		ok = 0;
 	} else {
 		const struct json_value *jdisk = json_object_get(r.json, "disk");
@@ -140,9 +140,9 @@ int main(void)
 	cix_response_free(&r);
 
 	memset(&r, 0, sizeof(r));
-	if (cix_client_request(&client, "GET", "/v1/system/log-storage/migrate", NULL, &r) != 0 ||
+	if (cix_client_request(&client, "GET", "/v1/system/logs/storage/migrate", NULL, &r) != 0 ||
 	    r.status != 200) {
-		fprintf(stderr, "FAIL: GET /v1/system/log-storage/migrate, status=%d\n", r.status);
+		fprintf(stderr, "FAIL: GET /v1/system/logs/storage/migrate, status=%d\n", r.status);
 		ok = 0;
 	} else {
 		const char *state = json_str_field(r.json, "state");
@@ -159,7 +159,7 @@ int main(void)
 	 * same as an explicit null) is a real 400, not silently treated as
 	 * either. */
 	memset(&r, 0, sizeof(r));
-	if (cix_client_request(&client, "POST", "/v1/system/log-storage/migrate", "{}", &r) != 0 ||
+	if (cix_client_request(&client, "POST", "/v1/system/logs/storage/migrate", "{}", &r) != 0 ||
 	    r.status != 400) {
 		fprintf(stderr, "FAIL: POST migrate with no disk field expected 400, got %d\n", r.status);
 		ok = 0;
@@ -169,7 +169,7 @@ int main(void)
 	/* 3. An unknown disk name -> 404. Fully deterministic regardless of
 	 * this host's real hardware. */
 	memset(&r, 0, sizeof(r));
-	if (cix_client_request(&client, "POST", "/v1/system/log-storage/migrate",
+	if (cix_client_request(&client, "POST", "/v1/system/logs/storage/migrate",
 	                       "{\"disk\":\"nonexistentdisk99\"}", &r) != 0 ||
 	    r.status != 404) {
 		fprintf(stderr, "FAIL: POST migrate unknown disk expected 404, got %d\n", r.status);
@@ -229,7 +229,7 @@ int main(void)
 
 				snprintf(body, sizeof(body), "{\"disk\":\"%s\"}", os_disk);
 				memset(&r2, 0, sizeof(r2));
-				if (cix_client_request(&client, "POST", "/v1/system/log-storage/migrate",
+				if (cix_client_request(&client, "POST", "/v1/system/logs/storage/migrate",
 				                       body, &r2) != 0 ||
 				    r2.status != 400) {
 					fprintf(stderr,
@@ -248,8 +248,8 @@ int main(void)
 		snprintf(body, sizeof(body), "{\"disk_name\":\"%s\",\"role\":\"volume-storage\"}",
 		         non_os_disk);
 		memset(&r, 0, sizeof(r));
-		if (cix_client_request(&client, "POST", "/v1/storage-roles", body, &r) != 0 || r.status != 201) {
-			fprintf(stderr, "FAIL: POST /v1/storage-roles (volume-storage), status=%d\n",
+		if (cix_client_request(&client, "POST", "/v1/storage/roles", body, &r) != 0 || r.status != 201) {
+			fprintf(stderr, "FAIL: POST /v1/storage/roles (volume-storage), status=%d\n",
 			        r.status);
 			ok = 0;
 		}
@@ -257,7 +257,7 @@ int main(void)
 
 		snprintf(body, sizeof(body), "{\"disk\":\"%s\"}", non_os_disk);
 		memset(&r, 0, sizeof(r));
-		if (cix_client_request(&client, "POST", "/v1/system/log-storage/migrate", body, &r) != 0 ||
+		if (cix_client_request(&client, "POST", "/v1/system/logs/storage/migrate", body, &r) != 0 ||
 		    r.status != 400) {
 			fprintf(stderr, "FAIL: POST migrate to a wrong-role disk expected 400, got %d\n",
 			        r.status);
@@ -266,12 +266,12 @@ int main(void)
 		cix_response_free(&r);
 
 		memset(&r, 0, sizeof(r));
-		cix_client_request(&client, "DELETE", "/v1/storage-roles", NULL, &r); /* no-op path, ignored */
+		cix_client_request(&client, "DELETE", "/v1/storage/roles", NULL, &r); /* no-op path, ignored */
 		cix_response_free(&r);
 		{
 			char path[96];
 
-			snprintf(path, sizeof(path), "/v1/storage-roles/%s", non_os_disk);
+			snprintf(path, sizeof(path), "/v1/storage/roles/%s", non_os_disk);
 			memset(&r, 0, sizeof(r));
 			cix_client_request(&client, "DELETE", path, NULL, &r);
 			cix_response_free(&r);
@@ -284,15 +284,15 @@ int main(void)
 		snprintf(body, sizeof(body), "{\"disk_name\":\"%s\",\"role\":\"log-storage\"}",
 		         non_os_disk);
 		memset(&r, 0, sizeof(r));
-		if (cix_client_request(&client, "POST", "/v1/storage-roles", body, &r) != 0 || r.status != 201) {
-			fprintf(stderr, "FAIL: POST /v1/storage-roles (log-storage), status=%d\n", r.status);
+		if (cix_client_request(&client, "POST", "/v1/storage/roles", body, &r) != 0 || r.status != 201) {
+			fprintf(stderr, "FAIL: POST /v1/storage/roles (log-storage), status=%d\n", r.status);
 			ok = 0;
 		}
 		cix_response_free(&r);
 
 		snprintf(body, sizeof(body), "{\"disk\":\"%s\"}", non_os_disk);
 		memset(&r, 0, sizeof(r));
-		if (cix_client_request(&client, "POST", "/v1/system/log-storage/migrate", body, &r) != 0 ||
+		if (cix_client_request(&client, "POST", "/v1/system/logs/storage/migrate", body, &r) != 0 ||
 		    r.status != 400) {
 			fprintf(stderr,
 			        "FAIL: POST migrate to a role-correct but unmounted disk expected "
@@ -310,7 +310,7 @@ int main(void)
 		{
 			char path[96];
 
-			snprintf(path, sizeof(path), "/v1/storage-roles/%s", non_os_disk);
+			snprintf(path, sizeof(path), "/v1/storage/roles/%s", non_os_disk);
 			memset(&r, 0, sizeof(r));
 			if (cix_client_request(&client, "DELETE", path, NULL, &r) != 0 || r.status != 204) {
 				fprintf(stderr,
@@ -329,7 +329,7 @@ int main(void)
 		{
 			char path[96];
 
-			snprintf(path, sizeof(path), "/v1/storage-roles/%s", non_os_disk);
+			snprintf(path, sizeof(path), "/v1/storage/roles/%s", non_os_disk);
 			memset(&r, 0, sizeof(r));
 			cix_client_request(&client, "DELETE", path, NULL, &r);
 			cix_response_free(&r);
@@ -354,8 +354,8 @@ int main(void)
 
 		snprintf(body, sizeof(body), "{\"disk_name\":\"%s\",\"role\":\"backup\"}", non_os_disk);
 		memset(&r, 0, sizeof(r));
-		if (cix_client_request(&client, "POST", "/v1/storage-roles", body, &r) != 0 || r.status != 201) {
-			fprintf(stderr, "FAIL: POST /v1/storage-roles (wrong role for rebuildable test), "
+		if (cix_client_request(&client, "POST", "/v1/storage/roles", body, &r) != 0 || r.status != 201) {
+			fprintf(stderr, "FAIL: POST /v1/storage/roles (wrong role for rebuildable test), "
 			                "status=%d\n",
 			        r.status);
 			ok = 0;
@@ -378,7 +378,7 @@ int main(void)
 		{
 			char path[96];
 
-			snprintf(path, sizeof(path), "/v1/storage-roles/%s", non_os_disk);
+			snprintf(path, sizeof(path), "/v1/storage/roles/%s", non_os_disk);
 			memset(&r, 0, sizeof(r));
 			cix_client_request(&client, "DELETE", path, NULL, &r);
 			cix_response_free(&r);
@@ -387,8 +387,8 @@ int main(void)
 		snprintf(body, sizeof(body), "{\"disk_name\":\"%s\",\"role\":\"rebuildable-storage\"}",
 		         non_os_disk);
 		memset(&r, 0, sizeof(r));
-		if (cix_client_request(&client, "POST", "/v1/storage-roles", body, &r) != 0 || r.status != 201) {
-			fprintf(stderr, "FAIL: POST /v1/storage-roles (rebuildable-storage), status=%d\n",
+		if (cix_client_request(&client, "POST", "/v1/storage/roles", body, &r) != 0 || r.status != 201) {
+			fprintf(stderr, "FAIL: POST /v1/storage/roles (rebuildable-storage), status=%d\n",
 			        r.status);
 			ok = 0;
 		}
@@ -431,7 +431,7 @@ int main(void)
 		{
 			char path[96];
 
-			snprintf(path, sizeof(path), "/v1/storage-roles/%s", non_os_disk);
+			snprintf(path, sizeof(path), "/v1/storage/roles/%s", non_os_disk);
 			memset(&r, 0, sizeof(r));
 			if (cix_client_request(&client, "DELETE", path, NULL, &r) != 0 || r.status != 204) {
 				fprintf(stderr,
@@ -450,9 +450,9 @@ int main(void)
 	 * and every refusal that needs no formatted disk.
 	 */
 	memset(&r, 0, sizeof(r));
-	if (cix_client_request(&client, "GET", "/v1/system/data-storage", NULL, &r) != 0 ||
+	if (cix_client_request(&client, "GET", "/v1/system/data/storage", NULL, &r) != 0 ||
 	    r.status != 200) {
-		fprintf(stderr, "FAIL: GET /v1/system/data-storage, status=%d\n", r.status);
+		fprintf(stderr, "FAIL: GET /v1/system/data/storage, status=%d\n", r.status);
 		ok = 0;
 	} else {
 		const struct json_value *jdisk = json_object_get(r.json, "disk");
@@ -483,7 +483,7 @@ int main(void)
 
 		for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
 			memset(&r, 0, sizeof(r));
-			if (cix_client_request(&client, "POST", "/v1/system/data-storage/migrate",
+			if (cix_client_request(&client, "POST", "/v1/system/data/storage/migrate",
 			                       cases[i].body, &r) != 0 ||
 			    r.status != cases[i].status) {
 				fprintf(stderr, "FAIL: POST data-storage/migrate with %s expected %d, got %d\n",

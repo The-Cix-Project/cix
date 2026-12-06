@@ -755,7 +755,8 @@ Stated by the owner on 2026-09-26, in these words: *"we should never ever have a
 - **Never add a split family.** ADR-0418 rule 2 is mechanical: a hyphenated segment whose leading word two or more siblings share nests under it (`/system/hostauth/config`, `cixctl hostauth config`), a lone one stays (`factory-reset`), and a nested word beside a `{name}` is a reserved name of that collection. `test_apigen` applies the rule to the whole contract.
 - **Operation names never change for a path move**: they are the MCP tool names, and the host-auth guards match on one.
 - **Completion works at every position, in the cixctl shell only**, completes names from a short-lived cache with a short timeout, never logs in, never hangs, never completes a secret.
-- **No aliases**: an old path or command stops at the release, and the site's engineer gets the table first.
+- **No aliases**: an old path or command stops at the release, and the site's engineer gets the table first. The move shipped in 0.2.57-769: an old command exits 2 naming the new one, from the one table `CLI_RENAMED` in cixctl.
+- **A reserved name is derived, never listed by hand**: `cix_api_name_reserved(collection, name)` is generated from the paths, and a name that arrives in a body is refused by its collection's one validator (`pkg_name_is_valid()`, `image_name_is_valid()`, the source create). `test_apigen` applies rule 2 to the whole contract, so a new path that splits a family fails there.
 
 ## The host configuration round-trips
 

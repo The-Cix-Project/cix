@@ -244,7 +244,7 @@ void srcresolve_one(const char *name, const char *kind,
 		out->status = PIPELINE_NOT_IMPLEMENTED;
 		snprintf(out->reason, sizeof(out->reason),
 		         "held by the operator: %s resolves to %s, and %s stays where it is until "
-		         "the hold is lifted (cixctl pkg source-policy set %s --pinned=off)",
+		         "the hold is lifted (cixctl pkg source policy set %s --pinned=off)",
 		         out->channel[0] != '\0' ? out->channel : kind, out->resolved_version, name,
 		         name);
 		return;

@@ -1371,7 +1371,7 @@ int main(void)
 
 		/* Now set the real, canonical ldap_base_dn. */
 		memset(&r, 0, sizeof(r));
-		if (cix_client_request(&client, "PUT", "/v1/system/hostauth-config",
+		if (cix_client_request(&client, "PUT", "/v1/system/hostauth/config",
 		                       "{\"admin_groups\":[],\"idle_timeout_seconds\":900,"
 		                       "\"ldap_base_dn\":\"dc=new,dc=test\"}",
 		                       &r) != 0 ||

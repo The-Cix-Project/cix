@@ -6,6 +6,15 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A family is one name, in the API and the CLI (ADR-0418, 0.2.57-769)
+
+- **What changed:** the 31 REST paths that split a family moved under its word, as ADR-0418's table lists (`/system/hostauth-config` is `/system/hostauth/config`, `/pkg/source-policy` is `/pkg/sources/policy`), and cixctl's commands moved the same way (`cixctl hostauth config`, `kmod scan run`, `storage partition add`, `pkg build logs`). Old paths are 404 and old commands exit 2 naming the new one. There are no aliases.
+- **Unchanged:** operation names, so MCP tool names, the host-auth guards and every generated client (`web/api.js`, `cix_api.h`). Arguments and flags are unchanged too, and a command whose family did not move keeps its name until the generation stage.
+- **Generated words:** where a command keeps a verb the default rule does not give (`kmod load`, `kmod scan run`, `pkg cache status`), the operation says so with `x-cix-cli`. For these families `test_clitree` fails when an operation's generated words are not a command.
+- **Reserved names, derived:** a literal beside a `{name}` is a reserved name of that collection. apigen derives the list from the paths (`cix_api_name_reserved()`), and a source, image or package by such a name is refused with 400. On the box, the cix-recipes corpus (316 packages) and the test fixtures, none used one.
+- **Gated:** `test_apigen` applies rule 2 to the whole contract and fails on any path that splits a family. The rule reproduced the ADR's 31 moves exactly before the move, and finds none after it.
+- **Dashboard:** it reads paths only through the generated `api.js`. A page loaded before the release marks the build change in its status bar and reloads on a click, since `/system/boot`, which it reads the build from, did not move.
+
 ### Tab completes names from the box, and never stops at a typed word (ADR-0418 stage 1)
 
 - **What changed:** in the cixctl shell, a positional that is a path parameter completes from what the daemon lists: `container start d<Tab>` offers `dns-1 dns-2 dhcp-1 dhcp-2 dav`, measured against the box. Words already typed are stepped over instead of ending completion, so the flags after a name complete too.

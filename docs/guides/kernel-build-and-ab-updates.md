@@ -4,7 +4,7 @@ A complete runbook: building a kernel on a Cix host, rolling it onto a running i
 
 ## Background: how A/B kernel updates work here
 
-Cix boots from one of two symmetric slots (`cix-root-a`/`cix-root-b`), each with its **own** kernel file on the ESP (`cix-bzImage-a`/`cix-bzImage-b`). An update always targets the *inactive* slot — whichever one this daemon is **not** running from. `POST /system/update` writes the new kernel there and stages a fresh loader entry for the boot manager (`cix-boot.efi`, [ADR-0215](../adr/0215-our-own-efi-boot-manager.md)) with a fresh **Automatic Boot Assessment** tries-left counter (`ROOT_UPDATE_TRIES`, 3). Nothing takes effect until you reboot into that slot — writing and booting are two separate steps ([ADR-0031](../adr/0031-host-and-package-update-mechanism.md)).
+Cix boots from one of two symmetric slots (`cix-root-a`/`cix-root-b`), each with its **own** kernel file on the ESP (`cix-bzImage-a`/`cix-bzImage-b`). An update always targets the *inactive* slot — whichever one this daemon is **not** running from. `POST /system/update` writes the new kernel there and stages a fresh loader entry for the boot manager (`cix-boot.efi`, [ADR-0215](../adr/0215-our-own-efi-boot manager.md)) with a fresh **Automatic Boot Assessment** tries-left counter (`ROOT_UPDATE_TRIES`, 3). Nothing takes effect until you reboot into that slot — writing and booting are two separate steps ([ADR-0031](../adr/0031-host-and-package-update-mechanism.md)).
 
 The new slot confirms itself. When the booted daemon has its listeners up, its uplink attached and its management address bound, it renames its loader entry to drop the tries-left counter (`maybe_confirm_boot()` in `daemon/src/main.c`). If the uplink or the management address is missing, an unconfirmed slot retries for 120 seconds and then reboots without confirming, spending a try so the loader falls back; a slot already confirmed on an earlier boot is kept, never rebooted over this. A slot that never reaches that point fails its tries and the boot manager falls back to the previous slot on its own. The old kernel and root are untouched throughout, so a bad update is recoverable by the nature of A/B.
 
@@ -36,7 +36,7 @@ When `--wait` returns with `state: "installed"`, the finished `bzImage` is at th
 
 `build-inputs/bzImage`, which the installer ISO and the boot tests take as an input, is the same kernel: take it out of the `kernel` package artifact a Cix host already published to the cache (`cbs extract kernel-<ver>-x86_64.cixpkg --into DIR`, then take the `bzImage` from DIR) rather than building one anywhere else.
 
-**Need a driver that isn't in the curated `=m` set?** ([ADR-0159](../adr/0159-api-driven-kernel-module-management.md) Phase B) `cixctl kmod-build --symbol=CONFIG_DUMMY --wait` is the same `pkg hostbuild kernel` call, with a repeatable `--symbol=` that merges extra `CONFIG_*` symbols into the curated config, each forced to `=m`. See [`docs/api/README.md`](../api/README.md#building-an-extra-kernel-module-adr-0159-phase-b) for the design. Applying the result is an ordinary kernel update (Step 2); there is no same-boot way to add a module the curated set did not build.
+**Need a driver that isn't in the curated `=m` set?** ([ADR-0159](../adr/0159-api-driven-kernel-module-management.md) Phase B) `cixctl kmod build --symbol=CONFIG_DUMMY --wait` is the same `pkg hostbuild kernel` call, with a repeatable `--symbol=` that merges extra `CONFIG_*` symbols into the curated config, each forced to `=m`. See [`docs/api/README.md`](../api/README.md#building-an-extra-kernel-module-adr-0159-phase-b) for the design. Applying the result is an ordinary kernel update (Step 2); there is no same-boot way to add a module the curated set did not build.
 
 ## Step 2: write it to the inactive slot
 
@@ -62,11 +62,11 @@ The machine restarts into the slot just written, with no boot-menu selection nee
 To boot a specific slot **once** — to try a slot, or to roll back to the previous one — arm it before rebooting:
 
 ```
-cixctl boot-next b             # or a; `boot-next clear` disarms, no argument reports
+cixctl boot next b             # or a; `boot next clear` disarms, no argument reports
 cixctl reboot
 ```
 
-`boot-next` reverts to normal selection after that one boot. Pinning the loader default to a slot instead is sticky and breaks the next update, which stages the other slot.
+`boot next` reverts to normal selection after that one boot. Pinning the loader default to a slot instead is sticky and breaks the next update, which stages the other slot.
 
 ## Step 4: confirm it stuck
 

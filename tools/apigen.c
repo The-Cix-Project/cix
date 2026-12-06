@@ -2000,6 +2000,63 @@ static void emit_routes(const char *out_path, const char *spec)
  * identity: a call site that names the operation should not be free to
  * pick a different verb than the contract declares.
  */
+/*
+ * ADR-0418 decision 4: a literal beside a {param} is a reserved name of
+ * that collection. /pkg/sources/catalogue and /pkg/sources/{name} are
+ * siblings, and the router prefers the literal, so a source named
+ * `catalogue` could be created and never read. Derived here from the
+ * paths, so the list is every such word the contract has, never a
+ * second list kept by hand: cix_api_name_reserved("/pkg/sources",
+ * name) is the question a create asks before it writes.
+ */
+static int cli_is_collection(const char *path, size_t n);
+
+static void emit_reserved(FILE *o)
+{
+	static char seen[APIGEN_MAX_OPS][160];
+	int i, j, k, nseen = 0;
+
+	fprintf(o, "\n/* ADR-0418: the names each collection reserves (see apigen's\n"
+	           " * emit_reserved()). 1 when `name` is one of them. */\n"
+	           "static inline int cix_api_name_reserved(const char *collection, const char *name)\n"
+	           "{\n"
+	           "\tstatic const char *const reserved[][2] = {\n");
+	for (i = 0; i < g_op_count; i++) {
+		const char *p = g_ops[i].path;
+
+		/* Every prefix of p that ends at a '/' and is a collection. */
+		for (j = 1; p[j] != '\0'; j++) {
+			const char *lit, *end;
+			char pair[160];
+			int dup = 0;
+
+			if (p[j] != '/' || !cli_is_collection(p, (size_t)j))
+				continue;
+			lit = p + j + 1;
+			if (*lit == '{' || *lit == '\0')
+				continue;
+			end = strchr(lit, '/');
+			if (end == NULL)
+				end = lit + strlen(lit);
+			snprintf(pair, sizeof(pair), "%.*s\t%.*s", j, p, (int)(end - lit), lit);
+			for (k = 0; k < nseen; k++)
+				if (strcmp(seen[k], pair) == 0)
+					dup = 1;
+			if (dup || nseen >= APIGEN_MAX_OPS)
+				continue;
+			snprintf(seen[nseen++], sizeof(seen[0]), "%s", pair);
+			fprintf(o, "\t\t{ \"%.*s\", \"%.*s\" },\n", j, p, (int)(end - lit), lit);
+		}
+	}
+	fprintf(o, "\t};\n"
+	           "\tsize_t k;\n\n"
+	           "\tfor (k = 0; k < sizeof(reserved) / sizeof(reserved[0]); k++)\n"
+	           "\t\tif (strcmp(reserved[k][0], collection) == 0 && strcmp(reserved[k][1], name) == 0)\n"
+	           "\t\t\treturn 1;\n"
+	           "\treturn 0;\n"
+	           "}\n");
+}
+
 static void emit_cli(const char *out_path, const char *spec)
 {
 	FILE *o = fopen(out_path, "w");
@@ -2021,7 +2078,9 @@ static void emit_cli(const char *out_path, const char *spec)
 	        " * CIX_API_<operationId>_METHOD the verb the contract declares\n"
 	        " */\n"
 	        "#ifndef CIX_GENERATED_API_H\n"
-	        "#define CIX_GENERATED_API_H\n\n",
+	        "#define CIX_GENERATED_API_H\n\n"
+	        "#include <stddef.h>\n"
+	        "#include <string.h>\n\n",
 	        spec);
 	for (i = 0; i < g_op_count; i++) {
 		const char *c = g_ops[i].path;
@@ -2044,6 +2103,7 @@ static void emit_cli(const char *out_path, const char *spec)
 		fprintf(o, "\"\n#define CIX_API_%s_METHOD \"%s\"\n", g_ops[i].op_id,
 		        g_ops[i].method);
 	}
+	emit_reserved(o);
 	fprintf(o, "\n#endif /* CIX_GENERATED_API_H */\n");
 	fclose(o);
 }

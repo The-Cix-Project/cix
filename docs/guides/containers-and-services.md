@@ -358,7 +358,7 @@ volume is running: `refuse` (the default, which for an always-on
 container means never), `pause` (freeze every container using it for a
 consistent copy) or `allow` (copy live, crash-consistent). Restore is
 refused while a container using it is running. The shared target disk
-is `PUT /v1/system/volume-backup-config`, which has no CLI command; the
+is `PUT /v1/system/volume-backup config`, which has no CLI command; the
 web dashboard sets it. When the sweep runs is the `volume.backup`
 schedule (`cixctl schedule ls`). Full rules:
 [`docs/api/README.md`](../api/README.md#backing-up-what-a-volume-holds).

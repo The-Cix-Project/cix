@@ -130,7 +130,7 @@ void hostauth_write_config_json(struct json_writer *w);
 
 /*
  * The host-auth configuration's name lists, each a JSON array under its
- * own key, optional on PUT /v1/system/hostauth-config and unchanged when
+ * own key, optional on PUT /v1/system/hostauth/config and unchanged when
  * absent:
  *
  *   HOSTAUTH_LIST_APP_PW_IDENTITY_WRITERS  ADR-0410: users whose app
@@ -281,7 +281,7 @@ int hostauth_provision_standard_groups(void);
  *
  * State arriving from outside the API -- a restored or hand-edited
  * config file -- cannot be guarded, so gating_active is reported by
- * GET /system/hostauth-config and GET /health, logged at boot when
+ * GET /system/hostauth/config and GET /health, logged at boot when
  * inactive, and shown by the dashboard.
  */
 int hostauth_gating_active(void);

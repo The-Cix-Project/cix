@@ -3373,7 +3373,7 @@ int ldap_effective_client_uri(char *out, size_t out_size)
 			 * nslcd.conf and {{LDAP:URI}}. The daemon's OWN bind
 			 * does not come through this function -- hostauth
 			 * dials ldapclient.c, which has its own ldap_tls
-			 * switch on PUT /system/hostauth-config (#416), for a
+			 * switch on PUT /system/hostauth/config (#416), for a
 			 * client that may be pointed at a different port
 			 * entirely. Both being on LDAPS is what allowed
 			 * ldap-1/ldap-2 1.6.0 to turn the plaintext listener

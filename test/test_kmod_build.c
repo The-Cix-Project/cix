@@ -1,5 +1,5 @@
 /*
- * ADR-0159 Phase B end-to-end test: POST /v1/system/kmod-build, an
+ * ADR-0159 Phase B end-to-end test: POST /v1/system/kmod/build, an
  * ordinary hostbuild against the "kernel" recipe (the exact existing
  * pkg_hostbuild_start() mechanism test_pkg.c's own step 17 already
  * proves generically) gaining an optional config_symbols parameter
@@ -402,7 +402,7 @@ int main(void)
 	 * the one worth spending a build on. */
 
 	memset(&r, 0, sizeof(r));
-	if (cix_client_request(&client, "POST", "/v1/system/kmod-build",
+	if (cix_client_request(&client, "POST", "/v1/system/kmod/build",
 	                       "{\"config_symbols\":[\"not_a_config_symbol\"]}",
 	                       &r) != 0 ||
 	    r.status != 400) {
@@ -415,7 +415,7 @@ int main(void)
 	cix_response_free(&r);
 
 	memset(&r, 0, sizeof(r));
-	if (cix_client_request(&client, "POST", "/v1/system/kmod-build",
+	if (cix_client_request(&client, "POST", "/v1/system/kmod/build",
 	                       "{\"config_symbols\":\"CONFIG_FOO\"}", &r) !=
 	        0 ||
 	    r.status != 400) {
@@ -430,7 +430,7 @@ int main(void)
 	 * container as /build/extra/kmod-extra.config, one "<SYMBOL>=m"
 	 * line per entry (#412). */
 	memset(&r, 0, sizeof(r));
-	if (ok && (cix_client_request(&client, "POST", "/v1/system/kmod-build",
+	if (ok && (cix_client_request(&client, "POST", "/v1/system/kmod/build",
 	                              "{\"config_symbols\":[\"CONFIG_FOO\",\"CONFIG_BAR\"]}",
 	                              &r) != 0 ||
 	           r.status != 202)) {
@@ -448,7 +448,7 @@ int main(void)
 	 * check and prove nothing.
 	 */
 	memset(&r, 0, sizeof(r));
-	if (ok && cix_client_request(&client, "POST", "/v1/system/kmod-build",
+	if (ok && cix_client_request(&client, "POST", "/v1/system/kmod/build",
 	                             "{\"config_symbols\":[\"CONFIG_FOO\"]}", &r) == 0) {
 		const char *err = json_as_string(json_object_get(r.json, "error"));
 

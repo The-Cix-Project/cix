@@ -465,7 +465,7 @@ static void print_last_build_log(const struct cix_client *c)
 	char path[512];
 
 	memset(&r, 0, sizeof(r));
-	if (cix_client_request(c, "GET", "/v1/pkg/build-logs", NULL, &r) != 0 || r.status != 200 ||
+	if (cix_client_request(c, "GET", "/v1/pkg/build/logs", NULL, &r) != 0 || r.status != 200 ||
 	    r.json == NULL) {
 		fprintf(stderr, "    (build-log list unavailable: status=%d)\n", r.status);
 		cix_response_free(&r);
@@ -484,7 +484,7 @@ static void print_last_build_log(const struct cix_client *c)
 		cix_response_free(&r);
 		return;
 	}
-	snprintf(path, sizeof(path), "/v1/pkg/build-logs/%s", file);
+	snprintf(path, sizeof(path), "/v1/pkg/build/logs/%s", file);
 	cix_response_free(&r);
 
 	memset(&r, 0, sizeof(r));
@@ -765,18 +765,18 @@ int main(void)
 
 	/* --- scenario 4: cache-config get/set --- */
 	memset(&r, 0, sizeof(r));
-	CHECK(cix_client_request(&client, "GET", "/v1/pkg/cache-config", NULL, &r) == 0 &&
+	CHECK(cix_client_request(&client, "GET", "/v1/pkg/cache/config", NULL, &r) == 0 &&
 	              r.status == 200,
-	      "GET /v1/pkg/cache-config (default)");
+	      "GET /v1/pkg/cache/config (default)");
 	if (r.json != NULL)
 		CHECK(cache_json_long(r.json, "max_bytes") == 2147483648L, "default cache cap is 2 GiB");
 	cix_response_free(&r);
 
 	memset(&r, 0, sizeof(r));
-	CHECK(cix_client_request(&client, "PUT", "/v1/pkg/cache-config", "{\"max_bytes\":104857600}",
+	CHECK(cix_client_request(&client, "PUT", "/v1/pkg/cache/config", "{\"max_bytes\":104857600}",
 	                         &r) == 0 &&
 	              r.status == 200,
-	      "PUT /v1/pkg/cache-config (100 MiB)");
+	      "PUT /v1/pkg/cache/config (100 MiB)");
 	if (r.json != NULL)
 		CHECK(cache_json_long(r.json, "max_bytes") == 104857600L, "cache cap updated to 100 MiB");
 	cix_response_free(&r);
@@ -809,10 +809,10 @@ int main(void)
 		 * 4096 and nothing was ever evicted -- the test passed on
 		 * arithmetic that no longer held. Measured, not guessed.
 		 */
-		CHECK(cix_client_request(&client, "PUT", "/v1/pkg/cache-config", "{\"max_bytes\":2048}",
+		CHECK(cix_client_request(&client, "PUT", "/v1/pkg/cache/config", "{\"max_bytes\":2048}",
 		                         &r) == 0 &&
 		              r.status == 200,
-		      "PUT /v1/pkg/cache-config (tiny cap, forces eviction)");
+		      "PUT /v1/pkg/cache/config (tiny cap, forces eviction)");
 		cix_response_free(&r);
 
 		memset(&r, 0, sizeof(r));
@@ -876,10 +876,10 @@ int main(void)
 
 	/* Restore a real cap before the artifact-server scenarios below. */
 	memset(&r, 0, sizeof(r));
-	CHECK(cix_client_request(&client, "PUT", "/v1/pkg/cache-config", "{\"max_bytes\":104857600}",
+	CHECK(cix_client_request(&client, "PUT", "/v1/pkg/cache/config", "{\"max_bytes\":104857600}",
 	                         &r) == 0 &&
 	              r.status == 200,
-	      "PUT /v1/pkg/cache-config (restore 100 MiB before artifact scenarios)");
+	      "PUT /v1/pkg/cache/config (restore 100 MiB before artifact scenarios)");
 	cix_response_free(&r);
 
 	/* --- scenario 6b (ADR-0382): the source cache. Scenario 5 evicted

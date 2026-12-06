@@ -182,7 +182,7 @@ static int took_over(const struct cix_client *c)
 	return seen;
 }
 
-/* GET /v1/system/kmod-scan's body into out. 0, or -1. */
+/* GET /v1/system/kmod/scan's body into out. 0, or -1. */
 static int read_kmodscan(const struct cix_client *c, char *out, size_t out_size)
 {
 	struct cix_response r;
@@ -190,7 +190,7 @@ static int read_kmodscan(const struct cix_client *c, char *out, size_t out_size)
 
 	out[0] = '\0';
 	memset(&r, 0, sizeof(r));
-	if (cix_client_request(c, "GET", "/v1/system/kmod-scan", NULL, &r) == 0 && r.status == 200 &&
+	if (cix_client_request(c, "GET", "/v1/system/kmod/scan", NULL, &r) == 0 && r.status == 200 &&
 	    r.body != NULL) {
 		snprintf(out, out_size, "%s", r.body);
 		rc = 0;
@@ -439,7 +439,7 @@ int main(void)
 	/* The kernel module scan's report as this cixd holds it, which the
 	 * successor must answer with unchanged: it travels in the record. */
 	if (ok && read_kmodscan(&client, kmod_before, sizeof(kmod_before)) != 0) {
-		fprintf(stderr, "FAIL: GET /v1/system/kmod-scan before the handover\n");
+		fprintf(stderr, "FAIL: GET /v1/system/kmod/scan before the handover\n");
 		ok = 0;
 	}
 

@@ -215,7 +215,7 @@ int pkgsource_resolve(const char *item, const char *requested, int writable_only
 enum pkgsource_error pkgsource_choose(const char *item, const char *source, char *err,
                                       size_t err_size);
 
-/* GET /v1/pkg/source-ownership: every conflict and every choice. */
+/* GET /v1/pkg/sources/ownership: every conflict and every choice. */
 void pkgsource_write_ownership_json(struct json_writer *w);
 
 #endif /* PKGSOURCE_H */

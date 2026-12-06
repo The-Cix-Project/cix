@@ -731,9 +731,9 @@ int main(void)
 			snprintf(role_body, sizeof(role_body), "{\"disk_name\":\"%s\",\"role\":\"backup\"}",
 			         disk_name);
 			memset(&r, 0, sizeof(r));
-			if (cix_client_request(&client, "POST", "/v1/storage-roles", role_body, &r) != 0 ||
+			if (cix_client_request(&client, "POST", "/v1/storage/roles", role_body, &r) != 0 ||
 			    r.status != 201) {
-				fprintf(stderr, "FAIL: POST /v1/storage-roles %s, status=%d\n", disk_name,
+				fprintf(stderr, "FAIL: POST /v1/storage/roles %s, status=%d\n", disk_name,
 				        r.status);
 				ok = 0;
 			}
@@ -769,7 +769,7 @@ int main(void)
 			cix_response_free(&r);
 
 			/* 6c. removing the role makes it free again. */
-			snprintf(role_path, sizeof(role_path), "/v1/storage-roles/%s", disk_name);
+			snprintf(role_path, sizeof(role_path), "/v1/storage/roles/%s", disk_name);
 			memset(&r, 0, sizeof(r));
 			if (cix_client_request(&client, "DELETE", role_path, NULL, &r) != 0 ||
 			    r.status != 204) {

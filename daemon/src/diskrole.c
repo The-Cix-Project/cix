@@ -199,7 +199,7 @@ static int disk_is_os_layout(const char *disk_name, const char *os_containers_di
  * This used to call disk_enumerate(), which opens every block device it
  * finds and READS ITS SUPERBLOCK to identify the filesystem
  * (disk_probe_fs_type()). stallwatch (#100) caught the consequence:
- * GET /v1/storage-roles blocked in blk_execute_rq -- the kernel waiting on
+ * GET /v1/storage/roles blocked in blk_execute_rq -- the kernel waiting on
  * a block-device command -- for six seconds, on the single-threaded
  * event loop, while the disk was busy with a build.
  *
@@ -389,7 +389,7 @@ static int load_state(void)
 		/*
 		 * #745: one disk, one record. A record naming the same disk, or
 		 * the same filesystem, as one already loaded is a duplicate:
-		 * measured on the box, 2026-12-04, GET /v1/storage-roles listed
+		 * measured on the box, 2026-12-04, GET /v1/storage/roles listed
 		 * sda twice with one fs_uuid, after the disk had come back once
 		 * as sdb and been given its role again under that name. The
 		 * first is kept, and the list is saved without the rest.

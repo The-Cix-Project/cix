@@ -17,6 +17,7 @@
 #include "disksnap.h"
 #include "elfcheck.h"
 #include "namecheck.h"
+#include "generated/cix_api.h" /* cix_api_name_reserved(), ADR-0418 */
 #include "cbsevents.h"
 #include "cbsrecipe.h"
 #include "forgecommit.h"
@@ -1928,9 +1929,16 @@ void pkg_rebuild_queue_write_json(struct json_writer *w)
 	jw_obj_close(w);
 }
 
+/*
+ * ADR-0418: a package is read at /pkg/{name} and its recipe at
+ * /pkg/recipes/{name}, so a name the contract uses as a literal beside
+ * either (`cache`, `commit`) could be published and never read. It is
+ * refused wherever a name is accepted, publish and sync alike.
+ */
 static int pkg_name_is_valid(const char *name)
 {
-	return simple_name_is_valid(name, PKG_NAME_MAX);
+	return simple_name_is_valid(name, PKG_NAME_MAX) && !cix_api_name_reserved("/pkg", name) &&
+	       !cix_api_name_reserved("/pkg/recipes", name);
 }
 
 static int pkg_image_is_valid(const char *image)
@@ -2075,7 +2083,7 @@ int pkg_chain_index_for_target(const char *name, const char *image)
  * hostbuild of cix was running, and the endpoint answered "no build in
  * progress" about a build that was in progress. Measured on
  * 192.168.15.95, 2026-09-16, during the v2.57.195 hostbuild:
- * `cixctl pkg build-log --name=cix` returned 404 "no build in
+ * `cixctl pkg build log --name=cix` returned 404 "no build in
  * progress" throughout, while GET /v1/pkg reported the cix job
  * building. The same hole applies to any non-default image, not just
  * hostbuild; hostbuild is only how it was found, since it is the one
@@ -4822,7 +4830,7 @@ void pkg_upstream_refresh_done(int exit_status, void *unused)
 		logstore_write("cixd", "warn",
 		               "pkg: discovery finished; %d gitea-tags listing(s) could not be "
 		               "refreshed -- each says why "
-		               "in GET /v1/pkg/source-catalogue (ADR-0323)",
+		               "in GET /v1/pkg/sources/catalogue (ADR-0323)",
 		               exit_status);
 	else
 		logstore_write("cixd", "error", "pkg: the discovery helper did not finish");

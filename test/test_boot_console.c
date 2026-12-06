@@ -160,7 +160,7 @@ int main(void)
 	/* 1. The default is exactly what was hardcoded before this existed,
 	 * so an install that never touches the setting boots identically. */
 	memset(&r, 0, sizeof(r));
-	if (cix_client_request(&client, "GET", "/v1/system/boot-console", NULL, &r) != 0 ||
+	if (cix_client_request(&client, "GET", "/v1/system/boot/console", NULL, &r) != 0 ||
 	    r.status != 200) {
 		fprintf(stderr, "FAIL: GET boot-console, status=%d\n", r.status);
 		ok = 0;
@@ -185,7 +185,7 @@ int main(void)
 	/* 2. A real change: serial console at a real baud, plus a
 	 * framebuffer argument -- and the entry on disk is rewritten. */
 	memset(&r, 0, sizeof(r));
-	if (cix_client_request(&client, "PUT", "/v1/system/boot-console",
+	if (cix_client_request(&client, "PUT", "/v1/system/boot/console",
 	                       "{\"consoles\":[\"ttyS0,115200n8\"],\"extra\":\"nomodeset\"}", &r) != 0 ||
 	    r.status != 200 ||
 	    (long)json_as_number(json_object_get(r.json, "loader_entries_updated")) != 1) {
@@ -228,7 +228,7 @@ int main(void)
 		return 1;
 	}
 	memset(&r, 0, sizeof(r));
-	if (cix_client_request(&client, "GET", "/v1/system/boot-console", NULL, &r) != 0 ||
+	if (cix_client_request(&client, "GET", "/v1/system/boot/console", NULL, &r) != 0 ||
 	    r.status != 200) {
 		fprintf(stderr, "FAIL: GET after restart, status=%d\n", r.status);
 		ok = 0;
@@ -263,7 +263,7 @@ int main(void)
 
 		for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
 			memset(&r, 0, sizeof(r));
-			if (cix_client_request(&client, "PUT", "/v1/system/boot-console", bad[i], &r) != 0 ||
+			if (cix_client_request(&client, "PUT", "/v1/system/boot/console", bad[i], &r) != 0 ||
 			    r.status != 400) {
 				fprintf(stderr, "FAIL: %s should be 400, got %d\n", bad[i], r.status);
 				ok = 0;

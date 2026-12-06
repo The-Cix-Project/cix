@@ -345,11 +345,110 @@ static void check_allof_is_merged(void)
 	}
 }
 
+/*
+ * ADR-0418 rule 2, applied to the whole contract: a family is one name.
+ * Take a path's first hyphenated literal segment and its leading word w
+ * (`hostauth` in `hostauth-config`). When two or more siblings under the
+ * same parent are w, w + "s", or start with "w-", the segment splits a
+ * family and must nest (`/system/hostauth/config`). On the contract the
+ * rule was written against it found exactly the ADR's 31 moves; after
+ * the move it must find none, and a new path that splits a family fails
+ * here rather than in a later rename.
+ */
+#define FAMILY_MAX_PATHS 1024
+
+static void check_family_is_one_name(void)
+{
+	static char paths[FAMILY_MAX_PATHS][256];
+	FILE *f = fopen("docs/api/openapi.yaml", "r");
+	char line[4096];
+	int n = 0, i, j, checked = 0;
+
+	if (f == NULL) {
+		fail("could not open the spec to check its families");
+		return;
+	}
+	while (fgets(line, sizeof(line), f) != NULL && n < FAMILY_MAX_PATHS) {
+		size_t len = strlen(line);
+
+		/* A path key: two spaces, '/', ends in ':' with nothing after. */
+		if (len < 5 || strncmp(line, "  /", 3) != 0 || line[len - 2] != ':' ||
+		    line[len - 1] != '\n')
+			continue;
+		snprintf(paths[n++], sizeof(paths[0]), "%.*s", (int)(len - 4), line + 2);
+	}
+	fclose(f);
+
+	for (i = 0; i < n; i++) {
+		const char *seg = paths[i] + 1, *end, *dash;
+		size_t parent_len, wl;
+		char w[128];
+		int siblings = 0;
+		char seen[64][128];
+		int nseen = 0, k;
+
+		/* The first literal segment holding a hyphen. */
+		for (;;) {
+			end = strchr(seg, '/');
+			if (end == NULL)
+				end = seg + strlen(seg);
+			dash = memchr(seg, '-', (size_t)(end - seg));
+			if ((*seg != '{' && dash != NULL) || *end == '\0')
+				break;
+			seg = end + 1;
+		}
+		if (*seg == '{' || dash == NULL)
+			continue;
+		checked++;
+		parent_len = (size_t)(seg - paths[i]);
+		wl = (size_t)(dash - seg);
+		if (wl >= sizeof(w))
+			continue;
+		memcpy(w, seg, wl);
+		w[wl] = '\0';
+
+		/* Distinct siblings under the same parent sharing the word. */
+		for (j = 0; j < n; j++) {
+			const char *s = paths[j] + parent_len, *se;
+			char sib[128];
+			size_t sl;
+			int dup = 0;
+
+			if (strncmp(paths[j], paths[i], parent_len) != 0 || *s == '\0' || *s == '{')
+				continue;
+			se = strchr(s, '/');
+			sl = se != NULL ? (size_t)(se - s) : strlen(s);
+			if (sl >= sizeof(sib))
+				continue;
+			memcpy(sib, s, sl);
+			sib[sl] = '\0';
+			if (!((sl == wl && strncmp(sib, w, wl) == 0) ||
+			      (sl == wl + 1 && strncmp(sib, w, wl) == 0 && sib[wl] == 's') ||
+			      (sl > wl && strncmp(sib, w, wl) == 0 && sib[wl] == '-')))
+				continue;
+			for (k = 0; k < nseen; k++)
+				if (strcmp(seen[k], sib) == 0)
+					dup = 1;
+			if (!dup && nseen < 64)
+				snprintf(seen[nseen++], sizeof(seen[0]), "%s", sib);
+		}
+		siblings = nseen;
+		if (siblings >= 2)
+			fail("%s splits the '%s' family across %d names under the same parent -- "
+			     "ADR-0418 rule 2 nests it under '%s'",
+			     paths[i], w, siblings, w);
+	}
+	if (checked == 0)
+		fail("no hyphenated path segment was read from the spec -- the family check "
+		     "read nothing, which cannot be right");
+}
+
 int main(void)
 {
 	char out[65536];
 	int status;
 
+	check_family_is_one_name();
 	check_scalars_are_quoted();
 	check_instants_declare_their_format();
 	check_allof_is_merged();

@@ -629,7 +629,7 @@ static const char *const g_verify_calls[] = {
 /*
  * A TENTH COUNTED SET (#249): reporting the data directory.
  * datadir_write_json() walks every tree beneath it, unbounded. Its one
- * caller is datadir_work(), the helper child GET /v1/system/data-dir
+ * caller is datadir_work(), the helper child GET /v1/system/data/dir
  * reaches through datadir_ask().
  */
 static const struct call_budget g_datadir_budgets[] = {

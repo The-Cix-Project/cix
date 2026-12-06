@@ -247,7 +247,7 @@ void test_print_daemon_log(const struct cix_client *c, const char *pkg, int line
 
 /*
  * The last `lines` lines of the newest retained build log whose name
- * begins with "<pkg>-" (GET /v1/pkg/build-logs, then /{file}).
+ * begins with "<pkg>-" (GET /v1/pkg/build/logs, then /{file}).
  *
  * A failed build's own output is the only place its cause is written:
  * the package's `error` field says "build failed (exit status 3)" and
@@ -270,9 +270,9 @@ void test_print_build_log(const struct cix_client *c, const char *pkg, int lines
 	size_t i;
 
 	memset(&list, 0, sizeof(list));
-	if (cix_client_request(c, "GET", "/v1/pkg/build-logs", NULL, &list) != 0 ||
+	if (cix_client_request(c, "GET", "/v1/pkg/build/logs", NULL, &list) != 0 ||
 	    list.status != 200 || list.json == NULL) {
-		fprintf(stderr, "    (build log unavailable: GET /v1/pkg/build-logs status=%d)\n",
+		fprintf(stderr, "    (build log unavailable: GET /v1/pkg/build/logs status=%d)\n",
 		        list.status);
 		cix_response_free(&list);
 		return;
@@ -317,7 +317,7 @@ void test_print_build_log(const struct cix_client *c, const char *pkg, int lines
 		return;
 	}
 
-	snprintf(path, sizeof(path), "/v1/pkg/build-logs/%s", found);
+	snprintf(path, sizeof(path), "/v1/pkg/build/logs/%s", found);
 	memset(&file, 0, sizeof(file));
 	if (cix_client_request(c, "GET", path, NULL, &file) != 0 || file.status != 200 ||
 	    file.body == NULL) {

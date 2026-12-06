@@ -105,6 +105,7 @@
 #include "pki.h"
 #include "pkg.h"
 #include "generated/catalogue_key.h"
+#include "generated/cix_api.h" /* cix_api_name_reserved(), ADR-0418 */
 #include "pkgrepo.h"
 #include "pkgsource.h"
 #include "curlfetch.h"
@@ -418,7 +419,7 @@ char BOOTROOT_DIR[PATH_MAX];
  * fetched host-side the same way. Update simply never offered it.
  */
 char SYSTEM_UPDATE_FETCH_PATH[PATH_MAX];
-/* POST /v1/system/boot-manager's url fetch: its own file, because an
+/* POST /v1/system/boot/manager's url fetch: its own file, because an
  * update's helper child may be fetching into the one above at the same
  * moment (#631). */
 char BOOT_MANAGER_FETCH_PATH[PATH_MAX];
@@ -467,7 +468,7 @@ char CONNTHROTTLE_CONFIG_PATH[PATH_MAX];
  * backup-config). */
 char BACKUP_CONFIG_PATH[PATH_MAX];
 /* ADR-0144: persisted admin-group/idle-timeout config for host
- * authentication (GET/PUT /v1/system/hostauth-config). */
+ * authentication (GET/PUT /v1/system/hostauth/config). */
 char HOSTAUTH_CONFIG_PATH[PATH_MAX];
 
 /* Computes every path derived from g_base_dir -- called once, right
@@ -1370,7 +1371,7 @@ static char CONTAINERS_DEVICE[64]; /* cix-containers -- resolved by label, #305 
 #define PROCESSES_PREFIX "/v1/system/processes/"
 #define SYSCTL_PREFIX "/v1/system/sysctl/" /* ADR-0160 */
 #define KMOD_PREFIX "/v1/system/kmod/" /* ADR-0159 */
-#define KMODCONFIG_PREFIX "/v1/system/kmod-config/" /* ADR-0159 */
+#define KMODCONFIG_PREFIX "/v1/system/kmod/config/" /* ADR-0159 */
 #define PKI_CERTS_PREFIX "/v1/pki/certs/"
 /*
   * The parent cgroup every workload this daemon starts lives under --
@@ -1385,7 +1386,7 @@ static char CONTAINERS_DEVICE[64]; /* cix-containers -- resolved by label, #305 
 #define IMAGES_PREFIX "/v1/images/"
 #define IMAGE_RECIPES_PREFIX "/v1/images/recipes/"
 #define DEVICEMAPS_PREFIX "/v1/devicemaps/"
-#define STORAGE_ROLES_PREFIX "/v1/storage-roles/"
+#define STORAGE_ROLES_PREFIX "/v1/storage/roles/"
 #define STORAGE_PREFIX "/v1/storage/"
 
 enum conn_kind {
@@ -3192,7 +3193,7 @@ static int boot_init(void)
 	 * but EFI variables live in a SEPARATE filesystem mounted at
 	 * .../efivars -- without this that directory is simply empty, and
 	 * every attempt to read or write a variable fails against a
-	 * read-only sysfs. POST /v1/system/boot-next would then be dead on
+	 * read-only sysfs. POST /v1/system/boot/next would then be dead on
 	 * exactly the real EFI hardware it exists for, while passing every
 	 * test against a simulated directory.
 	 *
@@ -3304,7 +3305,7 @@ static int boot_init(void)
 		 * up and can be reached to fix it, but no longer silently --
 		 * everything placed in the data directory is in memory until the
 		 * next boot. Logged once the log store opens, and reported on
-		 * GET /health and GET /v1/system/data-dir.
+		 * GET /health and GET /v1/system/data/dir.
 		 */
 		snprintf(g_data_dir_fault, sizeof(g_data_dir_fault),
 		         "the data partition (%s) could not be mounted as btrfs (%s), so %s "
@@ -6439,7 +6440,7 @@ static void handle_uevent_event(struct conn *cc)
 			if (kmod_queue_sweep(KMODSCAN_TRIGGER_OVERFLOW) != 0)
 				logstore_write("cixd", "error",
 				               "kmod: the module queue is full, so the catch-up sweep was "
-				               "not queued -- POST /v1/system/kmod-scan");
+				               "not queued -- POST /v1/system/kmod/scan");
 		}
 		return;
 	}
@@ -8044,7 +8045,7 @@ static int action_system_backup(const char *params, char *reason, size_t reason_
 	(void)params;
 	if (!backupconfig_enabled()) {
 		snprintf(reason, reason_size,
-		         "system backups are disabled -- enable them in PUT /v1/system/backup-config");
+		         "system backups are disabled -- enable them in PUT /v1/system/backup/config");
 		return -1;
 	}
 	if (backupconfig_disk() == NULL || backupconfig_disk()[0] == '\0') {
@@ -8057,7 +8058,7 @@ static int action_system_backup(const char *params, char *reason, size_t reason_
 		if (backup_snapshot_target(target, sizeof(target)) != 0) {
 			snprintf(reason, reason_size,
 			         "the backup disk %s cannot take a snapshot -- GET "
-			         "/v1/system/backup-config/status says why",
+			         "/v1/system/backup/config/status says why",
 			         backupconfig_disk());
 			return -1;
 		}
@@ -8071,7 +8072,7 @@ static int action_system_backup(const char *params, char *reason, size_t reason_
 		}
 	}
 	snprintf(reason, reason_size,
-	         "started a system backup to %s -- GET /v1/system/backup-config/status says how "
+	         "started a system backup to %s -- GET /v1/system/backup/config/status says how "
 	         "it ended",
 	         backupconfig_disk());
 	return 0;
@@ -14642,7 +14643,7 @@ static void handle_backup_config_get(int fd)
 }
 
 /*
- * PUT /v1/system/backup-config -- mirrors PUT /v1/system/daemon-
+ * PUT /v1/system/backup/config -- mirrors PUT /v1/system/daemon-
  * config's own "only the fields given are changed" partial-update
  * convention (ADR-0141's own explicit design note): reads the three
  * current values back from backupconfig.c's own getters, overrides
@@ -16382,7 +16383,7 @@ static void rootfs_discard_sweep(const char *dir)
  * start and its build container is in the registry already. On
  * 192.168.15.95, 0.2.57-621, the build slots' overlay trees from before
  * ADR-0360 release A were 3.78 GiB of cix-containers' 3.99 GiB used
- * (`cixctl storage data-dir containers`), with no code that would ever
+ * (`cixctl storage data dir containers`), with no code that would ever
  * remove them.
  */
 static void containers_discard_orphan_bases(void)
@@ -24099,7 +24100,7 @@ static int data_move_blocked(char *msg, size_t msg_size)
 }
 
 /*
- * POST /system/data-storage/migrate (ADR-0364 decision 3): records a
+ * POST /system/data/storage/migrate (ADR-0364 decision 3): records a
  * move of the data directory to a data-storage disk, or back to
  * cix-containers with no disk, for the next boot to make. Nothing moves
  * now: a running container holds its pivot directory.
@@ -24229,7 +24230,7 @@ static void respond_storagemigrate_error(int fd, enum storage_kind kind, enum st
 		break;
 	case STORAGEMIGRATE_ERR_WRONG_ROLE:
 		snprintf(msg, sizeof(msg),
-		         "this disk does not carry the %s role -- assign it via POST /v1/storage-roles first",
+		         "this disk does not carry the %s role -- assign it via POST /v1/storage/roles first",
 		         storage_kind_label(kind));
 		respond_error(fd, 400, "Bad Request", msg);
 		break;
@@ -25257,6 +25258,13 @@ static void handle_pkg_sources_post(int fd, const char *body, size_t body_len)
 	v = json_as_string(json_object_get(root, "catalogue_key"));
 	snprintf(s.catalogue_key, sizeof(s.catalogue_key), "%s", v != NULL ? v : "");
 	json_free(root);
+	/* ADR-0418: `catalogue`, `ownership` and `policy` sit beside
+	 * /pkg/sources/{name}; a source by one of them could never be read. */
+	if (cix_api_name_reserved("/pkg/sources", s.name)) {
+		respond_error(fd, 400, "Bad Request",
+		              "that name is reserved: /pkg/sources uses it for its own path (ADR-0418)");
+		return;
+	}
 	e = pkgsource_add(&s, err, sizeof(err));
 	if (e != PKGSOURCE_OK) {
 		respond_pkgsource_error(fd, e, err);
@@ -25439,7 +25447,7 @@ static void handle_pkg_repository_delete(int fd, const char *name)
 	respond_pkgrepos(fd, 200, "OK");
 }
 
-/* GET /v1/pkg/source-ownership */
+/* GET /v1/pkg/sources/ownership */
 static void handle_pkg_source_ownership_get(int fd)
 {
 	struct json_writer w;
@@ -25450,7 +25458,7 @@ static void handle_pkg_source_ownership_get(int fd)
 	jw_free(&w);
 }
 
-/* PUT /v1/pkg/source-ownership {"item": "package:glibc", "source": "site"} --
+/* PUT /v1/pkg/sources/ownership {"item": "package:glibc", "source": "site"} --
  * "" or null for source clears the choice. */
 static void handle_pkg_source_ownership_put(int fd, const char *body, size_t body_len)
 {
@@ -25482,8 +25490,8 @@ static void handle_pkg_source_ownership_put(int fd, const char *body, size_t bod
 /*
  * The rest of a recipe commit request once it is staged (ADR-0323): the
  * status for why it was refused, or the helper started and a 202 with
- * the commit's state. Shared by POST /v1/pkg/recipe-commit and
- * POST /v1/pkg/recipe-revise, which stages its revision the same way.
+ * the commit's state. Shared by POST /v1/pkg/recipes/commit and
+ * POST /v1/pkg/recipes/revise, which stages its revision the same way.
  */
 static void recipe_commit_respond(int fd, enum pkg_error perr, char *err, size_t err_size)
 {
@@ -25521,7 +25529,7 @@ static void recipe_commit_respond(int fd, enum pkg_error perr, char *err, size_t
 }
 
 /*
- * POST /v1/pkg/recipe-commit (ADR-0323): validate, then commit to the
+ * POST /v1/pkg/recipes/commit (ADR-0323): validate, then commit to the
  * recipe repository in a helper, then publish when it is done.
  */
 static void handle_pkg_recipe_commit_post(int fd, const char *body, size_t body_len)
@@ -25551,7 +25559,7 @@ static void handle_pkg_recipe_commit_post(int fd, const char *body, size_t body_
 }
 
 /*
- * POST /v1/pkg/recipe-revise (ADR-0323's author stage): the next
+ * POST /v1/pkg/recipes/revise (ADR-0323's author stage): the next
  * revision of a package's recipe, written by cbs revise from the newest
  * one, then committed and published exactly as a recipe commit is.
  */
@@ -25775,7 +25783,7 @@ static void handle_pkg_upstream_key_delete(int fd, const char *name, const char 
 	http_write_response(fd, 204, "No Content", "application/json", "", 0);
 }
 
-/* GET /v1/pkg/recipe-commit */
+/* GET /v1/pkg/recipes/commit */
 static void handle_pkg_recipe_commit_get(int fd)
 {
 	struct json_writer w;
@@ -25860,7 +25868,7 @@ static void handle_pkg_sync_get(int fd)
 	jw_free(&w);
 }
 
-/* ADR-0122: GET /v1/pkg/cache-config -- the configured cache size cap. */
+/* ADR-0122: GET /v1/pkg/cache/config -- the configured cache size cap. */
 static void handle_pkg_cache_config_get(int fd)
 {
 	struct json_writer w;
@@ -26065,7 +26073,7 @@ static void handle_pkg_policy_delete(int fd, const char *name)
 }
 
 /*
- * GET /v1/pkg/build-logs (issue #57) -- every persisted build log,
+ * GET /v1/pkg/build/logs (issue #57) -- every persisted build log,
  * newest first. The complete output of each build, not the ~4KB tail
  * the log store keeps and not the live-only stream: a finished build's
  * full output used to survive nowhere at all.
@@ -26118,7 +26126,7 @@ static void handle_pkg_build_logs_list(int fd)
 }
 
 /*
- * GET /v1/pkg/build-logs/{file} -- one log, as plain text.
+ * GET /v1/pkg/build/logs/{file} -- one log, as plain text.
  *
  * Tail-first when it does not fit the response cap: someone reading a
  * 40 MB build log wants the end, where the failure is. The full size is
@@ -26320,7 +26328,7 @@ static void handle_pkg_build_config_put(int fd, const char *body, size_t body_le
 
 
 /*
- * GET/PUT /v1/system/boot-console (issue #24) -- what the installed
+ * GET/PUT /v1/system/boot/console (issue #24) -- what the installed
  * system's own boot line says about consoles.
  *
  * An installed host boots through systemd-boot, and every loader entry
@@ -27188,7 +27196,7 @@ static void handle_dhcp_server_register(int fd, const char *body, size_t body_le
 #define DNS_PROVISION_MAX_REPLICAS 8
 
 /*
- * GET/POST/DELETE /v1/system/boot-next (issue #154) -- boot a chosen
+ * GET/POST/DELETE /v1/system/boot/next (issue #154) -- boot a chosen
  * slot exactly once.
  *
  * Until this existed the only answer to "this update is bad, go back"
@@ -27289,7 +27297,7 @@ static void handle_boot_next_clear(int fd)
 }
 
 /*
- * GET/POST /v1/system/boot-manager (issue #469) -- the ESP's own
+ * GET/POST /v1/system/boot/manager (issue #469) -- the ESP's own
  * \EFI\BOOT\BOOTX64.EFI, the one file every future boot depends on for
  * BOTH A/B slots.
  *
@@ -27608,7 +27616,7 @@ static void handle_boot_manager_post(int fd, const char *body, size_t body_len)
 		}
 		respond_error(fd, 500, "Internal Server Error",
 		              "the boot manager install ended without a result -- GET "
-		              "/v1/system/boot-manager says what is installed now");
+		              "/v1/system/boot/manager says what is installed now");
 		return;
 	case PARK_ANSWER_BUSY:
 		respond_error_hdrs(fd, 503, "Service Unavailable", "Retry-After: 5\r\n",
@@ -27620,7 +27628,7 @@ static void handle_boot_manager_post(int fd, const char *body, size_t body_len)
 	default:
 		respond_error(fd, 500, "Internal Server Error",
 		              "the boot manager install ended without a result -- GET "
-		              "/v1/system/boot-manager says what is installed now");
+		              "/v1/system/boot/manager says what is installed now");
 		return;
 	}
 
@@ -29485,7 +29493,7 @@ static void queue_install_request(int fd, const char *name, const char *image,
 		char msg[256];
 
 		snprintf(msg, sizeof(msg),
-		         "%s for %s is already queued, at position %d -- see GET /v1/pkg/install-queue",
+		         "%s for %s is already queued, at position %d -- see GET /v1/pkg/install/queue",
 		         e.name, e.image, existing);
 		respond_error(fd, 409, "Conflict", msg);
 		return;
@@ -30278,7 +30286,7 @@ static void handle_pkg_hostbuild_get(int fd, const char *name)
 
 /*
  * ADR-0159 Phase B: a bare CONFIG_* symbol name -- the shape every
- * token of a POST /v1/system/kmod-build config_symbols array must
+ * token of a POST /v1/system/kmod/build config_symbols array must
  * have. Deliberately strict (real Kconfig symbol charset only) since
  * this string is later written, unmodified, into a real kernel
  * .config-format fragment file inside the build container.
@@ -30302,7 +30310,7 @@ static int kmod_build_symbol_is_valid(const char *s)
 }
 
 /*
- * POST /v1/system/kmod-build (ADR-0159 Phase B): an ordinary hostbuild
+ * POST /v1/system/kmod/build (ADR-0159 Phase B): an ordinary hostbuild
  * against the "kernel" recipe itself -- the exact existing
  * pkg_hostbuild_start() mechanism handle_pkg_hostbuild() above already
  * drives, gaining only an optional extra-symbols parameter. Simpler
@@ -30698,13 +30706,13 @@ static void op_verifyEvents(const struct api_ctx *ctx)
 	respond_json_from_fd(ctx->fd, rfd, "the announcement check");
 }
 
-/* GET /v1/system/hostauth-config */
+/* GET /v1/system/hostauth/config */
 static void op_getHostauthConfig(const struct api_ctx *ctx)
 {
 	handle_hostauth_config_get(ctx->fd);
 }
 
-/* PUT /v1/system/hostauth-config */
+/* PUT /v1/system/hostauth/config */
 static void op_putHostauthConfig(const struct api_ctx *ctx)
 {
 	handle_hostauth_config_put(ctx->fd, ctx->req->body, ctx->req->body_len);
@@ -30899,25 +30907,25 @@ static void op_postSystemRestore(const struct api_ctx *ctx)
 	handle_system_restore(ctx->fd, ctx->req->body, ctx->req->body_len);
 }
 
-/* GET /v1/system/backup-config */
+/* GET /v1/system/backup/config */
 static void op_getBackupConfig(const struct api_ctx *ctx)
 {
 	handle_backup_config_get(ctx->fd);
 }
 
-/* PUT /v1/system/backup-config */
+/* PUT /v1/system/backup/config */
 static void op_putBackupConfig(const struct api_ctx *ctx)
 {
 	handle_backup_config_put(ctx->fd, ctx->req->body, ctx->req->body_len);
 }
 
-/* GET /v1/system/backup-config/status */
+/* GET /v1/system/backup/config/status */
 static void op_getBackupConfigStatus(const struct api_ctx *ctx)
 {
 	handle_backup_config_status_get(ctx->fd);
 }
 
-/* POST /v1/system/backup-config/snapshot-now */
+/* POST /v1/system/backup/config/snapshot-now */
 static void op_postBackupConfigSnapshotNow(const struct api_ctx *ctx)
 {
 	handle_backup_config_snapshot_now_post(ctx->fd);
@@ -31196,19 +31204,19 @@ static void op_listKmod(const struct api_ctx *ctx)
 	handle_kmod_list(ctx->fd);
 }
 
-/* GET /v1/system/kmod-config */
+/* GET /v1/system/kmod/config */
 static void op_listKmodConfig(const struct api_ctx *ctx)
 {
 	handle_kmodconfig_list(ctx->fd);
 }
 
-/* GET /v1/system/kmod-policy (ADR-0348) */
+/* GET /v1/system/kmod/policy (ADR-0348) */
 static void op_getKmodPolicy(const struct api_ctx *ctx)
 {
 	handle_kmodpolicy_get(ctx->fd);
 }
 
-/* PUT /v1/system/kmod-policy */
+/* PUT /v1/system/kmod/policy */
 static void op_putKmodPolicy(const struct api_ctx *ctx)
 {
 	handle_kmodpolicy_put(ctx->fd, ctx->req->body, ctx->req->body_len);
@@ -31249,7 +31257,7 @@ static void op_putModeswitchPolicy(const struct api_ctx *ctx)
 	jw_free(&w);
 }
 
-/* GET /v1/system/kmod-scan */
+/* GET /v1/system/kmod/scan */
 static void op_getKmodScan(const struct api_ctx *ctx)
 {
 	handle_kmodscan_get(ctx->fd);
@@ -31260,25 +31268,25 @@ static void op_runKmodScan(const struct api_ctx *ctx)
 	handle_kmodscan_post(ctx->fd);
 }
 
-/* POST /v1/system/kmod-build */
+/* POST /v1/system/kmod/build */
 static void op_postKmodBuild(const struct api_ctx *ctx)
 {
 	handle_kmod_build_post(ctx->fd, ctx->req->body, ctx->req->body_len);
 }
 
-/* GET /v1/system/log-storage */
+/* GET /v1/system/logs/storage */
 static void op_getLogStorage(const struct api_ctx *ctx)
 {
 	handle_placement_get(ctx->fd, STORAGE_KIND_LOG);
 }
 
-/* GET /v1/system/log-storage/migrate */
+/* GET /v1/system/logs/storage/migrate */
 static void op_getLogStorageMigrateStatus(const struct api_ctx *ctx)
 {
 	handle_log_storage_migrate_get(ctx->fd);
 }
 
-/* POST /v1/system/log-storage/migrate */
+/* POST /v1/system/logs/storage/migrate */
 static void op_migrateLogStorage(const struct api_ctx *ctx)
 {
 	handle_log_storage_migrate_post(ctx->fd, ctx->req->body, ctx->req->body_len);
@@ -31290,13 +31298,13 @@ static void op_getRebuildableStorage(const struct api_ctx *ctx)
 	handle_placement_get(ctx->fd, STORAGE_KIND_REBUILDABLE);
 }
 
-/* GET /v1/system/data-storage (ADR-0364) */
+/* GET /v1/system/data/storage (ADR-0364) */
 static void op_getDataStorage(const struct api_ctx *ctx)
 {
 	handle_placement_get(ctx->fd, STORAGE_KIND_DATA);
 }
 
-/* POST /v1/system/data-storage/migrate (ADR-0364) */
+/* POST /v1/system/data/storage/migrate (ADR-0364) */
 static void op_migrateDataStorage(const struct api_ctx *ctx)
 {
 	handle_data_storage_migrate_post(ctx->fd, ctx->req->body, ctx->req->body_len);
@@ -31635,43 +31643,43 @@ static void op_putEsp(const struct api_ctx *ctx)
 	handle_esp_put(ctx->fd, ctx->req->body, ctx->req->body_len);
 }
 
-/* GET /v1/system/boot-next */
+/* GET /v1/system/boot/next */
 static void op_getBootNext(const struct api_ctx *ctx)
 {
 	handle_boot_next_get(ctx->fd);
 }
 
-/* POST /v1/system/boot-next */
+/* POST /v1/system/boot/next */
 static void op_setBootNext(const struct api_ctx *ctx)
 {
 	handle_boot_next_set(ctx->fd, ctx->req->body, ctx->req->body_len);
 }
 
-/* DELETE /v1/system/boot-next */
+/* DELETE /v1/system/boot/next */
 static void op_clearBootNext(const struct api_ctx *ctx)
 {
 	handle_boot_next_clear(ctx->fd);
 }
 
-/* GET /v1/system/boot-manager */
+/* GET /v1/system/boot/manager */
 static void op_getBootManager(const struct api_ctx *ctx)
 {
 	handle_boot_manager_get(ctx->fd);
 }
 
-/* POST /v1/system/boot-manager */
+/* POST /v1/system/boot/manager */
 static void op_setBootManager(const struct api_ctx *ctx)
 {
 	handle_boot_manager_post(ctx->fd, ctx->req->body, ctx->req->body_len);
 }
 
-/* GET /v1/system/boot-console */
+/* GET /v1/system/boot/console */
 static void op_getBootConsole(const struct api_ctx *ctx)
 {
 	handle_bootconsole_get(ctx->fd);
 }
 
-/* PUT /v1/system/boot-console */
+/* PUT /v1/system/boot/console */
 static void op_setBootConsole(const struct api_ctx *ctx)
 {
 	handle_bootconsole_put(ctx->fd, ctx->req->body, ctx->req->body_len);
@@ -31850,13 +31858,13 @@ static void op_createDeviceMap(const struct api_ctx *ctx)
 	handle_devicemap_create(ctx->fd, ctx->req->body, ctx->req->body_len);
 }
 
-/* GET /v1/storage-roles */
+/* GET /v1/storage/roles */
 static void op_listStorageRoles(const struct api_ctx *ctx)
 {
 	handle_diskrole_list(ctx->fd);
 }
 
-/* POST /v1/storage-roles */
+/* POST /v1/storage/roles */
 static void op_createStorageRole(const struct api_ctx *ctx)
 {
 	handle_diskrole_create(ctx->fd, ctx->req->body, ctx->req->body_len);
@@ -32095,7 +32103,7 @@ static void op_listPkgRebuilds(const struct api_ctx *ctx)
 	jw_free(&w);
 }
 
-/* GET /v1/pkg/install-queue (ADR-0393) */
+/* GET /v1/pkg/install/queue (ADR-0393) */
 static void op_listPkgInstallQueue(const struct api_ctx *ctx)
 {
 	struct json_writer w;
@@ -32106,7 +32114,7 @@ static void op_listPkgInstallQueue(const struct api_ctx *ctx)
 	jw_free(&w);
 }
 
-/* DELETE /v1/pkg/install-queue/{image}/{name} (ADR-0393) */
+/* DELETE /v1/pkg/install/queue/{image}/{name} (ADR-0393) */
 static void op_cancelPkgInstallQueued(const struct api_ctx *ctx)
 {
 	if (installq_remove(ctx->p[1], ctx->p[0]) != 0) {
@@ -32149,31 +32157,31 @@ static void op_deletePkgSource(const struct api_ctx *ctx)
 	handle_pkg_source_delete(ctx->fd, ctx->p[0]);
 }
 
-/* GET /v1/pkg/source-ownership */
+/* GET /v1/pkg/sources/ownership */
 static void op_getPkgSourceOwnership(const struct api_ctx *ctx)
 {
 	handle_pkg_source_ownership_get(ctx->fd);
 }
 
-/* PUT /v1/pkg/source-ownership */
+/* PUT /v1/pkg/sources/ownership */
 static void op_setPkgSourceOwnership(const struct api_ctx *ctx)
 {
 	handle_pkg_source_ownership_put(ctx->fd, ctx->req->body, ctx->req->body_len);
 }
 
-/* POST /v1/pkg/recipe-commit */
+/* POST /v1/pkg/recipes/commit */
 static void op_commitPkgRecipe(const struct api_ctx *ctx)
 {
 	handle_pkg_recipe_commit_post(ctx->fd, ctx->req->body, ctx->req->body_len);
 }
 
-/* GET /v1/pkg/recipe-commit */
+/* GET /v1/pkg/recipes/commit */
 static void op_getPkgRecipeCommit(const struct api_ctx *ctx)
 {
 	handle_pkg_recipe_commit_get(ctx->fd);
 }
 
-/* POST /v1/pkg/recipe-revise */
+/* POST /v1/pkg/recipes/revise */
 static void op_revisePkgRecipe(const struct api_ctx *ctx)
 {
 	handle_pkg_recipe_revise_post(ctx->fd, ctx->req->body, ctx->req->body_len);
@@ -32233,13 +32241,13 @@ static void op_getPkgSyncStatus(const struct api_ctx *ctx)
 	handle_pkg_sync_get(ctx->fd);
 }
 
-/* GET /v1/pkg/cache-config */
+/* GET /v1/pkg/cache/config */
 static void op_getPkgCacheConfig(const struct api_ctx *ctx)
 {
 	handle_pkg_cache_config_get(ctx->fd);
 }
 
-/* PUT /v1/pkg/cache-config */
+/* PUT /v1/pkg/cache/config */
 static void op_putPkgCacheConfig(const struct api_ctx *ctx)
 {
 	handle_pkg_cache_config_put(ctx->fd, ctx->req->body, ctx->req->body_len);
@@ -32263,7 +32271,7 @@ static void op_verifyPkgFiles(const struct api_ctx *ctx)
 	handle_pkg_verify_get(ctx->fd);
 }
 
-/* GET /v1/system/data-dir (#249): what lives in the data directory and
+/* GET /v1/system/data/dir (#249): what lives in the data directory and
  * who owns it, made in a helper child while the request waits. */
 static void op_getSystemDataDir(const struct api_ctx *ctx)
 {
@@ -32359,7 +32367,7 @@ static void op_listUpstreamKinds(const struct api_ctx *ctx)
 	handle_upstream_kinds_get(ctx->fd);
 }
 
-/* GET /v1/schedule-actions (ADR-0257) */
+/* GET /v1/schedules/actions (ADR-0257) */
 static void op_listScheduleActions(const struct api_ctx *ctx)
 {
 	struct json_writer w;
@@ -32706,25 +32714,25 @@ static void op_revokePipelineApproval(const struct api_ctx *ctx)
 	}
 }
 
-/* GET /v1/pkg/source-catalogue (ADR-0255) */
+/* GET /v1/pkg/sources/catalogue (ADR-0255) */
 static void op_getSourceCatalogue(const struct api_ctx *ctx)
 {
 	handle_source_catalogue_get(ctx->fd);
 }
 
-/* GET /v1/pkg/source-policy (ADR-0255) */
+/* GET /v1/pkg/sources/policy (ADR-0255) */
 static void op_getSourcePolicy(const struct api_ctx *ctx)
 {
 	handle_source_policy_get(ctx->fd);
 }
 
-/* PUT /v1/pkg/source-policy (ADR-0255) */
+/* PUT /v1/pkg/sources/policy (ADR-0255) */
 static void op_setDefaultSourcePolicy(const struct api_ctx *ctx)
 {
 	handle_source_policy_default_put(ctx->fd, ctx->req->body, ctx->req->body_len);
 }
 
-/* GET /v1/pkg/build-logs */
+/* GET /v1/pkg/build/logs */
 static void op_listBuildLogs(const struct api_ctx *ctx)
 {
 	handle_pkg_build_logs_list(ctx->fd);
@@ -32827,7 +32835,7 @@ static void op_applyDeployment(const struct api_ctx *ctx)
 	if (pkg_deployment_commit_in_flight(ctx->p[0], version, sizeof(version))) {
 		snprintf(msg, sizeof(msg),
 		         "deployment %s@%s is still being committed; apply once it is stored "
-		         "(GET /v1/pkg/recipe-commit)",
+		         "(GET /v1/pkg/recipes/commit)",
 		         ctx->p[0], version);
 		respond_error_hdrs(ctx->fd, 409, "Conflict", "Retry-After: 2\r\n", msg, 0);
 		return;
@@ -37739,7 +37747,7 @@ static void park_daemon_job_unavailable(struct park *p)
 		kmodscan_set_sweep_pending(0);
 		logstore_write("cixd", "error",
 		               "kmod: the module queue could not start a sweep (%s) -- POST "
-		               "/v1/system/kmod-scan to try again",
+		               "/v1/system/kmod/scan to try again",
 		               strerror(errno));
 	} else {
 		logstore_write("cixd", "error",
@@ -38430,7 +38438,7 @@ static void kmod_hotplug(const char *alias, const char *device)
 		logstore_write("cixd", "warning",
 		               "kmod hotplug: the module queue could not take %s (%s) -- it is full, or "
 		               "no helper could start -- so it was not decided; POST "
-		               "/v1/system/kmod-scan decides every device present",
+		               "/v1/system/kmod/scan decides every device present",
 		               alias, device);
 }
 
@@ -45624,7 +45632,7 @@ static int cixd_main(int argc, char **argv)
 		               "authentication is NOT active: every API request will be accepted "
 		               "without a credential. Grant identity:write to a group "
 		               "(PUT /v1/system/hostauth/permissions/{group}, or admin_groups via "
-		               "PUT /v1/system/hostauth-config) and put an enabled user in it.");
+		               "PUT /v1/system/hostauth/config) and put an enabled user in it.");
 	if (boot_subsystem_init(init_mode, "devicemap", devicemap_init(DEVICEMAP_STATE_PATH)) != 0)
 		return 1;
 	/* diskrole_init()/diskformat_remount_present_role_disks() now run

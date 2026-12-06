@@ -28,8 +28,8 @@ The user has no login password, so it can authenticate only with its app passwor
 To let the agent make a change, grant its group the permission that change needs:
 
 ```sh
-cixctl hostauth-permissions ls                    # what cix-agents holds now
-cixctl hostauth-permissions set cix-agents mcp:call containers:read ... services:write
+cixctl hostauth permission ls                    # what cix-agents holds now
+cixctl hostauth permission set cix-agents mcp:call containers:read ... services:write
 ```
 
 `set` replaces the whole list, so name every permission the group should keep.
@@ -40,7 +40,7 @@ Give each agent its own user and build its level from groups. A user holds the u
 
 ```sh
 cixctl ldap group add --name=agents-dns
-cixctl hostauth-permissions set agents-dns services:write
+cixctl hostauth permission set agents-dns services:write
 cixctl ldap user add --name=cix-agent-dns --primarygroup=<cix-agents gid> \
     --secondary-groups=<agents-dns gid>
 ```

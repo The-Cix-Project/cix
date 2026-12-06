@@ -109,6 +109,7 @@ static const struct cli_node n_boot_next_subs[] = {
 	{ "a", NULL, NULL },
 	{ "b", NULL, NULL },
 	{ "clear", NULL, NULL },
+	{ "show", NULL, NULL },
 	{ NULL, NULL, NULL },
 };
 
@@ -117,6 +118,12 @@ static const char *const n_boot_manager_flags[] = {
 	"--url=",
 	"--sha256=",
 	NULL
+};
+
+/* Shared by every family whose bare form shows its state. */
+static const struct cli_node n_show_only_subs[] = {
+	{ "show", NULL, NULL },
+	{ NULL, NULL, NULL },
 };
 
 static const char *const n_backup_flags[] = {
@@ -181,6 +188,12 @@ static const struct cli_node n_backup_config_subs[] = {
 	{ "show", NULL, NULL },
 	{ "snapshot-now", NULL, NULL },
 	{ "status", NULL, NULL },
+	{ NULL, NULL, NULL },
+};
+
+/* ADR-0418: `backup` downloads a bundle; `backup config` is its family. */
+static const struct cli_node n_backup_subs[] = {
+	{ "config", NULL, n_backup_config_subs },
 	{ NULL, NULL, NULL },
 };
 
@@ -273,7 +286,16 @@ static const char *const n_boot_console_flags[] = {
 };
 
 static const struct cli_node n_boot_console_subs[] = {
-	{ "set", NULL, NULL },
+	{ "set", n_boot_console_flags, NULL },
+	{ "show", NULL, NULL },
+	{ NULL, NULL, NULL },
+};
+
+/* ADR-0418: the boot family under one word. */
+static const struct cli_node n_boot_subs[] = {
+	{ "console", NULL, n_boot_console_subs },
+	{ "manager", n_boot_manager_flags, n_show_only_subs },
+	{ "next", NULL, n_boot_next_subs },
 	{ "show", NULL, NULL },
 	{ NULL, NULL, NULL },
 };
@@ -316,6 +338,14 @@ static const struct cli_node n_hostauth_permissions_subs[] = {
 	{ "rm", NULL, NULL },
 	{ "set", NULL, NULL },
 	{ "vocabulary", NULL, NULL },
+	{ NULL, NULL, NULL },
+};
+
+/* ADR-0418: the host-auth family under one word. */
+static const struct cli_node n_hostauth_subs[] = {
+	{ "config", NULL, n_hostauth_config_subs },
+	{ "permission", NULL, n_hostauth_permissions_subs },
+	{ "session", NULL, n_hostauth_sessions_subs },
 	{ NULL, NULL, NULL },
 };
 
@@ -417,16 +447,22 @@ static const char *const n_storage_logs_migrate_flags[] = {
 	NULL
 };
 
-/* ADR-0364: no migrate-status; the outcome is on the placement. */
+/* ADR-0418: `migrate status` beside `migrate`, one family. */
+static const struct cli_node n_storage_migrate_subs[] = {
+	{ "status", NULL, NULL },
+	{ NULL, NULL, NULL },
+};
+
+/* ADR-0364: no migrate status; the outcome is on the placement. */
 static const struct cli_node n_storage_data_subs[] = {
+	{ "dir", NULL, NULL },
 	{ "migrate", n_storage_logs_migrate_flags, NULL },
 	{ "show", NULL, NULL },
 	{ NULL, NULL, NULL },
 };
 
 static const struct cli_node n_storage_logs_subs[] = {
-	{ "migrate", n_storage_logs_migrate_flags, NULL },
-	{ "migrate-status", NULL, NULL },
+	{ "migrate", n_storage_logs_migrate_flags, n_storage_migrate_subs },
 	{ "show", NULL, NULL },
 	{ NULL, NULL, NULL },
 };
@@ -437,34 +473,8 @@ static const char *const n_storage_rebuildable_migrate_flags[] = {
 };
 
 static const struct cli_node n_storage_rebuildable_subs[] = {
-	{ "migrate", n_storage_rebuildable_migrate_flags, NULL },
-	{ "migrate-status", NULL, NULL },
+	{ "migrate", n_storage_rebuildable_migrate_flags, n_storage_migrate_subs },
 	{ "show", NULL, NULL },
-	{ NULL, NULL, NULL },
-};
-
-/*
- * One `storage` command. The disk/partition subcommands and the
- * placement ones (where the log store and rebuildable data live) were
- * two top-level commands until the disks->storage rename collided
- * them; their subcommand names do not overlap, so they are one list
- * rather than an artificial `storage placement ...` level.
- */
-static const struct cli_node n_storage_subs[] = {
-	{ "add-partition", n_storage_add_partition_flags, NULL },
-	{ "format", n_storage_format_flags, NULL },
-	{ "format-status", NULL, NULL },
-	{ "free-space", NULL, NULL },
-	{ "grow-partition", n_storage_grow_partition_flags, NULL },
-	{ "ls", NULL, NULL },
-	{ "partition-table", NULL, NULL },
-	{ "quota", n_storage_quota_flags, NULL },
-	{ "rm-partition", NULL, NULL },
-	{ "logs", NULL, n_storage_logs_subs },
-	{ "rebuildable", NULL, n_storage_rebuildable_subs },
-	{ "data", NULL, n_storage_data_subs },
-	{ "data-dir", NULL, NULL },
-	{ "unmount", NULL, NULL },
 	{ NULL, NULL, NULL },
 };
 
@@ -478,6 +488,42 @@ static const struct cli_node n_storage_role_subs[] = {
 	{ "create", n_storage_role_create_flags, NULL },
 	{ "ls", NULL, NULL },
 	{ "rm", NULL, NULL },
+	{ NULL, NULL, NULL },
+};
+
+/* ADR-0418: a disk's partitions are one family. */
+static const struct cli_node n_storage_partition_subs[] = {
+	{ "add", n_storage_add_partition_flags, NULL },
+	{ "grow", n_storage_grow_partition_flags, NULL },
+	{ "rm", NULL, NULL },
+	{ "table", NULL, NULL },
+	{ NULL, NULL, NULL },
+};
+
+static const struct cli_node n_storage_format_subs[] = {
+	{ "status", NULL, NULL },
+	{ NULL, NULL, NULL },
+};
+
+/*
+ * One `storage` command. The disk/partition subcommands and the
+ * placement ones (where the log store and rebuildable data live) were
+ * two top-level commands until the disks->storage rename collided
+ * them; their subcommand names do not overlap, so they are one list
+ * rather than an artificial `storage placement ...` level. A family
+ * is one word under it (ADR-0418): `role`, `partition`.
+ */
+static const struct cli_node n_storage_subs[] = {
+	{ "format", n_storage_format_flags, n_storage_format_subs },
+	{ "free-space", NULL, NULL },
+	{ "ls", NULL, NULL },
+	{ "partition", NULL, n_storage_partition_subs },
+	{ "quota", n_storage_quota_flags, NULL },
+	{ "role", NULL, n_storage_role_subs },
+	{ "logs", NULL, n_storage_logs_subs },
+	{ "rebuildable", NULL, n_storage_rebuildable_subs },
+	{ "data", NULL, n_storage_data_subs },
+	{ "unmount", NULL, NULL },
 	{ NULL, NULL, NULL },
 };
 
@@ -703,13 +749,6 @@ static const char *const n_kmod_load_flags[] = {
 	NULL
 };
 
-static const struct cli_node n_kmod_subs[] = {
-	{ "load", n_kmod_load_flags, NULL },
-	{ "ls", NULL, NULL },
-	{ "show", NULL, NULL },
-	{ "unload", NULL, NULL },
-	{ NULL, NULL, NULL },
-};
 
 static const char *const n_trust_anchors_add_flags[] = {
 	"--file=",
@@ -774,6 +813,19 @@ static const char *const n_kmod_build_flags[] = {
 	"--version=",
 	"--wait",
 	NULL
+};
+
+/* ADR-0418: the kernel-module family under one word. */
+static const struct cli_node n_kmod_family_subs[] = {
+	{ "build", n_kmod_build_flags, NULL },
+	{ "config", NULL, n_kmod_config_subs },
+	{ "load", n_kmod_load_flags, NULL },
+	{ "ls", NULL, NULL },
+	{ "policy", NULL, n_kmod_policy_subs },
+	{ "scan", NULL, n_kmod_scan_subs },
+	{ "show", NULL, NULL },
+	{ "unload", NULL, NULL },
+	{ NULL, NULL, NULL },
 };
 
 static const char *const n_ntp_config_set_flags[] = {
@@ -1462,6 +1514,20 @@ static const struct cli_node n_pkg_cache_config_subs[] = {
 	{ NULL, NULL, NULL },
 };
 
+/* ADR-0418: the artifact cache and the build logs, one word each. */
+static const struct cli_node n_pkg_cache_subs[] = {
+	{ "clear", NULL, NULL },
+	{ "config", NULL, n_pkg_cache_config_subs },
+	{ "status", NULL, NULL },
+	{ NULL, NULL, NULL },
+};
+
+static const struct cli_node n_pkg_build_subs[] = {
+	{ "log", n_pkg_build_log_flags, NULL },
+	{ "logs", n_pkg_build_logs_flags, NULL },
+	{ NULL, NULL, NULL },
+};
+
 static const char *const n_pkg_cancel_flags[] = {
 	"--image=",
 	"--name=",
@@ -1611,8 +1677,10 @@ static const char *const n_pkg_source_own_flags[] = {
 
 static const struct cli_node n_pkg_source_subs[] = {
 	{ "add", n_pkg_source_set_flags, NULL },
+	{ "catalogue", NULL, NULL },
 	{ "ls", NULL, NULL },
 	{ "own", n_pkg_source_own_flags, NULL },
+	{ "policy", n_pkg_source_policy_flags, n_pkg_source_policy_subs },
 	{ "rm", NULL, NULL },
 	{ "set", n_pkg_source_set_flags, NULL },
 	{ NULL, NULL, NULL },
@@ -1635,12 +1703,9 @@ static const char *const n_pkg_sync_flags[] = {
 static const struct cli_node n_pkg_subs[] = {
 	{ "artifact-export", n_pkg_artifact_export_flags, NULL },
 	{ "artifact-publish", NULL, NULL },
-	{ "build-log", n_pkg_build_log_flags, NULL },
-	{ "build-logs", n_pkg_build_logs_flags, NULL },
+	{ "build", NULL, n_pkg_build_subs },
 	{ "buildenv", NULL, n_pkg_buildenv_subs },
-	{ "cache-clear", NULL, NULL },
-	{ "cache-config", NULL, n_pkg_cache_config_subs },
-	{ "cache-status", NULL, NULL },
+	{ "cache", NULL, n_pkg_cache_subs },
 	{ "cancel", n_pkg_cancel_flags, NULL },
 	{ "drift", NULL, NULL },
 	{ "verify", NULL, NULL },
@@ -1648,9 +1713,7 @@ static const struct cli_node n_pkg_subs[] = {
 	{ "install", n_pkg_install_flags, NULL },
 	{ "ls", NULL, NULL },
 	{ "policy", n_pkg_policy_flags, n_pkg_policy_subs },
-	{ "source-policy", n_pkg_source_policy_flags, n_pkg_source_policy_subs },
 	{ "upstreams", NULL, NULL },
-	{ "source-catalogue", NULL, NULL },
 	{ "bad-versions", NULL, n_pkg_bad_versions_subs },
 	{ "trusted-origins", NULL, n_pkg_trusted_origins_subs },
 	{ "upstream-keys", NULL, n_pkg_upstream_keys_subs },
@@ -1700,43 +1763,36 @@ static const struct cli_node n_ksm_subs[] = {
 	{ NULL, NULL, NULL },
 };
 
-/* The 64 top-level commands, in dispatcher order. */
+/* The top-level commands, in dispatcher order. */
 static const struct cli_node CLI_TREE[] = {
 	{ "health", NULL, NULL },
 	{ "help", NULL, NULL },
 	{ "pager", NULL, n_pager_subs },
 	{ "login", n_login_flags, NULL },
 	{ "logout", n_logout_flags, NULL },
-	{ "boot", NULL, NULL },
+	{ "boot", NULL, n_boot_subs },
 	{ "shutdown", NULL, NULL },
 	{ "reboot", NULL, NULL },
 	{ "update", n_update_flags, NULL },
-	{ "boot-next", NULL, n_boot_next_subs },
-	{ "boot-manager", n_boot_manager_flags, NULL },
-	{ "backup", n_backup_flags, NULL },
+	{ "backup", n_backup_flags, n_backup_subs },
 	{ "restore", n_restore_flags, NULL },
 	{ "site", NULL, n_site_subs },
 	{ "daemon-config", NULL, n_daemon_config_subs },
 	{ "management-address", NULL, n_management_address_subs },
-	{ "backup-config", NULL, n_backup_config_subs },
 	{ "rolling-config", NULL, n_rolling_config_subs },
 	{ "pkg-build-config", NULL, n_pkg_build_config_subs },
 	{ "tls-throttle", NULL, n_tls_throttle_subs },
 	{ "control-plane-reservation", n_control_plane_reservation_flags, n_control_plane_reservation_subs },
 	{ "kernel-policy", n_kernel_policy_flags, n_kernel_policy_subs },
 	{ "esp", n_esp_flags, n_esp_subs },
-	{ "boot-console", n_boot_console_flags, n_boot_console_subs },
 	{ "stalls", NULL, NULL },
 	{ "events", n_events_flags, n_events_subs },
 	{ "assembly", NULL, n_assembly_subs },
-	{ "hostauth-config", NULL, n_hostauth_config_subs },
-	{ "hostauth-sessions", NULL, n_hostauth_sessions_subs },
-	{ "hostauth-permissions", NULL, n_hostauth_permissions_subs },
+	{ "hostauth", NULL, n_hostauth_subs },
 	{ "app-password", NULL, n_app_password_subs },
 	{ "iso", NULL, n_iso_subs },
 	{ "routes", NULL, n_routes_subs },
 	{ "storage", NULL, n_storage_subs },
-	{ "storage-role", NULL, n_storage_role_subs },
 	{ "logs", n_logs_flags, n_logs_subs },
 	{ "dhcp", n_dhcp_flags, n_dhcp_subs },
 	{ "ksm", n_ksm_flags, n_ksm_subs },
@@ -1759,11 +1815,7 @@ static const struct cli_node CLI_TREE[] = {
 	{ "signing-keys", NULL, n_signing_keys_subs },
 	{ "trust-anchors", NULL, n_trust_anchors_subs },
 	{ "sysctl", NULL, n_sysctl_subs },
-	{ "kmod", NULL, n_kmod_subs },
-	{ "kmod-config", NULL, n_kmod_config_subs },
-	{ "kmod-policy", NULL, n_kmod_policy_subs },
-	{ "kmod-scan", NULL, n_kmod_scan_subs },
-	{ "kmod-build", n_kmod_build_flags, NULL },
+	{ "kmod", NULL, n_kmod_family_subs },
 	{ "modeswitch-policy", NULL, n_modeswitch_policy_subs },
 	{ "ntp", NULL, n_ntp_subs },
 	{ "syslog", NULL, n_syslog_subs },
