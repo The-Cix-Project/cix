@@ -768,6 +768,12 @@ Stated by the owner on 2026-09-26, in these words: *"we should never ever have a
 **cixctl's command tree, flags, usage and completion are generated from `openapi.yaml`, like the dashboard's forms; a family of resources is one name in the API and the CLI** -- [ADR-0418](docs/adr/0418-the-cli-is-derived-from-the-contract-and-a-resource-family-is-one-name.md), the owner on 2026-12-06 (*"every family + REST paths"*, "Generate it").
 
 - **Never hand-write a new command, flag or usage string** once its family is generated; change the contract.
+- **A flag is a field name, and a command is the default rule's words** ([ADR-0422](docs/adr/0422-a-cli-flag-is-a-field-name-and-a-command-is-the-default-rule.md), the owner on 2026-12-07: field names only, adopt the contract's default):
+  - Each request field and query parameter is `--field-name=VALUE`, with no negated, singular or hinted spellings. A path parameter is a positional.
+  - A value is written by its type: arrays comma-separated, objects as JSON. Any value may be given as `@PATH` or `-` (stdin).
+  - A `format: password` field takes `@PATH` or `-`, never a literal.
+  - Client options (`--host=`, `--port=`, `--json`, `--wait`) are not fields and keep their names.
+  - An old spelling exits 2 naming the new one, and the site's engineer gets the table before the release.
 - **Never add a split family.** ADR-0418 rule 2 is mechanical: a hyphenated segment whose leading word two or more siblings share nests under it (`/system/hostauth/config`, `cixctl hostauth config`), a lone one stays (`factory-reset`), and a nested word beside a `{name}` is a reserved name of that collection. `test_apigen` applies the rule to the whole contract.
 - **Operation names never change for a path move**: they are the MCP tool names, and the host-auth guards match on one.
 - **Completion works at every position, in the cixctl shell only**, completes names from a short-lived cache with a short timeout, never logs in, never hangs, never completes a secret.
