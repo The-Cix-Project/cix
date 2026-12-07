@@ -271,14 +271,48 @@ static int rootfs_restart(const struct cix_client *c, const char *name)
 		return 0;
 	}
 	cix_response_free(&r);
-	snprintf(path, sizeof(path), "/v1/containers/%s/start", name);
-	memset(&r, 0, sizeof(r));
-	if (cix_client_request(c, "POST", path, NULL, &r) != 0 || r.status != 200) {
-		fprintf(stderr, "FAIL: start %s, status=%d\n", name, r.status);
+	/* A stop answers while cix-init is still shutting down; a start
+	 * before it has exited is a 409 (measured, compile probe 904). */
+	snprintf(path, sizeof(path), "/v1/containers/%s", name);
+	for (i = 0; i < 80; i++) {
+		const char *st;
+		int down;
+
+		memset(&r, 0, sizeof(r));
+		if (cix_client_request(c, "GET", path, NULL, &r) != 0 || r.status != 200) {
+			cix_response_free(&r);
+			usleep(250000);
+			continue;
+		}
+		st = json_as_string(json_object_get(r.json, "status"));
+		down = st != NULL && (strcmp(st, "stopped") == 0 || strcmp(st, "exited") == 0);
 		cix_response_free(&r);
-		return 0;
+		if (down)
+			break;
+		usleep(250000);
 	}
-	cix_response_free(&r);
+	snprintf(path, sizeof(path), "/v1/containers/%s/start", name);
+	for (i = 0; i < 40; i++) {
+		int st;
+
+		memset(&r, 0, sizeof(r));
+		if (cix_client_request(c, "POST", path, NULL, &r) != 0)
+			st = -1;
+		else
+			st = r.status;
+		if (st == 200) {
+			cix_response_free(&r);
+			break;
+		}
+		if (st != 409 || i == 39) {
+			fprintf(stderr, "FAIL: start %s, status=%d %.300s\n", name, st,
+			        r.body != NULL ? r.body : "");
+			cix_response_free(&r);
+			return 0;
+		}
+		cix_response_free(&r);
+		usleep(250000);
+	}
 	for (i = 0; i < 40; i++) {
 		pid2 = fetch_pid(c, name);
 		if (pid2 > 0 && pid2 != pid1)

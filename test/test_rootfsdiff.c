@@ -159,6 +159,7 @@ int main(void)
 		"{\"path\":\"/etc/link\",\"change\":\"changed\",\"type\":\"symlink\",\"staged\":false}",
 		"{\"path\":\"/etc/mod\",\"change\":\"changed\",\"type\":\"file\",\"staged\":false}",
 		"{\"path\":\"/etc/new\",\"change\":\"added\",\"type\":\"file\",\"staged\":true}",
+		"{\"path\":\"/etc/same\",\"change\":\"changed\",\"type\":\"file\",\"staged\":false}",
 		"{\"path\":\"/newdir\",\"change\":\"added\",\"type\":\"dir\",\"staged\":false}",
 		"{\"path\":\"/newdir/f\",\"change\":\"added\",\"type\":\"file\",\"staged\":false}",
 		"{\"path\":\"/var\",\"change\":\"changed\",\"type\":\"dir\",\"staged\":false}",
@@ -185,6 +186,7 @@ int main(void)
 	put(img, "/etc/mod", "m");
 	put(img, "/etc/gone", "g");
 	put(img, "/usr/tool", "t");
+	put(img, "/etc/same", "aa");
 	sym(img, "/etc/link", "keep");
 	sym(img, "/etc/samelink", "keep");
 
@@ -196,7 +198,8 @@ int main(void)
 	hardlink(img, ctr, "/etc/keep");
 	hardlink(img, ctr, "/etc/mod");
 	hardlink(img, ctr, "/etc/gone");
-	hardlink(img, ctr, "/usr/tool");
+	put(ctr, "/usr/tool", "t"); /* a copy: a new inode, the same bytes */
+	hardlink(img, ctr, "/etc/same");
 	sym(ctr, "/etc/link", "keep");
 	sym(ctr, "/etc/samelink", "keep");
 
@@ -223,6 +226,10 @@ int main(void)
 		if (unlink(p) != 0)
 			fail("unlink link");
 		sym(ctr, "/etc/link", "mod"); /* a new target */
+		snprintf(p, sizeof(p), "%s/etc/same", ctr);
+		if (unlink(p) != 0)
+			fail("unlink same");
+		put(ctr, "/etc/same", "ab"); /* the same size, other bytes */
 		put(ctr, "/etc/new", "n");
 		dir(ctr, "/newdir");
 		put(ctr, "/newdir/f", "f");

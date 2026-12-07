@@ -14,14 +14,17 @@
 /*
  * ADR-0421. How "differs" is decided, per type, with both sides lstat'd:
  *
- *   - a regular file differs when its size, mode, owner or ctime does.
- *     The container's rootfs is a btrfs snapshot of the image version
- *     (ADR-0341), and a snapshot keeps every inode as it was, ctime
- *     included; any write, truncate, chmod or chown moves it. So the
- *     ctime answers "content changed" without reading either file.
- *     test_rootfsdiff holds the rule with hard links, which share an
- *     inode the way a snapshot's untouched files do, and the daemon test
- *     holds it on a real snapshot.
+ *   - a regular file differs when its size, mode or owner does, or else
+ *     its bytes. A rootfs is usually a btrfs snapshot of the image
+ *     version (ADR-0341), which keeps every inode as it was, number and
+ *     ctime included, and any write moves the ctime; so the same inode
+ *     with the same ctime is unchanged without a read. A rootfs seeded
+ *     from an image version that is not a subvolume is a copy
+ *     (cix_btrfs_snapshot_or_copy()), every file a new inode: measured
+ *     in compile probe 904, where a ctime-only rule called every file
+ *     of the image changed. Those, and a file rewritten in place, are
+ *     compared byte for byte. test_rootfsdiff holds both: hard links
+ *     share an inode the way a snapshot's files do, and a copy does not.
  *   - a directory differs when its own mode or owner does. Its times
  *     move whenever an entry is added or removed, which is reported as
  *     that entry, so they are not compared.
@@ -228,6 +231,42 @@ static int links_differ(int afd, int bfd, const char *name)
 	return la < 0 || lb < 0 || la != lb || memcmp(ta, tb, (size_t)la) != 0;
 }
 
+/* Two regular files of equal size: do their bytes differ? An unreadable
+ * side counts as different, so a doubt is reported rather than hidden. */
+static int bytes_differ(int afd, int bfd, const char *name)
+{
+	static char ba[65536], bb[65536];
+	int fa = openat(afd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+	int fb = openat(bfd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+	int differ = 1;
+
+	if (fa >= 0 && fb >= 0) {
+		for (;;) {
+			ssize_t na = read(fa, ba, sizeof(ba)), nb, got = 0;
+
+			if (na < 0)
+				break;
+			while (got < na) {
+				nb = read(fb, bb + got, (size_t)(na - got));
+				if (nb <= 0)
+					break;
+				got += nb;
+			}
+			if (got != na || memcmp(ba, bb, (size_t)na) != 0)
+				break;
+			if (na == 0) {
+				differ = read(fb, bb, 1) != 0; /* both at their end */
+				break;
+			}
+		}
+	}
+	if (fa >= 0)
+		close(fa);
+	if (fb >= 0)
+		close(fb);
+	return differ;
+}
+
 static int attrs_differ(int afd, int bfd, const char *name, const struct stat *a,
                         const struct stat *b)
 {
@@ -238,10 +277,15 @@ static int attrs_differ(int afd, int bfd, const char *name, const struct stat *a
 		return a->st_mode != b->st_mode;
 	if (S_ISLNK(a->st_mode))
 		return links_differ(afd, bfd, name);
-	if (S_ISREG(a->st_mode))
-		return a->st_mode != b->st_mode || a->st_size != b->st_size ||
-		       a->st_ctim.tv_sec != b->st_ctim.tv_sec ||
-		       a->st_ctim.tv_nsec != b->st_ctim.tv_nsec;
+	if (S_ISREG(a->st_mode)) {
+		if (a->st_mode != b->st_mode || a->st_size != b->st_size)
+			return 1;
+		/* The snapshot's own inode, untouched since: no read needed. */
+		if (a->st_ino == b->st_ino && a->st_ctim.tv_sec == b->st_ctim.tv_sec &&
+		    a->st_ctim.tv_nsec == b->st_ctim.tv_nsec)
+			return 0;
+		return bytes_differ(afd, bfd, name);
+	}
 	return a->st_mode != b->st_mode || a->st_rdev != b->st_rdev;
 }
 
