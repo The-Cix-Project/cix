@@ -221,6 +221,9 @@ static const char *const g_flag_exempt[] = {
 	             * all of them would drown every completion */
 	"--help",  /* global the same way (#438): cixctl --help prints the command groups
 	             * before any command is read */
+	"--port=", /* global the same way: the daemon's port, parsed in main() before
+	             * dispatch. daemon-config set --port= used to cover it by
+	             * coincidence, until that family was generated (ADR-0422) */
 	NULL
 };
 
