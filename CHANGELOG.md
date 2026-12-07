@@ -6,6 +6,14 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### The CLI gates hold the generated families whole (ADR-0422 stage 2, 0.2.57-776)
+
+- **`test_clitree` check 9 grows two halves.** 9a fails when a generated family still has a row in `docs/guides/cli-reference.md`, which CLAUDE.md said check 9 covered and it did not. 9b holds `CLI_OP_PRESENT`, the hand table naming each generated command's formatter by op id, to the generated operations both ways: before it, a missing entry printed raw JSON and a misspelled id matched nothing, silently.
+- **`--host=` joins `--port=` on the exempt list.** Both are parsed in `main()` before the command word and nowhere after it. `logout`'s completion node offered `--host=`, as if `logout --host=X` were valid; it no longer does.
+- **`cli-reference.md` no longer lists the generated families**, which was a hand copy of `genfamilies.h`; `cixctl help` lists them.
+- **Two more hand commands take the contract's words before their families move:** `image policy NAME [flags]` is `image policy show NAME` and `image policy set NAME --recipe=... [...]`, and `container files get|put` is `container files show|set`. The old spellings exit 2.
+- **Checked, and nothing was lost:** every client-side refusal in the 20 hand functions removed by 773 to 775 was an unknown-option message, which the generated executor gives too, except `resolv set`'s three-nameserver limit, which the daemon refuses (`RESOLV_ERR_TOO_MANY`) and the contract states (`maxItems: 3`). A dead hand parser that calls the API already fails `test_api_surfaces`' reachability check, and a hand route for a generated family fails check 9.
+
 ### Seven more command families are generated from the contract (ADR-0422 stage 2, 0.2.57-775)
 
 - **What changed:** `daemon-config`, `management-address`, `pkg-build-config`, `process`, `resolv`, `rolling-config` and `time` run through the generated executor, with their hand parsers, usage entries, completion nodes and cli-reference rows removed. The output is the same hand formatting.

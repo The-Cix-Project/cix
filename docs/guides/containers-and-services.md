@@ -322,14 +322,14 @@ and are applied at every start. Two limits worth knowing:
 To read or change a file in a container that already exists:
 
 ```sh
-cixctl container files get resolver --path=/etc/dnsmasq-hosts --output=hosts
-cixctl container files put resolver --path=/etc/dnsmasq-hosts --file=hosts --mode=0644
+cixctl container files show resolver --path=/etc/dnsmasq-hosts --output=hosts
+cixctl container files set resolver --path=/etc/dnsmasq-hosts --file=hosts --mode=0644
 ```
 
-`files put` is live and ephemeral: it is not part of the definition, a
+`files set` is live and ephemeral: it is not part of the definition, a
 declared `--file=` at the same path is staged over it at the next start,
 and it is lost when the rootfs is re-seeded. Put anything permanent in
-the definition. `files get` returns content only, with no mode or
+the definition. `files show` returns content only, with no mode or
 ownership, and may answer from the image version's tree rather than the
 container's own; the `X-Cix-Source` response header says which tree
 answered (#394). To know what a running container really sees, look

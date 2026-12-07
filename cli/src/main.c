@@ -168,9 +168,9 @@ static const char USAGE_TEXT[] =
 	        "               so (#248). There is no free-text command: ADR-0261 removed both\n"
 	        "               that and the exec endpoint, so a container is reachable only\n"
 	        "               through what its recipe declares\n"
-	        "  container files get NAME --path=PATH [--output=PATH]  -- read a file from the\n"
+	        "  container files show NAME --path=PATH [--output=PATH]  -- read a file from the\n"
 	        "               container's rootfs\n"
-	        "  container files put NAME --path=PATH --file=LOCAL_PATH [--mode=0644]\n"
+	        "  container files set NAME --path=PATH --file=LOCAL_PATH [--mode=0644]\n"
 	        "  container rm NAME  -- delete the container and its storage\n"
 	        "  console NAME [--console=NAME]  -- short for container console\n"
 	        "  volume ls | show NAME | rm NAME  -- persistent volumes (issue #88): storage\n"
@@ -238,8 +238,9 @@ static const char USAGE_TEXT[] =
 	        "  image apply-recipe NAME [--allow-downgrade]  -- declares the image's\n"
 	        "               manifest from its recipe; installs too under apply=converge.\n"
 	        "               A pin moving backwards is refused unless allowed\n"
-	        "  image policy NAME [--recipe=manual|follow] [--apply=declare|converge]\n"
-	        "               [--downgrade=refuse|allow] [--keep=N]  -- shows, or sets, how\n"
+	        "  image policy show NAME | set NAME [--recipe=manual|follow]\n"
+	        "               [--apply=declare|converge] [--downgrade=refuse|allow]\n"
+	        "               [--keep=N]  -- shows, or sets, how\n"
 	        "               the image's recipe, manifest and installs agree (ADR-0320),\n"
 	        "               and how many unreferenced versions it keeps (ADR-0343, 3)\n"
 	        "  image gc [--dry-run] [--measure]  -- runs the retention pass now: each\n"
@@ -5949,7 +5950,7 @@ static int cmd_container(const struct cix_client *c, int json_mode, int argc, ch
 	        "         unpause NAME | rm NAME | inspect NAME | stats NAME |\n"
 	        "         rootfs changes NAME |\n"
 	        "         console NAME [--console=NAME] |\n"
-	        "         files get|put NAME --path=PATH\n"
+	        "         files show|set NAME --path=PATH\n"
 	        "       cixctl deployment add --name=NAME --file=PATH\n"
 	        "       cixctl deployment commit NAME --file=PATH --version=V [--source=NAME] [--wait]\n"
 	        "       cixctl deployment show|rm NAME / deployment ls\n"
@@ -8106,12 +8107,12 @@ static int cmd_files_get(const struct cix_client *c, int argc, char **argv)
 		else if (name == NULL)
 			name = argv[i];
 		else {
-			fprintf(stderr, "cixctl: unknown files get option '%s'\n", argv[i]);
+			fprintf(stderr, "cixctl: unknown files show option '%s'\n", argv[i]);
 			return 2;
 		}
 	}
 	if (name == NULL || path_arg == NULL) {
-		fprintf(stderr, "usage: cixctl container files get NAME --path=/some/path [--output=PATH]\n");
+		fprintf(stderr, "usage: cixctl container files show NAME --path=/some/path [--output=PATH]\n");
 		return 2;
 	}
 
@@ -8189,13 +8190,13 @@ static int cmd_files_put(const struct cix_client *c, int argc, char **argv)
 		else if (name == NULL)
 			name = argv[i];
 		else {
-			fprintf(stderr, "cixctl: unknown files put option '%s'\n", argv[i]);
+			fprintf(stderr, "cixctl: unknown files set option '%s'\n", argv[i]);
 			return 2;
 		}
 	}
 	if (name == NULL || path_arg == NULL || file_arg == NULL) {
 		fprintf(stderr,
-		        "usage: cixctl container files put NAME --path=/some/path --file=LOCAL_PATH "
+		        "usage: cixctl container files set NAME --path=/some/path --file=LOCAL_PATH "
 		        "[--mode=0644]\n");
 		return 2;
 	}
@@ -8243,15 +8244,15 @@ static int cmd_files(const struct cix_client *c, int argc, char **argv)
 	const char *sub;
 
 	if (argc < 1) {
-		fprintf(stderr, "usage: cixctl container files get NAME --path=/some/path [--output=PATH]\n"
-		                "       cixctl container files put NAME --path=/some/path --file=LOCAL_PATH "
+		fprintf(stderr, "usage: cixctl container files show NAME --path=/some/path [--output=PATH]\n"
+		                "       cixctl container files set NAME --path=/some/path --file=LOCAL_PATH "
 		                "[--mode=0644]\n");
 		return 2;
 	}
 	sub = argv[0];
-	if (strcmp(sub, "get") == 0)
+	if (strcmp(sub, "show") == 0)
 		return cmd_files_get(c, argc - 1, argv + 1);
-	if (strcmp(sub, "put") == 0)
+	if (strcmp(sub, "set") == 0)
 		return cmd_files_put(c, argc - 1, argv + 1);
 
 	fprintf(stderr, "cixctl: unknown files subcommand '%s'\n", sub);
@@ -11896,8 +11897,9 @@ static void fmt_image_policy(const struct json_value *v)
 	       (long long)json_as_number(json_object_get(v, "keep")));
 }
 
-/* ADR-0320: `image policy NAME` shows it; any flag sets those settings.
- * ADR-0343 adds --keep=N, the unreferenced versions the image keeps. */
+/* ADR-0320: `image policy show NAME`, and `image policy set NAME` with the
+ * settings to change -- the contract's words (ADR-0422). ADR-0343 adds
+ * --keep=N, the unreferenced versions the image keeps. */
 static int cmd_image_policy(const struct cix_client *c, int json_mode, int argc, char **argv)
 {
 	struct cix_response r;
@@ -11906,8 +11908,18 @@ static int cmd_image_policy(const struct cix_client *c, int json_mode, int argc,
 	const char *name = NULL;
 	const char *recipe = NULL, *apply = NULL, *downgrade = NULL, *keep = NULL;
 	size_t off = 0;
+	int is_set;
 	int i;
 
+	if (argc < 1 || (strcmp(argv[0], "show") != 0 && strcmp(argv[0], "set") != 0)) {
+		fprintf(stderr, "usage: cixctl image policy show NAME\n"
+		                "       cixctl image policy set NAME [--recipe=manual|follow] "
+		                "[--apply=declare|converge] [--downgrade=refuse|allow] [--keep=N]\n");
+		return 2;
+	}
+	is_set = strcmp(argv[0], "set") == 0;
+	argc--;
+	argv++;
 	for (i = 0; i < argc; i++) {
 		if (strncmp(argv[i], "--keep=", 7) == 0) {
 			keep = argv[i] + 7;
@@ -11930,12 +11942,15 @@ static int cmd_image_policy(const struct cix_client *c, int json_mode, int argc,
 			return 2;
 		}
 	}
-	if (name == NULL) {
-		fprintf(stderr, "usage: cixctl image policy NAME [--recipe=manual|follow] "
+	if (name == NULL || (is_set && recipe == NULL && apply == NULL && downgrade == NULL &&
+	                     keep == NULL) ||
+	    (!is_set && (recipe != NULL || apply != NULL || downgrade != NULL || keep != NULL))) {
+		fprintf(stderr, "usage: cixctl image policy show NAME\n"
+		                "       cixctl image policy set NAME [--recipe=manual|follow] "
 		                "[--apply=declare|converge] [--downgrade=refuse|allow] [--keep=N]\n");
 		return 2;
 	}
-	if (recipe == NULL && apply == NULL && downgrade == NULL && keep == NULL) {
+	if (!is_set) {
 		snprintf(path, sizeof(path), CIX_API_getImagePolicy, name);
 		if (cix_client_request(c, CIX_API_getImagePolicy_METHOD, path, NULL, &r) != 0) {
 			fprintf(stderr, "cixctl: could not reach daemon\n");
@@ -12518,7 +12533,7 @@ static int cmd_image(const struct cix_client *c, int json_mode, int argc, char *
 		                "       cixctl image recipe ls\n"
 		                "       cixctl image recipe export NAME\n"
 		                "       cixctl image apply-recipe NAME [--allow-downgrade]\n"
-		                "       cixctl image policy NAME [--recipe=manual|follow] "
+		                "       cixctl image policy show NAME | set NAME [--recipe=manual|follow] "
 		                "[--apply=declare|converge] [--downgrade=refuse|allow] [--keep=N]\n"
 		                "       cixctl image materialize NAME\n"
 		                "       cixctl image gc [--dry-run] [--measure]\n");

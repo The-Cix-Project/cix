@@ -309,8 +309,8 @@ int main(void)
 			  "\"content\":\"line1\\nline2\\n\"" },
 			/* a path parameter, and query parameters encoded */
 			{ { "container", "show", "web-1" }, 0, "GET /v1/containers/web-1\n" },
-			{ { "logs", "show", "--container=vpn-1", "--regex=dial tone" }, 0,
-			  "GET /v1/system/logs?container=vpn-1&regex=dial%20tone\n" },
+			{ { "logs", "show", "--container=web-1", "--regex=listening on" }, 0,
+			  "GET /v1/system/logs?container=web-1&regex=listening%20on\n" },
 			/* a body that is not a set of fields is refused, never sent as {} */
 			{ { "container", "sysctls", "web-1" }, 2, "is not a set of fields" },
 		};

@@ -92,11 +92,6 @@ static const struct cli_node n_pipeline_subs[] = {
 	{ NULL, NULL, NULL },
 };
 
-static const char *const n_logout_flags[] = {
-	"--host=",
-	NULL
-};
-
 static const char *const n_update_flags[] = {
 	"--image-sha256=",
 	"--image-url=",
@@ -741,13 +736,13 @@ static const char *const n_container_edit_flags[] = {
 	NULL
 };
 
-static const char *const n_container_files_get_flags[] = {
+static const char *const n_container_files_show_flags[] = {
 	"--output=",
 	"--path=",
 	NULL
 };
 
-static const char *const n_container_files_put_flags[] = {
+static const char *const n_container_files_set_flags[] = {
 	"--file=",
 	"--mode=",
 	"--path=",
@@ -755,8 +750,8 @@ static const char *const n_container_files_put_flags[] = {
 };
 
 static const struct cli_node n_container_files_subs[] = {
-	{ "get", n_container_files_get_flags, NULL },
-	{ "put", n_container_files_put_flags, NULL },
+	{ "set", n_container_files_set_flags, NULL },
+	{ "show", n_container_files_show_flags, NULL },
 	{ NULL, NULL, NULL },
 };
 
@@ -1010,12 +1005,18 @@ static const char *const n_image_apply_recipe_flags[] = {
 	NULL
 };
 
-static const char *const n_image_policy_flags[] = {
+static const char *const n_image_policy_set_flags[] = {
 	"--apply=",
 	"--downgrade=",
 	"--keep=",
 	"--recipe=",
 	NULL
+};
+
+static const struct cli_node n_image_policy_subs[] = {
+	{ "set", n_image_policy_set_flags, NULL },
+	{ "show", NULL, NULL },
+	{ NULL, NULL, NULL },
 };
 
 static const struct cli_node n_image_subs[] = {
@@ -1025,7 +1026,7 @@ static const struct cli_node n_image_subs[] = {
 	{ "ls", NULL, NULL },
 	{ "manifest", NULL, n_image_manifest_subs },
 	{ "materialize", NULL, NULL },
-	{ "policy", n_image_policy_flags, NULL },
+	{ "policy", NULL, n_image_policy_subs },
 	{ "recipe", NULL, n_image_recipe_subs },
 	{ "rm", NULL, NULL },
 	{ "show", NULL, NULL },
@@ -1610,7 +1611,7 @@ static const struct cli_node CLI_TREE[] = {
 	{ "help", NULL, NULL },
 	{ "pager", NULL, n_pager_subs },
 	{ "login", n_login_flags, NULL },
-	{ "logout", n_logout_flags, NULL },
+	{ "logout", NULL, NULL },
 	{ "boot", NULL, n_boot_subs },
 	{ "shutdown", NULL, NULL },
 	{ "reboot", NULL, NULL },

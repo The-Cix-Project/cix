@@ -11,7 +11,7 @@ cixctl [--host=ADDR] [--port=N] [--json] <command> [args...]
 ```
 
 - `--host=`/`--port=`: default `127.0.0.1:80`, or `$CIXCTL_HOST` and `$CIXCTL_PORT` when set (#667), so a workload container whose API is elsewhere can set them once, as agent-1's `/etc/profile` does (ADR-0366). A flag overrides the variable, and a `CIXCTL_PORT` that is not a port from 1 to 65535 is refused rather than replaced by the default.
-- `--json`: print the raw API response instead of the formatted text. It is a global flag and goes before the command (`cixctl --json show running-config`). `console`, `container files get` and `container files put` have no JSON form: a console is an interactive session, `get` returns raw file bytes, and `put` returns `204 No Content`.
+- `--json`: print the raw API response instead of the formatted text. It is a global flag and goes before the command (`cixctl --json show running-config`). `console`, `container files show` and `container files set` have no JSON form: a console is an interactive session, `get` returns raw file bytes, and `put` returns `204 No Content`.
 - Running `cixctl` with no command from a terminal (`isatty(stdin)`) starts an **interactive shell**: one line per command, over one connection. With stdin piped or redirected it prints the usage error instead, so scripts are unaffected. The prompt is the connected daemon's site identity (`GET /system/site`: `instance.site.domain`, or `instance.domain` when no site tier is set, e.g. `lab.uk.home.arpa> `). The prompt ends in `>`, or `#` while logged in (`GET /whoami`, ADR-0164), refreshed after every `login`/`logout`. `exit` and `quit` work inside the shell only; `help` works in both.
 - **`cixctl help`** lists the command groups, short enough to fit a screen. **`cixctl help COMMAND [SUB...]`** prints every entry beginning with those words, so `help container` shows every container command and `help container run` just that one. **`cixctl help all`** prints the whole reference. `cixctl --help` is the group list too. All of them read the one help text (#438).
 - **Exit codes**: `0` success, `1` the API call failed (a non-2xx response, or the daemon could not be reached), `2` a usage error (bad flags, unknown subcommand), detected before any network call.
@@ -19,7 +19,7 @@ cixctl [--host=ADDR] [--port=N] [--json] <command> [args...]
 
 ## Commands generated from the contract
 
-Some command families are generated from [`openapi.yaml`](../api/openapi.yaml) rather than written by hand ([ADR-0422](../adr/0422-a-cli-flag-is-a-field-name-and-a-command-is-the-default-rule.md)): `control-plane-reservation`, `daemon-config`, `kernel-policy`, `ksm`, `management-address`, `mcp`, `modeswitch`, `pkg-build-config`, `process`, `resolv`, `rolling-config`, `time`, `tls-throttle`, `wireless` and `zswap`. More move with each release. Their reference is the contract itself: **`cixctl help FAMILY`** prints every command of a family with its flags and summary, and this guide does not repeat them.
+Some command families are generated from [`openapi.yaml`](../api/openapi.yaml) rather than written by hand ([ADR-0422](../adr/0422-a-cli-flag-is-a-field-name-and-a-command-is-the-default-rule.md)), and more move with each release. A generated family has no row in this guide (`test_clitree` refuses one), because its reference is the contract itself: **`cixctl help FAMILY`** prints every command of a family with its flags and summary, and this guide does not repeat them.
 
 - **A command is its operation's words**: `zswap show`, `zswap set`, `tls-throttle status show`. A path parameter is a positional (`container show NAME`).
 - **A flag is a field name**, with `_` written as `-`: the field `max_pool_percent` is `--max-pool-percent=VALUE`. There is no other spelling, so `zswap set --enable` is now `zswap set --enabled=true`, `mcp on` is `mcp set --enabled=true`, `wireless set --clear` is `wireless set --country=null`, `daemon-config set --enable-https` is `--https-enabled=true`, `management-address set ADDR` is `--address=ADDR`, and `process kill PID` is `process rm PID`.
@@ -295,8 +295,8 @@ Every container operation is a subcommand of `container`. `console NAME` is also
 | `container stats NAME` | Host-side CPU, memory, disk and network usage, including pressure-stall figures (ADR-0074) |
 | `container rootfs changes NAME` | What the container wrote outside its volumes since its image, each path marked staged or not (ADR-0421) |
 | `container console NAME [--console=NAME]` | Attach to a console the container **declares** (#248). `--console=` picks which; the default is the first declared. A container that declares none says so. There is no free-text command ([ADR-0261](../adr/0261-reaching-inside-a-container.md)) |
-| `container files get NAME --path=/some/path [--output=PATH]` | Read one file's bytes out of the container; stdout if `--output=` is omitted |
-| `container files put NAME --path=/some/path --file=LOCAL_PATH [--mode=0644]` | Write one file into an existing container, live and not persisted (ADR-0153) |
+| `container files show NAME --path=/some/path [--output=PATH]` | Read one file's bytes out of the container; stdout if `--output=` is omitted |
+| `container files set NAME --path=/some/path --file=LOCAL_PATH [--mode=0644]` | Write one file into an existing container, live and not persisted (ADR-0153) |
 | `container network attach NAME --network=NETWORK [--ip=A.B.C.D] [--ifname=NAME]` | Attach a network to a running container, live and not persisted (ADR-0156). `--ifname=` names the interface ([ADR-0259](../adr/0259-an-interface-may-be-named.md)) |
 | `container network detach NAME NETWORK` | Detach a live-attached network; a network from creation is refused (409) |
 | `container device attach NAME ID` | Grant one more device to a running container; `ID` is a device id or devicemap name (ADR-0161) |
@@ -433,7 +433,7 @@ See [`networking.md`](networking.md).
 | `image recipe add --name=NAME --file=PATH` | Publish an image recipe (ADR-0123); recipe name equals image name |
 | `image recipe show NAME` / `image recipe rm NAME` / `image recipe ls` | Print / remove / list image recipes |
 | `image apply-recipe NAME [--allow-downgrade]` | Declare the image's manifest from its recipe. Installs too under `apply=converge`; a pin moving backwards is refused unless allowed (ADR-0320). `image materialize` declares and installs, waiting for each |
-| `image policy NAME [--recipe=manual\|follow] [--apply=declare\|converge] [--downgrade=refuse\|allow] [--keep=N]` | Show the image's policy, or set any of its settings (ADR-0320); `--keep` is how many unreferenced versions it keeps, 0-64, default 3 (ADR-0343) |
+| `image policy show NAME`, `image policy set NAME [--recipe=manual\|follow] [--apply=declare\|converge] [--downgrade=refuse\|allow] [--keep=N]` | Show the image's policy, or set any of its settings (ADR-0320); `--keep` is how many unreferenced versions it keeps, 0-64, default 3 (ADR-0343) |
 | `image recipe export NAME` | Print the live manifest as an image recipe, to commit to cix-recipes |
 | `image gc [--dry-run] [--measure]` | Run the retention pass now: each image keeps what references it plus its policy's `keep`, and the rest is deleted off the event loop (ADR-0343). The same pass runs after package jobs and at daemon start. `--dry-run` previews. `--measure` sizes what it finds and can block the daemon for minutes. Refused while a package job runs |
 

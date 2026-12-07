@@ -221,9 +221,12 @@ static const char *const g_flag_exempt[] = {
 	             * all of them would drown every completion */
 	"--help",  /* global the same way (#438): cixctl --help prints the command groups
 	             * before any command is read */
-	"--port=", /* global the same way: the daemon's port, parsed in main() before
-	             * dispatch. daemon-config set --port= used to cover it by
-	             * coincidence, until that family was generated (ADR-0422) */
+	"--host=", /* global the same way: the daemon's address, parsed in main()
+	             * before the command word and nowhere after it. logout's node
+	             * used to offer it, as if `logout --host=` were valid */
+	"--port=", /* global the same way: the daemon's port. daemon-config set --port=
+	             * covered it by coincidence, until that family was generated
+	             * (ADR-0422) */
 	NULL
 };
 
@@ -481,6 +484,96 @@ int main(void)
 			hit = begin != NULL ? strstr(begin, entry) : NULL;
 			if (hit != NULL && hit < finish)
 				fail("'%s' is a generated family and still has a USAGE_TEXT entry", fam);
+		}
+	}
+
+	/*
+	 * 9a (ADR-0422): a generated family has no row in the CLI reference.
+	 * `cixctl help FAMILY` is its reference, generated from the contract;
+	 * a hand row beside it is a second copy that goes stale.
+	 */
+	{
+		size_t ref_len = 0;
+		char *ref = slurp("docs/guides/cli-reference.md", &ref_len);
+		int f;
+
+		if (ref == NULL) {
+			fail("cannot read docs/guides/cli-reference.md");
+		} else {
+			for (f = 0; CLI_GENERATED_FAMILIES[f] != NULL; f++) {
+				char row_space[160], row_tick[160];
+
+				snprintf(row_space, sizeof(row_space), "\n| `%s ",
+				         CLI_GENERATED_FAMILIES[f]);
+				snprintf(row_tick, sizeof(row_tick), "\n| `%s`",
+				         CLI_GENERATED_FAMILIES[f]);
+				if (strstr(ref, row_space) != NULL || strstr(ref, row_tick) != NULL)
+					fail("'%s' is a generated family and still has a row in "
+					     "docs/guides/cli-reference.md",
+					     CLI_GENERATED_FAMILIES[f]);
+			}
+			free(ref);
+		}
+	}
+
+	/*
+	 * 9b (ADR-0422): CLI_OP_PRESENT names a generated command's output by
+	 * op id, by hand. A command with no entry prints raw JSON and a
+	 * misspelled id is never matched, and neither fails anywhere -- so
+	 * the table and the generated families must name the same operations.
+	 */
+	{
+		const char *tbl = strstr(g_src, "CLI_OP_PRESENT[] = {");
+		const char *tend = tbl != NULL ? strstr(tbl, "\n};") : NULL;
+		const char *p;
+		int k;
+
+		if (tbl == NULL || tend == NULL) {
+			fail("cannot find CLI_OP_PRESENT in %s", src_path);
+		} else {
+			for (k = 0; k < CLI_OPS_COUNT; k++) {
+				char first[64], want[160];
+				size_t n = strcspn(CLI_OPS[k].words, " ");
+				const char *hit;
+
+				if (n >= sizeof(first))
+					continue;
+				memcpy(first, CLI_OPS[k].words, n);
+				first[n] = '\0';
+				if (!cli_family_is_generated(first))
+					continue;
+				snprintf(want, sizeof(want), "{ \"%s\",", CLI_OPS[k].op_id);
+				hit = strstr(tbl, want);
+				if (hit == NULL || hit > tend)
+					fail("%s ('%s') is generated and has no CLI_OP_PRESENT entry -- it "
+					     "would print raw JSON",
+					     CLI_OPS[k].op_id, CLI_OPS[k].words);
+			}
+			for (p = strstr(tbl, "\t{ \""); p != NULL && p < tend;
+			     p = strstr(p + 1, "\t{ \"")) {
+				char id[128];
+				size_t n = strcspn(p + 4, "\"");
+				int found = 0;
+
+				if (n >= sizeof(id))
+					continue;
+				memcpy(id, p + 4, n);
+				id[n] = '\0';
+				for (k = 0; k < CLI_OPS_COUNT && !found; k++) {
+					size_t fl = strcspn(CLI_OPS[k].words, " ");
+					char first[64];
+
+					if (strcmp(CLI_OPS[k].op_id, id) != 0 || fl >= sizeof(first))
+						continue;
+					memcpy(first, CLI_OPS[k].words, fl);
+					first[fl] = '\0';
+					found = cli_family_is_generated(first);
+				}
+				if (!found)
+					fail("CLI_OP_PRESENT names %s, which is not an operation of a "
+					     "generated family",
+					     id);
+			}
 		}
 	}
 

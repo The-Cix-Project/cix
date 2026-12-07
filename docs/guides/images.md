@@ -37,8 +37,8 @@ By default `apply-recipe` only declares: no package is installed until `pkg inst
 An image's package versions are written in three places: its recipe in cix-recipes, synced to the box; its live manifest; and what is installed. Each has its own writer, and all three are allowed. The image's **policy** says what happens when they disagree:
 
 ```sh
-cixctl image policy jumpbox                                   # show it
-cixctl image policy jumpbox --recipe=follow --apply=converge  # set some of it
+cixctl image policy show jumpbox                                  # show it
+cixctl image policy set jumpbox --recipe=follow --apply=converge  # set some of it
 ```
 
 | setting | values (default first) | what it decides |
@@ -123,7 +123,7 @@ cixctl image gc --dry-run      # list what would be removed; changes nothing
 cixctl image gc                # remove it
 ```
 
-A version is kept if it is its image's current version, if a container in the registry pins it, or if a stored container definition names it, as its version or as the version a roll would go back to — a stopped container is revived from its definition, so its version must survive. On top of those, each image keeps its newest `keep` unreferenced versions (its policy, default 3; `cixctl image policy NAME --keep=N`). `image gc` is refused while any package job is running. A removed version is set aside and deleted in the background, and removal cannot be undone, so run `--dry-run` first.
+A version is kept if it is its image's current version, if a container in the registry pins it, or if a stored container definition names it, as its version or as the version a roll would go back to — a stopped container is revived from its definition, so its version must survive. On top of those, each image keeps its newest `keep` unreferenced versions (its policy, default 3; `cixctl image policy set NAME --keep=N`). `image gc` is refused while any package job is running. A removed version is set aside and deleted in the background, and removal cannot be undone, so run `--dry-run` first.
 
 `--measure` adds the size of each collectable version. It walks every one of them, and the daemon answers no other request while it does, which can take minutes on a host with many versions; leave it off unless the number is needed.
 
