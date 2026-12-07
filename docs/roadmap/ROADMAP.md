@@ -7340,3 +7340,17 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
 - 773 switched in place at 10:19 UTC on 2026-12-07.
   - A self-diff of the exported config document finds 37 sections, 0 changed.
   - All containers are running, no package version is marked bad, and vpn-1 and vpn-2 have dial tone.
+
+## Part 396: eight command families are generated from the contract (ADR-0422 stage 2, 0.2.57-774)
+
+**What shipped.**
+- `control-plane-reservation`, `kernel-policy`, `ksm`, `mcp`, `modeswitch`, `tls-throttle`, `wireless` and `zswap` run through the generated executor. Their commands, flags, help and completion come from `openapi.yaml`; their hand parsers, usage entries and completion nodes are gone, and their output is the hand formatters' as before.
+- A flag is its field's name (`zswap set --enabled=true`, `mcp set --enabled=true`, `wireless set --country=null`); an old spelling exits 2.
+- `apigen` refuses two operations with the same words. Nine command names moved to the default rule, and the hand `pkg` commands follow them: `pkg source ownership show|set`, `pkg build log ls|show`, `pkg recipe commit show`.
+
+**How it was verified.**
+- Compile probe 911 failed in `test_api_surfaces`, which looked for a textual `CIX_API_<op>` call that the generated executor does not write; it now counts a generated family's operations as CLI calls. Probe 912 passed, `test_cli`'s live per-family cases and `test_clitree`'s check 9 included.
+- 774 switched in place at 11:31 UTC on 2026-12-07.
+  - `zswap show`, `mcp show`, `wireless show` and `tls-throttle status show` answer against the box.
+  - A self-diff of the exported config document finds 37 sections, 0 changed.
+  - All containers are running, no package version is marked bad, and vpn-1 and vpn-2 have dial tone.
