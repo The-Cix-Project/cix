@@ -20289,16 +20289,14 @@ static int create_or_check_container(const char *body, size_t body_len,
 		return 500;
 	}
 	/*
-	 * ADR-0421: what the container's own start will make on the rootfs
-	 * too, every time: the runtime's mount points and each volume's.
-	 * Then the record is complete, after the last write cixd makes.
+	 * ADR-0421: each volume's mount point, which the container's own
+	 * start makes on the rootfs (the runtime's fixed ones are marked by
+	 * rootfsdiff.c itself). Then the record is complete, after the last
+	 * write cixd makes.
 	 */
 	{
 		int v;
 
-#define CIXD_NOTE_MOUNT_POINT_(p) stage_record_note(stage_dir, p);
-		CIX_RUNTIME_MOUNT_POINTS(CIXD_NOTE_MOUNT_POINT_)
-#undef CIXD_NOTE_MOUNT_POINT_
 		for (v = 0; v < spec.volume_count; v++)
 			stage_record_note(stage_dir, spec.volumes[v].mount_path);
 	}
@@ -37766,10 +37764,11 @@ static int rootfs_changes_work(void *arg)
 	char *buf = NULL, **staged = NULL;
 	size_t len = 0, n = 0, cap = 0, i, start = 0;
 	long count;
-	int rc;
+	int rc, recorded = 0;
 
 	stage_record_path(p->rf_rootfs, rec, sizeof(rec));
 	if (persist_read_file(rec, &buf, &len) == 0 && buf != NULL) {
+		recorded = 1;
 		for (i = 0; i <= len; i++) {
 			if (i < len && buf[i] != '\n')
 				continue;
@@ -37801,6 +37800,8 @@ static int rootfs_changes_work(void *arg)
 	jw_str(&w, p->rf_image_version);
 	jw_key(&w, "rootfs");
 	jw_str(&w, p->rf_mode);
+	jw_key(&w, "staged_recorded");
+	jw_bool(&w, recorded);
 	jw_key(&w, "changes");
 	jw_arr_open(&w);
 	count = rootfsdiff_write_json(&w, p->rf_rootfs, p->rf_image_rootfs,

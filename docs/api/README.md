@@ -2377,6 +2377,7 @@ The read answers what the container's rootfs holds that the image version it was
   "container": "web-1",
   "image_version": "3f9c…",
   "rootfs": "persistent",
+  "staged_recorded": true,
   "count": 2,
   "changes": [
     {"path": "/etc/nginx/nginx.conf", "change": "added", "type": "file", "staged": true},
@@ -2388,6 +2389,7 @@ The read answers what the container's rootfs holds that the image version it was
 - `change` is `added`, `changed` or `removed`; `type` is what is at the path now (`file`, `dir`, `symlink`, `other`), or what was there for `removed`. Entries are in tree order, each directory's entries sorted by name. An added directory is listed with everything under it; a removed one once.
 - A file counts as changed when its size, mode, owner or bytes differ, a directory only by mode or owner, a symlink by its target or owner. A snapshot's untouched files are the image's own inodes with the image's ctime, so they are settled without a read; any other file of equal size (one written in place, or every file of a rootfs that is a copy because its image version is not a subvolume) is compared byte for byte.
 - `staged: true` marks a path cixd wrote itself at the container's last create — a `files[]` entry, a rendered configuration, an LDAP account, `cix-init`, a baseline device node — which it writes again at every start whatever the setting. So the paths an `"ephemeral"` start would really lose are the `staged: false` ones. Also staged: the directories every start creates to mount over (`/proc`, `/sys`, `/run`, `/tmp`, `/dev` and its `pts` and `shm`, `CIX_RUNTIME_MOUNT_POINTS`), each volume's mount point, and any added directory with a staged path beneath it, which staging created as a parent. What is mounted on them, and every volume, is never part of the rootfs and never listed.
+- **`staged_recorded: false` means the files cixd writes are not marked yet.** The record of what a create staged began with 0.2.57-769, and an in-place upgrade keeps containers running, so a container that has not started since has none. Its fixed paths are still marked; its staged files (`files[]`, `cix-init`, the resolver and name-service files) read as `staged: false` until its next start writes the record. Read it again after that start before deciding what it needs.
 - It walks both trees, unbounded, so it runs in a helper child and the request waits for it ([ADR-0342](../adr/0342-a-log-read-never-walks-the-store-on-the-event-loop.md)'s park). `503` with `Retry-After` when reports are busy; `409` when the container has no rootfs to compare (never created, or waiting for its image) or the image version it was seeded from has left this host; `404` for no such container. Owner-only containers ([ADR-0412](../adr/0412-an-owner-only-deployment-changes-only-from-an-owners-session.md)) answer only an owner's session.
 - `cixctl container rootfs changes NAME` prints one line per path (`+` added, `~` changed, `-` removed, `(staged)`); `cixctl container run --rootfs=ephemeral|persistent` sets the field.
 

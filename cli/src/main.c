@@ -7684,6 +7684,13 @@ static void fmt_container_rootfs_changes(const struct json_value *v)
 	printf("%s: %zu change(s) from image version %s, %zu staged by cixd, rootfs=%s\n",
 	       container != NULL ? container : "?", n, version != NULL ? version : "?", staged,
 	       mode != NULL ? mode : "?");
+	{
+		const struct json_value *rec = json_object_get(v, "staged_recorded");
+
+		if (rec != NULL && rec->type == JSON_BOOL && !rec->u.boolean)
+			printf("  (no staging record until its next start: the files cixd writes there "
+			       "are not marked yet)\n");
+	}
 	for (i = 0; i < n; i++) {
 		const struct json_value *e = changes->u.array.items[i];
 		const char *change = json_as_string(json_object_get(e, "change"));

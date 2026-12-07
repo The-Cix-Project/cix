@@ -22804,7 +22804,7 @@ components:
           description: Real (not effective/saved/filesystem) gid.
     ContainerRootfsChanges:
       type: object
-      required: [container, image_version, rootfs, count, changes]
+      required: [container, image_version, rootfs, staged_recorded, count, changes]
       properties:
         container:
           type: string
@@ -22815,6 +22815,16 @@ components:
           type: string
           enum: [ephemeral, persistent]
           description: The container's effective mode (ADR-0421).
+        staged_recorded:
+          type: boolean
+          description: >-
+            Whether cixd has a record of what it staged at this
+            container's last create. The record began with 0.2.57-769,
+            and an in-place upgrade keeps containers running, so one that
+            has not started since has none: then only the fixed paths
+            (device nodes, mount points) are marked `staged`, and the
+            files cixd writes at every start read as `staged: false`.
+            Its next start writes the record.
         count:
           type: integer
           description: How many entries `changes` holds.

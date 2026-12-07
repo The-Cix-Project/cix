@@ -50,15 +50,22 @@ struct rd_ctx {
 };
 
 /*
- * What container_dev_stage_baseline() makes at every start, host-side
- * and so outside cixd's staging record: the baseline nodes, and the
- * /dev/ptmx link it makes beside them.
+ * What every start makes outside cixd's staging record, the same for
+ * every container: container_dev_stage_baseline()'s nodes and the
+ * /dev/ptmx link it makes beside them, host-side.
  */
-static const char *const g_baseline_dev_paths[] = {
+static const char *const g_fixed_paths[] = {
 #define ROOTFSDIFF_DEV_(name, maj, min) "/dev/" name,
 	CIX_BASELINE_DEVICES(ROOTFSDIFF_DEV_)
 #undef ROOTFSDIFF_DEV_
 	"/dev/ptmx",
+	/* And the directories mountns_pivot() makes to mount over. Fixed,
+	 * so they need no record, and a container that has not started
+	 * since its record began still has them marked (measured on dns-1,
+	 * the first 0.2.57-769 read). */
+#define ROOTFSDIFF_MP_(p) p,
+	CIX_RUNTIME_MOUNT_POINTS(ROOTFSDIFF_MP_)
+#undef ROOTFSDIFF_MP_
 };
 
 static int cmp_name(const void *a, const void *b)
@@ -147,13 +154,13 @@ static int is_beneath(const char *below, const char *dir)
  */
 static int is_staged(const struct rd_ctx *c, const char *path, mode_t mode)
 {
-	size_t i, nbase = sizeof(g_baseline_dev_paths) / sizeof(g_baseline_dev_paths[0]);
+	size_t i, nbase = sizeof(g_fixed_paths) / sizeof(g_fixed_paths[0]);
 
 	if (c->nstaged > 0 &&
 	    bsearch(&path, c->staged, c->nstaged, sizeof(*c->staged), cmp_name) != NULL)
 		return 1;
 	for (i = 0; i < nbase; i++)
-		if (strcmp(path, g_baseline_dev_paths[i]) == 0)
+		if (strcmp(path, g_fixed_paths[i]) == 0)
 			return 1;
 	if (!S_ISDIR(mode))
 		return 0;
@@ -161,7 +168,7 @@ static int is_staged(const struct rd_ctx *c, const char *path, mode_t mode)
 		if (is_beneath(c->staged[i], path))
 			return 1;
 	for (i = 0; i < nbase; i++)
-		if (is_beneath(g_baseline_dev_paths[i], path))
+		if (is_beneath(g_fixed_paths[i], path))
 			return 1;
 	return 0;
 }

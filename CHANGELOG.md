@@ -6,7 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
-### A container may declare an ephemeral rootfs, and says what it has written (ADR-0421 release A)
+### The rootfs changes read says when it has no staging record (ADR-0421, 0.2.57-770)
+
+- **What changed:** the answer carries `staged_recorded`. The record of what a create staged began with 0.2.57-769, and the in-place switch kept every container running, so none had one: read on the site box, dns-1's dnsmasq files, `nsswitch.conf`, `cix-init` and CA bundle all read as its own writes. Now that state is named, in the answer and in cixctl's summary, and a container's next start writes the record. The runtime's fixed mount points are marked by the walk itself, so they are right with or without one.
+
+### A container may declare an ephemeral rootfs, and says what it has written (ADR-0421 release A, 0.2.57-769)
 
 - **What changed:** a container definition takes `rootfs: "ephemeral" | "persistent"`. Ephemeral starts every time from a new snapshot of its image version, through `rootfs_needs_reseed()`, the decision that already re-seeded on an image change; persistent keeps the rootfs as before and is still the default. Every container read returns the effective value; a re-apply that changes only `rootfs` stores it and restarts nothing.
 - **And a read of what a container has written:** `GET /v1/containers/{name}/rootfs/changes` (`cixctl container rootfs changes NAME`, an MCP tool) compares the rootfs with the image version it was seeded from, in a helper child (`PARK_ROOTFS`, `rootfsdiff.c`), and marks each path cixd itself staged at the last create, recorded beside the rootfs as `<rootfs>.staged`. The unstaged paths are what an ephemeral start would lose.

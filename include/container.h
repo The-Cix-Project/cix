@@ -300,9 +300,9 @@ struct device_spec {
 
 /*
  * ADR-0421: the directories mountns_pivot() creates on a container's
- * rootfs at every start, to mount over. cixd notes them as staged, so
- * GET /v1/containers/{name}/rootfs/changes does not report them as the
- * container's own writes. test_rootfsdiff reads src/mountns.c and
+ * rootfs at every start, to mount over. daemon/src/rootfsdiff.c marks
+ * them staged, so GET /v1/containers/{name}/rootfs/changes does not
+ * report them as the container's own writes. test_rootfsdiff reads src/mountns.c and
  * fails when a mkdir("/...") there is missing from this list, or this
  * list names one it does not make.
  */

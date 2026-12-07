@@ -359,6 +359,15 @@ static int expect_changes(const struct cix_client *c, const char *name, const ch
 		        s != NULL ? s : "(none)");
 		ok = 0;
 	}
+	{
+		const struct json_value *rec = json_object_get(r.json, "staged_recorded");
+
+		if (rec == NULL || rec->type != JSON_BOOL || !rec->u.boolean) {
+			fprintf(stderr, "FAIL: %s changes say no staging record after a create\n",
+			        name);
+			ok = 0;
+		}
+	}
 	changes = json_object_get(r.json, "changes");
 	if (changes == NULL || changes->type != JSON_ARRAY ||
 	    json_num_field(r.json, "count") != (long)changes->u.array.count) {
