@@ -2462,6 +2462,28 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 66 build tar
 - **#689 live:** 687 ran its first drain at 11:02:26 (`image gc: set aside 3 version(s)`). At 11:10 `cixctl process ls` showed no cixd child but procfuse and the watchdog. A look logs nothing when it finds the drops settled or still pending, so that absence alone cannot tell a working check from one that never ran. Nor does the gap between staging and switching prove it: 9 s at 687 → 688, but 5 s at 686 → 687, on the old code, so a short gap shows only that no check was pending then. What holds the change is `test_blocking_waits` and the code. A `deleted subvolumes were still being freed after 7200 s` line would show the looks ran for two hours without holding anything, and that drops are not settling on .95.
 - **#690 shown live at the next switch.** It acts in the process that *writes* the handover, and 686 wrote this one, so the kernel log again took 2,180 lines at 11:02:26. At the 687 → 688 switch (12:22:12, 687 writing), the kernel log has no line at all from two seconds before to five seconds after.
 
+## Part 393: a container may declare an ephemeral rootfs, and says what it has written (ADR-0421 release A, 0.2.57-769 to -770)
+
+**What shipped.**
+- **0.2.57-769:**
+  - A container definition takes `rootfs: "ephemeral" | "persistent"`, read live from the stored body. Ephemeral begins every start from a new snapshot of its image version, through `rootfs_needs_reseed()`. `persistent` stays the default until release B.
+  - `GET /v1/containers/{name}/rootfs/changes` (`cixctl container rootfs changes NAME`, an MCP tool) compares the rootfs with the image version it was seeded from, in a helper child (`PARK_ROOTFS`, `rootfsdiff.c`). It marks as staged what every start makes again: what the last create staged (`<rootfs>.staged`), the baseline devices, and each volume's mount point.
+  - A file counts as changed by mode, owner or size, or else by its bytes; the snapshot's own inode with its own ctime is settled without a read.
+- **0.2.57-770:** the answer carries `staged_recorded`. The walk marks the runtime's fixed mount points (`CIX_RUNTIME_MOUNT_POINTS`, gated against `src/mountns.c`) itself.
+
+**How it was verified.**
+- **Compile probes:**
+  - 904 failed. A rootfs seeded by copy, because the fixture's image version is not a subvolume, read every image file as changed under a ctime-only rule. The test also started a container before its stop had finished.
+  - 905 failed: a kept `/etc/hosts` that cixd wrote read as the container's.
+  - 906 passed (769), and 907 passed (770).
+- **The gates:**
+  - `test_rootfsdiff` (new): hard-linked trees, a copy with the same bytes, a same-size rewrite, staged parents, and the mount-point list held to `mountns.c`.
+  - `test_container_files`: both modes across a stop and start, and no unstaged entry but the test's own write.
+- **Live on the site box:**
+  - 769 switched in place at 02:09 UTC on 2026-12-07, and 770 at 02:55.
+  - No package version is marked bad, the config self-diff showed 0 changed, and vpn-1 and vpn-2 kept running with dial tone.
+  - The first read, on dns-1 under 769, is what 770 fixes. No container had started since the record began, so cixd's own files read as dns-1's writes. Under 770 the same read names that state.
+
 ## Part 392: config apply runs each section's operation, and a family is one name in the API and the CLI (ADR-0419, ADR-0418, 0.2.57-767 to -768)
 
 **What shipped.**
