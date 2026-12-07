@@ -152,21 +152,21 @@ The dashboard's **Services > DHCP** page has the same tabs (Servers, Relays, Ran
 The host clock is synced by the daemon itself over SNTP, hourly and on demand ([ADR-0110](../adr/0110-ntp-host-clock-sync.md)). It tries registered NTP server containers first, then the configured upstream addresses.
 
 ```sh
-cixctl ntp config set --server=192.168.15.1 --server=162.159.200.1   # up to 3, tried in order
-cixctl ntp config show
+cixctl ntp set --upstream=192.0.2.123,198.51.100.123   # up to 3, tried in order
+cixctl ntp show
 cixctl ntp sync       # start one attempt now
-cixctl ntp status     # outcome of the most recent attempt
+cixctl ntp status show  # outcome of the most recent attempt
 ```
 
-`ntp config set` with no flags clears the upstream list; the host then relies on registered servers alone. `ntp sync` is refused when there is nothing to sync from, and while an attempt is already in flight.
+`ntp set --upstream=` clears the upstream list; the host then relies on registered servers alone. `ntp sync` is refused when there is nothing to sync from, and while an attempt is already in flight.
 
 To serve time to containers and the LAN, run `ntp-1`/`ntp-2` (chrony, from the `chrony` image); their deployments register them. `register` is for an NTP container whose definition does not:
 
 ```sh
 cixctl deployment apply ntp-1
-cixctl ntp server register --container=ntp-3
+cixctl ntp server add --container=ntp-3
 cixctl ntp server ls
-cixctl ntp server unregister ntp-1
+cixctl ntp server rm ntp-1
 ```
 
 Registration is bookkeeping only: the container's address is looked up fresh at every sync, and nothing is written into it. The shipped `ntp-*` deployments carry chrony's own configuration as a staged file and grant it `CAP_SYS_TIME` with `cap_add`.
@@ -181,9 +181,9 @@ The `syslog-*` deployments register themselves; `register` is for a container wh
 
 ```sh
 cixctl deployment apply syslog-1
-cixctl syslog target register --container=syslog-3
+cixctl syslog target add --container=syslog-3
 cixctl syslog target ls
-cixctl syslog target unregister syslog-1
+cixctl syslog target rm syslog-1
 ```
 
 Forwarding is in addition to the log store, never instead of it, and a failed send is dropped — UDP syslog has no delivery guarantee. Only container-sourced lines are forwarded. Full contract: [Syslog forward targets](../api/README.md#syslog-forward-targets-adr-0127).

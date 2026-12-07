@@ -92,3 +92,7 @@ Moving them found two rule gaps, both fixed in `apigen`:
 ## Implementation note (2026-12-07, stage 2 second batch)
 
 0.2.57-775 moves `daemon-config`, `management-address`, `pkg-build-config`, `process`, `resolv`, `rolling-config` and `time`. Auditing the candidates found one more rule gap: the default rule gives a POST a verb only on a collection or an item, so a POST on a singleton path is named by the path alone (`swap`, `routes`, `iso`, `pki ca`). Where the final word is an action (`reboot`, `sync`) that is right; where it is a noun, the family's own name would run the POST. `swap` and `routes` stay hand-written until the rule tells the two apart (#790).
+
+## Implementation note (2026-12-07, stage 2 third batch)
+
+0.2.57-776 tightens the gates before more families move: `test_clitree` refuses a generated family's row in the CLI reference (9a) and holds `CLI_OP_PRESENT` to the generated operations both ways (9b). 0.2.57-777 moves `ntp` and `syslog`. Reading their help found that apigen held a summary in 256 bytes and cut 37 of them, in `cixctl help` and in every MCP tool description; a summary is now refused when too long, never cut.

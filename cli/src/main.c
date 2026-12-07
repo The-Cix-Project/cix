@@ -629,22 +629,6 @@ static const char USAGE_TEXT[] =
 	        "               to actually take effect. --keep-on-failure (ADR-0175) leaves a\n"
 	        "               failed build container registered/mounted for real debugging\n"
 	        "               instead of tearing it down\n"
-	        "  ntp config [show]  -- upstream NTP server address list used to sync the\n"
-	        "               host clock\n"
-	        "  ntp config set [--server=A.B.C.D ...]  -- replace it; no flags clears it\n"
-	        "  ntp status  -- most recent sync attempt's outcome/source/time\n"
-	        "  ntp sync  -- trigger a sync attempt now (default: hourly automatic)\n"
-	        "  ntp server register --container=NAME  -- registers a running container as an\n"
-	        "               available internal NTP time source (mirrors dns/ldap server)\n"
-	        "  ntp server ls\n"
-	        "  ntp server unregister CONTAINER\n"
-	        "  syslog target register --container=NAME  -- forwards every container-\n"
-	        "               sourced log line to this running container (e.g. syslog-1/\n"
-	        "               syslog-2 running sysklogd) as a real RFC 3164 UDP syslog\n"
-	        "               datagram, alongside (never instead of) the consolidated log\n"
-	        "               store 'logs' below already reads from (ADR-0127)\n"
-	        "  syslog target ls\n"
-	        "  syslog target unregister CONTAINER\n"
 	        "  logs [--source=kernel|cixd|audit|container] [--level=...] [--container=NAME]\n"
 	        "               [--regex=PATTERN] [--tail=N] [--since=UNIXTS]\n"
 	        "               -- the consolidated log (kernel dmesg + cixd's own\n"
@@ -3894,8 +3878,6 @@ static int cmd_kmodscan(const struct cix_client *c, int json_mode, int argc, cha
 	return emit(&r, json_mode, fmt_kmodscan);
 }
 
-#define CLI_RESOLV_MAX_NAMESERVERS 3 /* mirrors daemon/include/resolv.h's own RESOLV_MAX_NAMESERVERS -- not shared via a header since this CLI never links daemon internals, only talks REST */
-
 static void fmt_resolv(const struct json_value *v)
 {
 	const struct json_value *arr = json_object_get(v, "nameservers");
@@ -3909,14 +3891,10 @@ static void fmt_resolv(const struct json_value *v)
 		printf("nameserver %s\n", json_as_string(arr->u.array.items[i]));
 }
 
-/* cixctl ntp config show/set, ntp status, ntp server register/ls/
- * unregister, and the separate cixctl time show/set -- task
- * #751-755, mirroring resolv's own upstream-list shape (config) plus
- * dns/ldap server's own registration shape (server), kept as two
- * genuinely different resources exactly like the daemon's own REST
- * surface does (GET/PUT /v1/system/ntp vs POST/GET/DELETE /v1/ntp/
- * servers vs GET/PUT /v1/system/time). */
-#define CLI_NTP_MAX_UPSTREAM 3 /* mirrors daemon/include/ntp.h's own NTP_MAX_UPSTREAM */
+/* The output of the ntp family (generated, ADR-0422): GET/PUT
+ * /v1/system/ntp, the sync status, and the registered servers under
+ * /v1/ntp/servers, task #751-755. The host clock itself is the separate
+ * time family. */
 
 static void fmt_ntp_config(const struct json_value *v)
 {
@@ -3929,77 +3907,6 @@ static void fmt_ntp_config(const struct json_value *v)
 	}
 	for (i = 0; i < arr->u.array.count; i++)
 		printf("server %s\n", json_as_string(arr->u.array.items[i]));
-}
-
-static int cmd_ntp_config_show(const struct cix_client *c, int json_mode)
-{
-	struct cix_response r;
-
-	if (cix_client_request(c, CIX_API_getSystemNtp_METHOD, CIX_API_getSystemNtp, NULL, &r) != 0) {
-		fprintf(stderr, "cixctl: could not reach daemon\n");
-		return 1;
-	}
-	return emit(&r, json_mode, fmt_ntp_config);
-}
-
-static int cmd_ntp_config_set(const struct cix_client *c, int json_mode, int argc, char **argv)
-{
-	const char *upstream[CLI_NTP_MAX_UPSTREAM];
-	int count = 0;
-	int i;
-	struct json_writer w;
-	struct cix_response r;
-
-	for (i = 0; i < argc; i++) {
-		if (strncmp(argv[i], "--server=", 9) == 0) {
-			if (count >= CLI_NTP_MAX_UPSTREAM) {
-				fprintf(stderr, "cixctl: too many --server= flags (max %d)\n",
-				        CLI_NTP_MAX_UPSTREAM);
-				return 2;
-			}
-			upstream[count++] = argv[i] + 9;
-		} else {
-			fprintf(stderr, "cixctl: unknown ntp config set option '%s'\n", argv[i]);
-			return 2;
-		}
-	}
-
-	jw_init(&w);
-	jw_obj_open(&w);
-	jw_key(&w, "upstream");
-	jw_arr_open(&w);
-	for (i = 0; i < count; i++)
-		jw_str(&w, upstream[i]);
-	jw_arr_close(&w);
-	jw_obj_close(&w);
-	w.buf[w.len] = '\0';
-
-	if (cix_client_request(c, CIX_API_putSystemNtp_METHOD, CIX_API_putSystemNtp, w.buf, &r) != 0) {
-		jw_free(&w);
-		fprintf(stderr, "cixctl: could not reach daemon\n");
-		return 1;
-	}
-	jw_free(&w);
-	return emit(&r, json_mode, fmt_ntp_config);
-}
-
-static int cmd_ntp_config(const struct cix_client *c, int json_mode, int argc, char **argv)
-{
-	const char *sub;
-
-	if (argc < 1)
-		return cmd_ntp_config_show(c, json_mode);
-
-	sub = argv[0];
-	if (strcmp(sub, "show") == 0)
-		return cmd_ntp_config_show(c, json_mode);
-	if (strcmp(sub, "set") == 0)
-		return cmd_ntp_config_set(c, json_mode, argc - 1, argv + 1);
-
-	fprintf(stderr,
-	        "usage: cixctl ntp config [show]\n"
-	        "       cixctl ntp config set [--server=A.B.C.D ...]\n");
-	return 2;
 }
 
 static void fmt_ntp_status(const struct json_value *v)
@@ -4016,42 +3923,11 @@ static void fmt_ntp_status(const struct json_value *v)
 	printf("\n");
 }
 
-static int cmd_ntp_status(const struct cix_client *c, int json_mode)
+/* POST /system/ntp/sync answers 202 with no body (ADR-0110). */
+static void fmt_ntp_sync(const struct json_value *v)
 {
-	struct cix_response r;
-
-	if (cix_client_request(c, CIX_API_getSystemNtpStatus_METHOD, CIX_API_getSystemNtpStatus, NULL, &r) != 0) {
-		fprintf(stderr, "cixctl: could not reach daemon\n");
-		return 1;
-	}
-	return emit(&r, json_mode, fmt_ntp_status);
-}
-
-/* Triggers one sync attempt on demand rather than waiting for the
- * next hourly automatic fire -- 202 on success, no body; check
- * `ntp status` afterward for the outcome. */
-static int cmd_ntp_sync(const struct cix_client *c, int json_mode)
-{
-	struct cix_response r;
-
-	if (cix_client_request(c, CIX_API_postSystemNtpSync_METHOD, CIX_API_postSystemNtpSync, NULL, &r) != 0) {
-		fprintf(stderr, "cixctl: could not reach daemon\n");
-		return 1;
-	}
-	if (r.status != 202) {
-		const char *msg = json_str_field(r.json, "error");
-
-		fprintf(stderr, "cixctl: %s (HTTP %d)\n", msg != NULL ? msg : "sync failed to start",
-		        r.status);
-		cix_response_free(&r);
-		return 1;
-	}
-	if (!json_mode)
-		printf("sync started\n");
-	else
-		print_raw_json(r.json);
-	cix_response_free(&r);
-	return 0;
+	(void)v;
+	printf("sync started\n");
 }
 
 static void fmt_ntp_server_line(const struct json_value *v)
@@ -4072,124 +3948,6 @@ static void fmt_ntp_server_list(const struct json_value *v)
 		fmt_ntp_server_line(servers->u.array.items[i]);
 }
 
-static int cmd_ntp_server_register(const struct cix_client *c, int json_mode, int argc, char **argv)
-{
-	const char *container = NULL;
-	int i;
-	struct json_writer w;
-	struct cix_response r;
-
-	for (i = 0; i < argc; i++) {
-		if (strncmp(argv[i], "--container=", 12) == 0)
-			container = argv[i] + 12;
-		else {
-			fprintf(stderr, "cixctl: unknown ntp server register option '%s'\n", argv[i]);
-			return 2;
-		}
-	}
-	if (container == NULL) {
-		fprintf(stderr, "usage: cixctl ntp server register --container=NAME\n");
-		return 2;
-	}
-
-	jw_init(&w);
-	jw_obj_open(&w);
-	jw_key(&w, "container");
-	jw_str(&w, container);
-	jw_obj_close(&w);
-	w.buf[w.len] = '\0';
-
-	if (cix_client_request(c, CIX_API_createNtpServer_METHOD, CIX_API_createNtpServer, w.buf, &r) != 0) {
-		jw_free(&w);
-		fprintf(stderr, "cixctl: could not reach daemon\n");
-		return 1;
-	}
-	jw_free(&w);
-	return emit(&r, json_mode, fmt_ntp_server_line);
-}
-
-static int cmd_ntp_server_ls(const struct cix_client *c, int json_mode)
-{
-	struct cix_response r;
-
-	if (cix_client_request(c, CIX_API_listNtpServers_METHOD, CIX_API_listNtpServers, NULL, &r) != 0) {
-		fprintf(stderr, "cixctl: could not reach daemon\n");
-		return 1;
-	}
-	return emit(&r, json_mode, fmt_ntp_server_list);
-}
-
-static int cmd_ntp_server_unregister(const struct cix_client *c, int json_mode, int argc,
-                                      char **argv)
-{
-	struct cix_response r;
-	char path[256];
-
-	if (argc < 1) {
-		fprintf(stderr, "cixctl: ntp server unregister requires a container name\n");
-		return 2;
-	}
-	snprintf(path, sizeof(path), CIX_API_deleteNtpServer, argv[0]);
-	if (cix_client_request(c, "DELETE", path, NULL, &r) != 0) {
-		fprintf(stderr, "cixctl: could not reach daemon\n");
-		return 1;
-	}
-	return emit(&r, json_mode, fmt_removed);
-}
-
-static int cmd_ntp_server(const struct cix_client *c, int json_mode, int argc, char **argv)
-{
-	const char *sub;
-
-	if (argc < 1) {
-		fprintf(stderr,
-		        "usage: cixctl ntp server register --container=NAME\n"
-		        "       cixctl ntp server ls\n"
-		        "       cixctl ntp server unregister CONTAINER\n");
-		return 2;
-	}
-	sub = argv[0];
-	if (strcmp(sub, "register") == 0)
-		return cmd_ntp_server_register(c, json_mode, argc - 1, argv + 1);
-	if (strcmp(sub, "ls") == 0)
-		return cmd_ntp_server_ls(c, json_mode);
-	if (strcmp(sub, "unregister") == 0)
-		return cmd_ntp_server_unregister(c, json_mode, argc - 1, argv + 1);
-
-	fprintf(stderr, "cixctl: unknown ntp server subcommand '%s'\n", sub);
-	return 2;
-}
-
-static int cmd_ntp(const struct cix_client *c, int json_mode, int argc, char **argv)
-{
-	const char *sub;
-
-	if (argc < 1) {
-		fprintf(stderr,
-		        "usage: cixctl ntp config [show]\n"
-		        "       cixctl ntp config set [--server=A.B.C.D ...]\n"
-		        "       cixctl ntp status\n"
-		        "       cixctl ntp sync  -- trigger a sync attempt now, don't wait for the\n"
-		        "               next hourly automatic one\n"
-		        "       cixctl ntp server register --container=NAME\n"
-		        "       cixctl ntp server ls\n"
-		        "       cixctl ntp server unregister CONTAINER\n");
-		return 2;
-	}
-	sub = argv[0];
-	if (strcmp(sub, "config") == 0)
-		return cmd_ntp_config(c, json_mode, argc - 1, argv + 1);
-	if (strcmp(sub, "status") == 0)
-		return cmd_ntp_status(c, json_mode);
-	if (strcmp(sub, "sync") == 0)
-		return cmd_ntp_sync(c, json_mode);
-	if (strcmp(sub, "server") == 0)
-		return cmd_ntp_server(c, json_mode, argc - 1, argv + 1);
-
-	fprintf(stderr, "cixctl: unknown ntp subcommand '%s'\n", sub);
-	return 2;
-}
-
 static void fmt_syslog_target_line(const struct json_value *v)
 {
 	const char *container = json_str_field(v, "container");
@@ -4206,118 +3964,6 @@ static void fmt_syslog_target_list(const struct json_value *v)
 		return;
 	for (i = 0; i < targets->u.array.count; i++)
 		fmt_syslog_target_line(targets->u.array.items[i]);
-}
-
-static int cmd_syslog_target_register(const struct cix_client *c, int json_mode, int argc, char **argv)
-{
-	const char *container = NULL;
-	int i;
-	struct json_writer w;
-	struct cix_response r;
-
-	for (i = 0; i < argc; i++) {
-		if (strncmp(argv[i], "--container=", 12) == 0)
-			container = argv[i] + 12;
-		else {
-			fprintf(stderr, "cixctl: unknown syslog target register option '%s'\n", argv[i]);
-			return 2;
-		}
-	}
-	if (container == NULL) {
-		fprintf(stderr, "usage: cixctl syslog target register --container=NAME\n");
-		return 2;
-	}
-
-	jw_init(&w);
-	jw_obj_open(&w);
-	jw_key(&w, "container");
-	jw_str(&w, container);
-	jw_obj_close(&w);
-	w.buf[w.len] = '\0';
-
-	if (cix_client_request(c, CIX_API_createSyslogTarget_METHOD, CIX_API_createSyslogTarget, w.buf, &r) != 0) {
-		jw_free(&w);
-		fprintf(stderr, "cixctl: could not reach daemon\n");
-		return 1;
-	}
-	jw_free(&w);
-	return emit(&r, json_mode, fmt_syslog_target_line);
-}
-
-static int cmd_syslog_target_ls(const struct cix_client *c, int json_mode)
-{
-	struct cix_response r;
-
-	if (cix_client_request(c, CIX_API_listSyslogTargets_METHOD, CIX_API_listSyslogTargets, NULL, &r) != 0) {
-		fprintf(stderr, "cixctl: could not reach daemon\n");
-		return 1;
-	}
-	return emit(&r, json_mode, fmt_syslog_target_list);
-}
-
-static int cmd_syslog_target_unregister(const struct cix_client *c, int json_mode, int argc,
-                                         char **argv)
-{
-	struct cix_response r;
-	char path[256];
-
-	if (argc < 1) {
-		fprintf(stderr, "cixctl: syslog target unregister requires a container name\n");
-		return 2;
-	}
-	snprintf(path, sizeof(path), CIX_API_deleteSyslogTarget, argv[0]);
-	if (cix_client_request(c, "DELETE", path, NULL, &r) != 0) {
-		fprintf(stderr, "cixctl: could not reach daemon\n");
-		return 1;
-	}
-	return emit(&r, json_mode, fmt_removed);
-}
-
-static int cmd_syslog_target(const struct cix_client *c, int json_mode, int argc, char **argv)
-{
-	const char *sub;
-
-	if (argc < 1) {
-		fprintf(stderr,
-		        "usage: cixctl syslog target register --container=NAME\n"
-		        "       cixctl syslog target ls\n"
-		        "       cixctl syslog target unregister CONTAINER\n");
-		return 2;
-	}
-	sub = argv[0];
-	if (strcmp(sub, "register") == 0)
-		return cmd_syslog_target_register(c, json_mode, argc - 1, argv + 1);
-	if (strcmp(sub, "ls") == 0)
-		return cmd_syslog_target_ls(c, json_mode);
-	if (strcmp(sub, "unregister") == 0)
-		return cmd_syslog_target_unregister(c, json_mode, argc - 1, argv + 1);
-
-	fprintf(stderr, "cixctl: unknown syslog target subcommand '%s'\n", sub);
-	return 2;
-}
-
-static int cmd_syslog(const struct cix_client *c, int json_mode, int argc, char **argv)
-{
-	const char *sub;
-
-	if (argc < 1) {
-		fprintf(stderr,
-		        "usage: cixctl syslog target register --container=NAME  -- forward every\n"
-		        "               container-sourced log line to this running container as a real\n"
-		        "               RFC 3164 UDP syslog datagram (e.g. syslog-1/syslog-2 running\n"
-		        "               sysklogd), alongside (never instead of) the consolidated log\n"
-		        "               store every other 'cixctl logs' call already reads from\n"
-		        "               (ADR-0127)\n"
-		        "       cixctl syslog target ls\n"
-		        "       cixctl syslog target unregister CONTAINER\n");
-		return 2;
-	}
-	sub = argv[0];
-	if (strcmp(sub, "target") == 0)
-		return cmd_syslog_target(c, json_mode, argc - 1, argv + 1);
-
-	fprintf(stderr, "cixctl: unknown syslog subcommand '%s'\n", sub);
-	return 2;
 }
 
 static void fmt_time(const struct json_value *v)
@@ -19949,6 +19595,16 @@ static const struct cli_op_present {
 	{ "putSystemRollingConfig", fmt_rolling_config, NULL },
 	{ "getSystemTime", fmt_time, NULL },
 	{ "putSystemTime", fmt_time, NULL },
+	{ "getSystemNtp", fmt_ntp_config, NULL },
+	{ "putSystemNtp", fmt_ntp_config, NULL },
+	{ "getSystemNtpStatus", fmt_ntp_status, NULL },
+	{ "postSystemNtpSync", fmt_ntp_sync, NULL },
+	{ "listNtpServers", fmt_ntp_server_list, NULL },
+	{ "createNtpServer", fmt_ntp_server_line, NULL },
+	{ "deleteNtpServer", fmt_removed, NULL },
+	{ "listSyslogTargets", fmt_syslog_target_list, NULL },
+	{ "createSyslogTarget", fmt_syslog_target_line, NULL },
+	{ "deleteSyslogTarget", fmt_removed, NULL },
 };
 
 /*
@@ -20110,10 +19766,6 @@ static int dispatch_command(const struct cix_client *client, int json_mode, cons
 	}
 	if (strcmp(cmd, "trust-anchors") == 0)
 		return cmd_trust_anchors(client, json_mode, argc, argv);
-	if (strcmp(cmd, "ntp") == 0)
-		return cmd_ntp(client, json_mode, argc, argv);
-	if (strcmp(cmd, "syslog") == 0)
-		return cmd_syslog(client, json_mode, argc, argv);
 	/*
 	 * All container operations are under the `container` namespace (issue
 	 * #74) -- ls/run/start/stop/pause/unpause/rm/inspect/stats/console/

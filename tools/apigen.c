@@ -53,6 +53,10 @@
 #define APIGEN_MAX_COMP_PARAMS 128
 #define APIGEN_MAX_PERMS 64
 #define APIGEN_PERM_MAX 48
+/* ADR-0368: an operation's summary, its MCP tool description and CLI help.
+ * The longest in the contract was 2679 bytes (2026-12-07); a longer one is
+ * refused, never cut (a 256-byte buffer cut 37 of them mid-word). */
+#define APIGEN_SUMMARY_MAX 4096
 #define APIGEN_MAX_COMP_SCHEMAS 512
 #define APIGEN_MAX_REQUIRED 24
 #define APIGEN_MAX_ARRAY_PROPS 8
@@ -104,8 +108,8 @@ struct api_op {
 	/* ADR-0368: x-cix-mcp, "tool" or "none"; "" until read, and a build
 	 * failure if it is still "" once the spec has been read. */
 	char mcp[8];
-	/* The operation's `summary`, one line: an MCP tool's description. */
-	char summary[256];
+	/* The operation's `summary`: an MCP tool's description, and CLI help. */
+	char summary[APIGEN_SUMMARY_MAX];
 	int rest_param;
 	/* ADR-0317 (#539): the one permission this operation requires,
 	 * from x-cix-permission; "" until read, and a build failure if
@@ -4355,8 +4359,16 @@ int main(int argc, char **argv)
 				size_t have = strlen(s);
 				char text[512];
 
+				if (strlen(line + ind) >= sizeof(text))
+					die_at(spec, lineno, "a summary line longer than %zu bytes",
+					       sizeof(text) - 1);
 				snprintf(text, sizeof(text), "%s", line + ind);
 				strip_eol(text);
+				if (have + 1 + strlen(text) >= sizeof(g_ops[0].summary))
+					die_at(spec, lineno,
+					       "%s's summary is longer than %d bytes -- shorten it; a "
+					       "summary is never cut",
+					       g_ops[g_summary_op].op_id, APIGEN_SUMMARY_MAX - 1);
 				snprintf(s + have, sizeof(g_ops[0].summary) - have, "%s%s", have > 0 ? " " : "",
 				         text);
 				continue;
@@ -4493,6 +4505,11 @@ int main(int argc, char **argv)
 
 				/* ADR-0368: an MCP tool's description. A summary is one
 				 * line in this contract, sometimes quoted. */
+				if (strlen(value_of(line)) >= sizeof(v))
+					die_at(spec, lineno,
+					       "a summary longer than %zu bytes -- shorten it; a summary is "
+					       "never cut",
+					       sizeof(v) - 1);
 				snprintf(v, sizeof(v), "%s", value_of(line));
 				strip_eol(v);
 				n = strlen(v);

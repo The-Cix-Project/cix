@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### ntp and syslog are generated from the contract (ADR-0422 stage 2, 0.2.57-777)
+
+- **Two more families move whole:** `ntp show|set --upstream=`, `ntp status show`, `ntp sync`, `ntp server ls|add|rm`, and `syslog target ls|add|rm`. Their hand parsers, usage entries, completion nodes and cli-reference rows go. The old spellings (`ntp config set --server=`, `ntp status`, `ntp server register|unregister`, `syslog target register|unregister`) exit 2. Up to three upstream addresses: the daemon refuses a fourth (`NTP_MAX_UPSTREAM`) and the contract says so (`maxItems: 3`), so cixctl's two copies of daemon limits (`CLI_NTP_MAX_UPSTREAM`, `CLI_RESOLV_MAX_NAMESERVERS`) are removed.
+- **apigen no longer cuts summaries.** A summary is an MCP tool's description and a generated command's help, and it was held in 256 bytes: 37 of them were cut mid-word, in every MCP client and in `cixctl help`. The buffer is 4096 bytes (the longest summary is 2679), and apigen refuses a longer one instead of cutting it.
+
 ### The CLI gates hold the generated families whole (ADR-0422 stage 2, 0.2.57-776)
 
 - **`test_clitree` check 9 grows two halves.** 9a fails when a generated family still has a row in `docs/guides/cli-reference.md`, which CLAUDE.md said check 9 covered and it did not. 9b holds `CLI_OP_PRESENT`, the hand table naming each generated command's formatter by op id, to the generated operations both ways: before it, a missing entry printed raw JSON and a misspelled id matched nothing, silently.

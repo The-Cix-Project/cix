@@ -667,54 +667,6 @@ static const struct cli_node n_kmod_family_subs[] = {
 	{ NULL, NULL, NULL },
 };
 
-static const char *const n_ntp_config_set_flags[] = {
-	"--server=",
-	NULL
-};
-
-static const struct cli_node n_ntp_config_subs[] = {
-	{ "set", n_ntp_config_set_flags, NULL },
-	{ "show", NULL, NULL },
-	{ NULL, NULL, NULL },
-};
-
-static const char *const n_ntp_server_register_flags[] = {
-	"--container=",
-	NULL
-};
-
-static const struct cli_node n_ntp_server_subs[] = {
-	{ "ls", NULL, NULL },
-	{ "register", n_ntp_server_register_flags, NULL },
-	{ "unregister", NULL, NULL },
-	{ NULL, NULL, NULL },
-};
-
-static const struct cli_node n_ntp_subs[] = {
-	{ "config", NULL, n_ntp_config_subs },
-	{ "server", NULL, n_ntp_server_subs },
-	{ "status", NULL, NULL },
-	{ "sync", NULL, NULL },
-	{ NULL, NULL, NULL },
-};
-
-static const char *const n_syslog_target_register_flags[] = {
-	"--container=",
-	NULL
-};
-
-static const struct cli_node n_syslog_target_subs[] = {
-	{ "ls", NULL, NULL },
-	{ "register", n_syslog_target_register_flags, NULL },
-	{ "unregister", NULL, NULL },
-	{ NULL, NULL, NULL },
-};
-
-static const struct cli_node n_syslog_subs[] = {
-	{ "target", NULL, n_syslog_target_subs },
-	{ NULL, NULL, NULL },
-};
-
 static const char *const n_deployment_apply_flags[] = {
 	"--secret=",
 	NULL
@@ -1645,8 +1597,6 @@ static const struct cli_node CLI_TREE[] = {
 	{ "trust-anchors", NULL, n_trust_anchors_subs },
 	{ "sysctl", NULL, n_sysctl_subs },
 	{ "kmod", NULL, n_kmod_family_subs },
-	{ "ntp", NULL, n_ntp_subs },
-	{ "syslog", NULL, n_syslog_subs },
 	{ "container", NULL, n_container_subs },
 	{ "deployment", NULL, n_deployment_subs },
 	{ "network", NULL, n_network_subs },

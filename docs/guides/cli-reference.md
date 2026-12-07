@@ -249,12 +249,6 @@ Runbooks: [`kernel-build-and-ab-updates.md`](kernel-build-and-ab-updates.md) and
 | `swap [status]` | Whether the host swap file is enabled (ADR-0069) and which disk it is on |
 | `swap enable --size-mb=N [--disk=NAME]` | Create and activate a swap file; `--disk=` puts it on a disk carrying the `swap` role (#28) |
 | `swap disable` | Deactivate and remove it |
-| `ntp config [show]` | Upstream NTP servers used to set the host clock |
-| `ntp config set [--server=A.B.C.D ...]` | Replace them (up to 3); no flags clears them |
-| `ntp status` | Outcome, source and time of the most recent sync |
-| `ntp sync` | Sync now |
-| `ntp server register --container=NAME` / `ntp server ls` / `ntp server unregister CONTAINER` | Register a running container as an internal NTP source |
-| `syslog target register --container=NAME` / `syslog target ls` / `syslog target unregister CONTAINER` | Forward every container log line to a running container as an RFC 3164 UDP datagram, in addition to the log store (ADR-0127) |
 
 ## Storage
 
