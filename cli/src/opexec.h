@@ -30,6 +30,9 @@
 
 #include "json.h"
 
+/* main.c's, the one query-value encoder. */
+static void url_encode_query_value(const char *in, char *out, size_t out_size);
+
 /* A value read from a file or stdin is bounded, so a wrong path names
  * itself instead of filling memory. 16 MiB is above any recipe or
  * deployment the corpus holds. */
@@ -41,28 +44,98 @@ struct opexec_request {
 	char *body;       /* JSON, or NULL for no body; free() it */
 };
 
+/*
+ * One command's synopsis -- its words, positionals and flags -- as an
+ * indented entry wrapped at 78 columns, then its summary. `lead` is
+ * what the first line begins with ("  " in help, "usage: cixctl " in
+ * an error).
+ */
+static void opexec_synopsis(FILE *out, const struct cli_op *op, const char *lead)
+{
+	char tok[160];
+	int col, i;
+
+	col = fprintf(out, "%s%s", lead, op->words);
+	for (i = 0; i < op->n_params + op->n_flags; i++) {
+		size_t t = 0;
+
+		if (i < op->n_params) {
+			const char *s = op->params[i].name;
+
+			for (; *s != '\0' && t + 1 < sizeof(tok); s++)
+				tok[t++] = (char)toupper((unsigned char)*s);
+			tok[t] = '\0';
+		} else {
+			const struct cli_op_flag *f = &op->flags[i - op->n_params];
+			const char *val = f->secret                          ? "@PATH|-"
+			                  : f->enum_list[0] != '\0'          ? f->enum_list
+			                  : f->type == 'b'                   ? "true|false"
+			                                                     : "VALUE";
+			const char *n;
+
+			t += (size_t)snprintf(tok, sizeof(tok), "%s--", f->required ? "" : "[");
+			for (n = f->name; *n != '\0' && t + 1 < sizeof(tok); n++)
+				tok[t++] = *n == '_' ? '-' : *n;
+			tok[t] = '\0';
+			snprintf(tok + t, sizeof(tok) - t, "=%s%s%s", val, f->nullable ? "|null" : "",
+			         f->required ? "" : "]");
+		}
+		if (col + 1 + (int)strlen(tok) > 78)
+			col = fprintf(out, "\n      ") - 1;
+		col += fprintf(out, " %s", tok);
+	}
+	fprintf(out, "\n");
+	/* The summary, word-wrapped under the synopsis. */
+	if (op->summary != NULL && op->summary[0] != '\0') {
+		const char *p = op->summary;
+
+		col = fprintf(out, "     ");
+		while (*p != '\0') {
+			const char *e = strchr(p, ' ');
+			int n = e != NULL ? (int)(e - p) : (int)strlen(p);
+
+			if (col > 5 && col + 1 + n > 78)
+				col = fprintf(out, "\n     ") - 1;
+			col += fprintf(out, " %.*s", n, p);
+			p += n;
+			while (*p == ' ')
+				p++;
+		}
+		fputc('\n', out);
+	}
+}
+
 static void opexec_usage(const struct cli_op *op)
 {
-	int i;
+	opexec_synopsis(stderr, op, "usage: cixctl ");
+}
 
-	fprintf(stderr, "usage: cixctl %s", op->words);
-	for (i = 0; i < op->n_params; i++) {
-		const char *s = op->params[i].name;
+/*
+ * Help for the generated commands whose words begin with `words`
+ * (all of them when nwords is 0). Returns how many were printed.
+ */
+static int opexec_help(FILE *out, char **words, int nwords)
+{
+	int i, n = 0;
 
-		fputc(' ', stderr);
-		for (; *s != '\0'; s++)
-			fputc(toupper((unsigned char)*s), stderr);
+	for (i = 0; i < CLI_OPS_COUNT; i++) {
+		const char *p = CLI_OPS[i].words;
+		int w, match = 1;
+
+		for (w = 0; w < nwords && match; w++) {
+			size_t len = strlen(words[w]);
+
+			match = strncmp(p, words[w], len) == 0 && (p[len] == ' ' || p[len] == '\0');
+			p += len;
+			while (*p == ' ')
+				p++;
+		}
+		if (!match)
+			continue;
+		opexec_synopsis(out, &CLI_OPS[i], "  ");
+		n++;
 	}
-	for (i = 0; i < op->n_flags; i++) {
-		const struct cli_op_flag *f = &op->flags[i];
-		const char *n;
-
-		fprintf(stderr, " %s--", f->required ? "" : "[");
-		for (n = f->name; *n != '\0'; n++)
-			fputc(*n == '_' ? '-' : *n, stderr);
-		fprintf(stderr, "=%s%s", f->secret ? "@PATH|-" : "VALUE", f->required ? "" : "]");
-	}
-	fputc('\n', stderr);
+	return n;
 }
 
 /* The flag `--spelled` names, or NULL. */

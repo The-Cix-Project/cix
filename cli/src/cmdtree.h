@@ -223,49 +223,6 @@ static const struct cli_node n_pkg_build_config_subs[] = {
 	{ NULL, NULL, NULL },
 };
 
-static const char *const n_tls_throttle_set_flags[] = {
-	"--block-seconds=",
-	"--disabled",
-	"--enabled",
-	"--log-interval-seconds=",
-	"--threshold=",
-	"--window-seconds=",
-	NULL
-};
-
-static const struct cli_node n_tls_throttle_subs[] = {
-	{ "set", n_tls_throttle_set_flags, NULL },
-	{ "show", NULL, NULL },
-	{ "status", NULL, NULL },
-	{ NULL, NULL, NULL },
-};
-
-static const char *const n_control_plane_reservation_flags[] = {
-	"--cpu-percent=",
-	"--disabled",
-	"--enabled",
-	"--memory-bytes=",
-	NULL
-};
-
-static const struct cli_node n_control_plane_reservation_subs[] = {
-	{ "set", NULL, NULL },
-	{ "show", NULL, NULL },
-	{ NULL, NULL, NULL },
-};
-
-static const char *const n_kernel_policy_flags[] = {
-	"--channel=",
-	NULL
-};
-
-static const struct cli_node n_kernel_policy_subs[] = {
-	{ "refresh", NULL, NULL },
-	{ "set", NULL, NULL },
-	{ "show", NULL, NULL },
-	{ NULL, NULL, NULL },
-};
-
 static const char *const n_esp_flags[] = {
 	"--default=",
 	"--timeout=",
@@ -575,40 +532,6 @@ static const struct cli_node n_dhcp_subs[] = {
 	{ NULL, NULL, NULL },
 };
 
-static const char *const n_zswap_flags[] = {
-	"--compressor=",
-	"--disable",
-	"--enable",
-	"--max-pool-percent=",
-	NULL
-};
-
-static const struct cli_node n_zswap_subs[] = {
-	{ "set", NULL, NULL },
-	{ "show", NULL, NULL },
-	{ NULL, NULL, NULL },
-};
-
-static const char *const n_wireless_flags[] = {
-	"--clear",
-	"--country=",
-	NULL
-};
-
-static const struct cli_node n_wireless_subs[] = {
-	{ "set", NULL, NULL },
-	{ "show", NULL, NULL },
-	{ NULL, NULL, NULL },
-};
-
-/* ADR-0368 */
-static const struct cli_node n_mcp_subs[] = {
-	{ "off", NULL, NULL },
-	{ "on", NULL, NULL },
-	{ "show", NULL, NULL },
-	{ NULL, NULL, NULL },
-};
-
 static const struct cli_node n_pager_subs[] = {
 	{ "off", NULL, NULL },
 	{ "on", NULL, NULL },
@@ -785,17 +708,6 @@ static const char *const n_kmod_policy_set_flags[] = {
 
 static const struct cli_node n_kmod_policy_subs[] = {
 	{ "set", n_kmod_policy_set_flags, NULL },
-	{ "show", NULL, NULL },
-	{ NULL, NULL, NULL },
-};
-
-static const char *const n_modeswitch_policy_set_flags[] = {
-	"--mode=",
-	NULL
-};
-
-static const struct cli_node n_modeswitch_policy_subs[] = {
-	{ "set", n_modeswitch_policy_set_flags, NULL },
 	{ "show", NULL, NULL },
 	{ NULL, NULL, NULL },
 };
@@ -1497,10 +1409,15 @@ static const char *const n_pkg_build_log_flags[] = {
 	NULL
 };
 
-static const char *const n_pkg_build_logs_flags[] = {
-	"--file=",
+static const char *const n_pkg_build_log_show_flags[] = {
 	"--last",
 	NULL
+};
+
+static const struct cli_node n_pkg_build_log_subs[] = {
+	{ "ls", NULL, NULL },
+	{ "show", n_pkg_build_log_show_flags, NULL },
+	{ NULL, NULL, NULL },
 };
 
 static const struct cli_node n_pkg_buildenv_subs[] = {
@@ -1530,8 +1447,7 @@ static const struct cli_node n_pkg_cache_subs[] = {
 };
 
 static const struct cli_node n_pkg_build_subs[] = {
-	{ "log", n_pkg_build_log_flags, NULL },
-	{ "logs", n_pkg_build_logs_flags, NULL },
+	{ "log", n_pkg_build_log_flags, n_pkg_build_log_subs },
 	{ NULL, NULL, NULL },
 };
 
@@ -1655,9 +1571,14 @@ static const struct cli_node n_pkg_trusted_origins_subs[] = {
 	{ NULL, NULL, NULL },
 };
 
+static const struct cli_node n_pkg_recipe_commit_subs[] = {
+	{ "show", NULL, NULL },
+	{ NULL, NULL, NULL },
+};
+
 static const struct cli_node n_pkg_recipe_subs[] = {
 	{ "add", n_pkg_recipe_add_flags, NULL },
-	{ "commit", n_pkg_recipe_commit_flags, NULL },
+	{ "commit", n_pkg_recipe_commit_flags, n_pkg_recipe_commit_subs },
 	{ "revise", n_pkg_recipe_revise_flags, NULL },
 	{ "rm", n_pkg_recipe_rm_flags, NULL },
 	{ "show", n_pkg_recipe_show_flags, NULL },
@@ -1677,16 +1598,22 @@ static const char *const n_pkg_source_set_flags[] = {
 	NULL
 };
 
-static const char *const n_pkg_source_own_flags[] = {
+static const char *const n_pkg_source_ownership_set_flags[] = {
 	"--clear",
 	NULL
+};
+
+static const struct cli_node n_pkg_source_ownership_subs[] = {
+	{ "set", n_pkg_source_ownership_set_flags, NULL },
+	{ "show", NULL, NULL },
+	{ NULL, NULL, NULL },
 };
 
 static const struct cli_node n_pkg_source_subs[] = {
 	{ "add", n_pkg_source_set_flags, NULL },
 	{ "catalogue", NULL, NULL },
 	{ "ls", NULL, NULL },
-	{ "own", n_pkg_source_own_flags, NULL },
+	{ "ownership", NULL, n_pkg_source_ownership_subs },
 	{ "policy", n_pkg_source_policy_flags, n_pkg_source_policy_subs },
 	{ "rm", NULL, NULL },
 	{ "set", n_pkg_source_set_flags, NULL },
@@ -1756,20 +1683,6 @@ static const struct cli_node n_config_subs[] = {
 };
 
 
-static const char *const n_ksm_flags[] = {
-	"--disable",
-	"--enable",
-	"--pages-to-scan=",
-	"--sleep-millisecs=",
-	NULL
-};
-
-static const struct cli_node n_ksm_subs[] = {
-	{ "set", NULL, NULL },
-	{ "show", NULL, NULL },
-	{ NULL, NULL, NULL },
-};
-
 /* The top-level commands, in dispatcher order. */
 static const struct cli_node CLI_TREE[] = {
 	{ "health", NULL, NULL },
@@ -1788,9 +1701,6 @@ static const struct cli_node CLI_TREE[] = {
 	{ "management-address", NULL, n_management_address_subs },
 	{ "rolling-config", NULL, n_rolling_config_subs },
 	{ "pkg-build-config", NULL, n_pkg_build_config_subs },
-	{ "tls-throttle", NULL, n_tls_throttle_subs },
-	{ "control-plane-reservation", n_control_plane_reservation_flags, n_control_plane_reservation_subs },
-	{ "kernel-policy", n_kernel_policy_flags, n_kernel_policy_subs },
 	{ "esp", n_esp_flags, n_esp_subs },
 	{ "stalls", NULL, NULL },
 	{ "events", n_events_flags, n_events_subs },
@@ -1802,10 +1712,6 @@ static const struct cli_node CLI_TREE[] = {
 	{ "storage", NULL, n_storage_subs },
 	{ "logs", n_logs_flags, n_logs_subs },
 	{ "dhcp", n_dhcp_flags, n_dhcp_subs },
-	{ "ksm", n_ksm_flags, n_ksm_subs },
-	{ "zswap", n_zswap_flags, n_zswap_subs },
-	{ "wireless", n_wireless_flags, n_wireless_subs },
-	{ "mcp", NULL, n_mcp_subs },
 	{ "swap", NULL, n_swap_subs },
 	{ "host-stats", NULL, NULL },
 	{ "server-health", NULL, n_server_health_subs },
@@ -1823,7 +1729,6 @@ static const struct cli_node CLI_TREE[] = {
 	{ "trust-anchors", NULL, n_trust_anchors_subs },
 	{ "sysctl", NULL, n_sysctl_subs },
 	{ "kmod", NULL, n_kmod_family_subs },
-	{ "modeswitch-policy", NULL, n_modeswitch_policy_subs },
 	{ "ntp", NULL, n_ntp_subs },
 	{ "syslog", NULL, n_syslog_subs },
 	{ "time", NULL, n_time_subs },

@@ -17,6 +17,16 @@ cixctl [--host=ADDR] [--port=N] [--json] <command> [args...]
 - **Exit codes**: `0` success, `1` the API call failed (a non-2xx response, or the daemon could not be reached), `2` a usage error (bad flags, unknown subcommand), detected before any network call.
 - **Authentication ([ADR-0144](../adr/0144-host-authentication-and-real-ldap.md))**: once gating is active (see [Host authentication](../api/README.md#host-authentication-adr-0144)), every command needs a session holding the permission its operation declares, reads included ([#541](https://git.home.arpa/itdlabs/cix/issues/541)). Run `login` once; later invocations on the same machine authenticate with the saved token until `logout` or the session's idle timeout. Only `login`, `logout`, `health` and the prompt's own `whoami` check need none. A command the session lacks the permission for fails with the permission it needs named in the message.
 
+## Commands generated from the contract
+
+Some command families are generated from [`openapi.yaml`](../api/openapi.yaml) rather than written by hand ([ADR-0422](../adr/0422-a-cli-flag-is-a-field-name-and-a-command-is-the-default-rule.md)): `control-plane-reservation`, `kernel-policy`, `ksm`, `mcp`, `modeswitch`, `tls-throttle`, `wireless` and `zswap`. More move with each release. Their reference is the contract itself: **`cixctl help FAMILY`** prints every command of a family with its flags and summary, and this guide does not repeat them.
+
+- **A command is its operation's words**: `zswap show`, `zswap set`, `tls-throttle status show`. A path parameter is a positional (`container show NAME`).
+- **A flag is a field name**, with `_` written as `-`: the field `max_pool_percent` is `--max-pool-percent=VALUE`. There is no other spelling, so `zswap set --enable` is now `zswap set --enabled=true`, `mcp on` is `mcp set --enabled=true`, and `wireless set --clear` is `wireless set --country=null`.
+- **A value is written by its type**: a string or number as it is, a boolean as `true` or `false`, `null` where the field takes null, an array as a comma list (or as JSON, `[...]`), and an object as JSON.
+- **`@PATH` reads a value from a file, and `-` from stdin.** A secret takes only these two, never a literal on the command line.
+- **An old spelling is not kept**: it fails as an unknown command or flag (exit 2), and `cixctl help` shows what exists.
+
 ## Completion
 
 Completion reaches the end of a command, not just the first word:
@@ -59,7 +69,7 @@ Since 0.2.57-768 a family of commands is one word, the way the API's paths are o
 | `storage partition-table`, `add-partition`, `grow-partition`, `rm-partition` | `storage partition table`, `add`, `grow`, `rm` |
 | `storage format-status`, `storage data-dir` | `storage format status`, `storage data dir` |
 | `storage logs migrate-status`, `storage rebuildable migrate-status` | `storage logs migrate status`, `storage rebuildable migrate status` |
-| `pkg build-log`, `pkg build-logs` | `pkg build log`, `pkg build logs` |
+| `pkg build-log`, `pkg build-logs` | `pkg build log`, `pkg build log ls` / `show` |
 | `pkg cache-config`, `cache-status`, `cache-clear` | `pkg cache config`, `status`, `clear` |
 | `pkg source-catalogue`, `pkg source-policy` | `pkg source catalogue`, `pkg source policy` |
 
@@ -140,7 +150,6 @@ Nine sections are replaced whole, the ones a single setter owns: site, daemon, r
 | `hostauth permission vocabulary` | Every permission the API declares |
 | `hostauth permission set GROUP PERMISSION...` | Replace what GROUP grants. A word outside the vocabulary is refused, naming it; a change that would leave nobody holding `identity:write` is refused with 409 |
 | `hostauth permission rm GROUP` | GROUP grants nothing, under the same refusal |
-| `mcp show` / `mcp on` / `mcp off` | Whether cixd serves its API to MCP clients as tools at `POST /v1/mcp` ([ADR-0368](../adr/0368-cixd-serves-the-api-as-mcp-tools.md)); off until turned on. Connecting an agent is [`mcp.md`](mcp.md) |
 | `app-password ls` / `app-password add NAME` / `app-password rm NAME` | Your own app passwords: the machine credential a script sends as HTTP Basic (`USER:PASSWORD`) on each request, with your permissions. `add` prints the secret on stdout, once; the daemon keeps only a hash. Needs a login session -- an app password cannot manage app passwords |
 
 ## Boot, updates and the control plane
@@ -161,9 +170,6 @@ Nine sections are replaced whole, the ones a single setter owns: site, daemon, r
 | `esp rm-entry NAME` | Remove one stale loader entry. The last entry for the running slot cannot be removed |
 | `boot console show` | The boot console parameters, and the options line each loader entry carries (#24) |
 | `boot console set [--console=NAME ...] [--extra="..."]` | Set them. `--console` is repeatable and ordered (`--console=tty0 --console=ttyS0,115200n8`). Rewrites the loader entries; takes effect at the next boot. Everything from `root=` onward is left alone |
-| `kernel-policy show` | Which kernel line this box tracks, where that channel is, and whether the running kernel is behind (#65) |
-| `kernel-policy set --channel=pinned\|longterm\|stable\|mainline` | Set the channel (kernel.org's own names). `pinned`, the default, proposes no version; the pin stays in the kernel recipe |
-| `kernel-policy refresh` | Re-read kernel.org's `releases.json`. Asynchronous |
 | `kmod build [--version=VERSION] [--symbol=CONFIG_FOO ...] [--upgrade] [--wait] [--keep-on-failure]` | A `pkg hostbuild kernel` with extra `=m` module symbols merged into the kernel config (ADR-0159). Takes effect after a reboot onto the new kernel |
 | `iso build [--disk=DEV] [--ip=A.B.C.D] [--prefix=N] [--gateway=A.B.C.D] [--interface=IFNAME] [--wait]` | Assemble an installer ISO on the host from the latest `cix` and `kernel` hostbuild artifacts and the `iso-builder` image ([ADR-0064](../adr/0064-rest-driven-iso-assembly.md), [ADR-0358](../adr/0358-the-installer-iso-is-built-from-the-iso-builder-image.md)). Every flag is optional; with none, the installer asks for everything at install time |
 | `iso status` | State, `iso_path` and error of the most recent ISO build |
@@ -194,11 +200,6 @@ Runbooks: [`kernel-build-and-ab-updates.md`](kernel-build-and-ab-updates.md) and
 | `management-address show` | The one off-box address `cixd` answers on, whether it is bound, and the network derived from it ([ADR-0287](../adr/0287-the-management-address-is-the-single-truth.md)) |
 | `management-address set A.B.C.D` | Set the off-box address; the network follows from it. Live and persistent. Point later commands at the new address with `--host=` |
 | `management-address reset` | Unbind the off-box address. `127.0.0.1` stays bound |
-| `tls-throttle show` | Per-source throttling of repeated failed HTTPS handshakes (ADR-0134) |
-| `tls-throttle set [--enabled \| --disabled] [--threshold=N] [--window-seconds=N] [--block-seconds=N] [--log-interval-seconds=N]` | Change only the fields given. `threshold` failures within `window-seconds` block a source on the HTTPS listener for `block-seconds` (plain HTTP stays open to it, ADR-0137); loopback is never throttled. `log-interval-seconds` limits how often one source's failures are logged; `0` logs every one |
-| `tls-throttle status` | Every source currently tracked (in memory, not persisted) |
-| `control-plane-reservation show` | CPU and memory held back for the daemon, the host totals, and the ceiling applied to the `cix-workload` cgroup that every container and build runs under (#86) |
-| `control-plane-reservation set [--enabled \| --disabled] [--cpu-percent=N] [--memory-bytes=N]` | Change it; applied to the live cgroup immediately. `cpu_percent` is 1-50 |
 | `rolling-config show` | The rolling-restart jitter window (`jitter_window_seconds`) used by `container run --follow-rolling` (ADR-0124), and the rollback window (`rollback_window_seconds`, ADR-0323) |
 | `rolling-config set [--jitter-window-seconds=N] [--rollback-window-seconds=N]` | Jitter 0-3600 (`0` restarts immediately on every rolling reconcile); rollback window 10-3600, how long a rolled container has to be ready before it goes back to the version it ran. Either alone is fine |
 | `pkg-build-config show` | How many package jobs may run at once (`max_concurrent_jobs`, default 10), and the memory and CPU budget all builds share (#85): `memory_max`, the most a recipe's declared `resources { memory }` may raise it to (`memory_max_ceiling`, #558), and what the build parent has right now (`memory_max_effective`) |
@@ -259,13 +260,8 @@ Runbooks: [`kernel-build-and-ab-updates.md`](kernel-build-and-ab-updates.md) and
 | `kmod config rm NAME` | Clear both fields; the module's loaded state is untouched |
 | `kmod policy [show]` | The policy every module load asks: autoload, blacklist, allowlist (ADR-0348) |
 | `kmod policy set [--autoload=off\|coldplug\|hotplug\|both] [--blacklist=NAME,...] [--allowlist=NAME,...]` | Replace each field given; an empty list clears it. Blacklisting never unloads |
-| `modeswitch-policy [show]` / `modeswitch-policy set --mode=auto\|off` | Whether a multi-mode USB device (a dongle posing as a disk) is switched by itself as it is plugged in and at start (`auto`, the default) or only by `device modeswitch ID` (`off`) (ADR-0398) |
 | `kmod scan [show]` | The last sweep's report; `--json` lists every alias |
 | `kmod scan run` | Sweep the devices present now, wait for it, and print its report |
-| `ksm show` | Kernel samepage merging (#50) |
-| `ksm set [--enable \| --disable] [--pages-to-scan=N] [--sleep-millisecs=N]` | Configure the scanner. Nothing merges until a container opts in with `container run --ksm` |
-| `zswap show` | The compressed swap cache (#51): configured intent, what the kernel reports, and the available compressors. A disagreement between the first two means the setting did not take |
-| `zswap set [--enable \| --disable] [--max-pool-percent=N] [--compressor=NAME]` | Configure it |
 | `swap [status]` | Whether the host swap file is enabled (ADR-0069) and which disk it is on |
 | `swap enable --size-mb=N [--disk=NAME]` | Create and activate a swap file; `--disk=` puts it on a disk carrying the `swap` role (#28) |
 | `swap disable` | Deactivate and remove it |
@@ -526,7 +522,7 @@ See [`networking.md`](networking.md).
 | `pkg rebuilds` | Image rebuilds queued but not started. Publishing a recipe queues one for every image tracking that package `rolling` (#236) |
 | `pkg verify` | Installed packages that are recorded but **not actually in their image**, and packages whose headers include files that do not resolve (#281, #289). Reports only; checks every file of every package |
 | `pkg build log [--name=NAME [--image=IMAGE]]` | Follow a running build's output live; exits when the build ends. 404 when nothing is building. `--name` is required when several builds run (#245); a host build is found by `--name` alone |
-| `pkg build logs [--last \| --file=NAME]` | The complete retained output of recent builds (#57). No arguments lists them with sizes; `--last` prints the newest; `--file=` prints one |
+| `pkg build log ls`, `pkg build log show FILE \| --last` | The complete retained output of recent builds (#57). `ls` lists them with sizes; `show` prints one, or the newest with `--last` |
 | `pkg buildenv [ls]` / `pkg buildenv rm NAME` | Composed build environments held on this host, and reclaim one now ([ADR-0221](../adr/0221-build-environments-are-reclaimed-by-last-use.md)) |
 | `pkg recipes` | Every published recipe version |
 | `pkg recipe add --name=NAME --file=PATH [--source=NAME]` | Publish a recipe version on this host. A published `(name, version)` is never overwritten. The file is a CPDL `build.cbs`; shell recipes do not exist (#569). `--source=` names the recipe source a new package belongs to; with one source it is implied, and an owned package stays with its owner (ADR-0324) |
@@ -538,8 +534,8 @@ See [`networking.md`](networking.md).
 | `pkg source add NAME --url=URL --kind=gitea\|github\|gitlab [--ref=REF] [--token=TOKEN] [--write=on\|off] [--trust-keys=on\|off]` | Add a source. `--write=on` lets this host commit the recipes it writes there (gitea only); `--trust-keys=on` lets the signing keys it carries vouch for packages |
 | `pkg source set NAME [...same flags] [--clear-token] [--catalogue-key=PUBFILE \| --clear-catalogue-key]` | Change only the flags given. A catalogue key makes every sync of the source verify its signed index (`recipes/INDEX`) and refuse a tree it does not vouch for (ADR-0324 step C); `ls` shows the source as signed. How often sources sync is a schedule (`pkg.sync`, ADR-0257) |
 | `pkg source rm NAME` | Remove a source; recipes already published stay |
-| `pkg source own [ITEM SOURCE \| ITEM --clear]` | With no arguments, what is held because two sources offer it, and the choices made. With an item (`package:NAME`, `image:NAME`, `deployment:NAME`) and a source, choose where it comes from |
-| `pkg sync [--wait] [--refetch=NAME@VERSION]` | Fetch every source and merge each one's recipes (additive; an existing version is never overwritten, and one offered again with different content is refused as divergent -- unless it differs only in comments or carries an approval this host lacks, which refreshes it with no rebuild). A name two sources offer is held until `pkg source own` chooses (ADR-0324). `--refetch=` lets this one sync replace exactly one already-seen version (#59) |
+| `pkg source ownership show`, `pkg source ownership set ITEM SOURCE \| ITEM --clear` | `show` lists what is held because two sources offer it, and the choices made. `set` takes an item (`package:NAME`, `image:NAME`, `deployment:NAME`) and a source, choose where it comes from |
+| `pkg sync [--wait] [--refetch=NAME@VERSION]` | Fetch every source and merge each one's recipes (additive; an existing version is never overwritten, and one offered again with different content is refused as divergent -- unless it differs only in comments or carries an approval this host lacks, which refreshes it with no rebuild). A name two sources offer is held until `pkg source ownership set` chooses (ADR-0324). `--refetch=` lets this one sync replace exactly one already-seen version (#59) |
 | `pkg sync-status` | The latest sync's outcome, per source, and the `writeback` line: artifact approvals going back to git (ADR-0324) |
 | `pkg policy ls` | Per-package version policy (#64); unlisted packages use `highest` |
 | `pkg policy set NAME --policy=highest\|newest\|pinned [--version=V]` | `newest` takes the most recently published recipe; `pinned` holds a version that `update-all` and `follow_rolling` cannot move |

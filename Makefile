@@ -606,7 +606,7 @@ $(BUILD)/test_daemon: test/test_daemon.c test/test_image_fixture.c test/test_dri
 $(BUILD)/daemon_child: test/daemon_child.c | $(BUILD)
 	$(CC) $(CFLAGS) $< -o $@
 
-$(BUILD)/cixctl: cli/src/main.c cli/src/opexec.h client/src/console.c client/src/shellwords.c $(CLIENT_SRCS) $(BUILD)/generated/cix_api.h $(BUILD)/generated/cli_ops.h $(BUILD)/version.h | $(BUILD)
+$(BUILD)/cixctl: cli/src/main.c cli/src/opexec.h cli/src/genfamilies.h cli/src/cmdtree.h client/src/console.c client/src/shellwords.c $(CLIENT_SRCS) $(BUILD)/generated/cix_api.h $(BUILD)/generated/cli_ops.h $(BUILD)/version.h | $(BUILD)
 	$(CC) $(CLIENT_CFLAGS) -I$(BUILD) cli/src/main.c client/src/console.c client/src/shellwords.c $(CLIENT_SRCS) -o $@
 
 $(BUILD)/test_cli: test/test_cli.c test/test_image_fixture.c test/test_drift.c $(CLIENT_SRCS) | $(BUILD)
@@ -1104,7 +1104,7 @@ $(BUILD)/test_srcresolve: test/test_srcresolve.c daemon/src/srcresolve.c daemon/
 $(BUILD)/test_elfcheck: test/test_elfcheck.c daemon/src/elfcheck.c $(BUILD)/cix-init | $(BUILD)
 	$(CC) $(CFLAGS) -Idaemon/include test/test_elfcheck.c daemon/src/elfcheck.c -o $@
 
-$(BUILD)/test_clitree: test/test_clitree.c cli/src/cmdtree.h $(BUILD)/generated/cli_ops.h | $(BUILD)
+$(BUILD)/test_clitree: test/test_clitree.c cli/src/cmdtree.h cli/src/genfamilies.h $(BUILD)/generated/cli_ops.h | $(BUILD)
 	$(CC) $(CLIENT_CFLAGS) -Icli/src -I$(BUILD) $< -o $@
 
 $(BUILD)/test_web_tree: test/test_web_tree.c | $(BUILD)

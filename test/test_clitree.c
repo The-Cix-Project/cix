@@ -61,6 +61,7 @@
 #include <string.h>
 
 #include "cmdtree.h"
+#include "genfamilies.h"
 #include "generated/cli_ops.h"
 
 static char *g_src;
@@ -440,6 +441,43 @@ int main(void)
 					     "it can be run but `cixctl help` never mentions it",
 					     CLI_TREE[i].name);
 			}
+		}
+	}
+
+	/*
+	 * 9 (ADR-0422): a family is in exactly one of the hand tree and the
+	 * generated set. A generated family has rows, and no hand node,
+	 * dispatch route or usage entry beside them -- each of those would
+	 * be a second, hand-kept spelling of commands the contract owns.
+	 */
+	{
+		const char *begin = strstr(g_src, "static const char USAGE_TEXT[] =");
+		const char *finish = begin != NULL ? strstr(begin, "\";\n") : NULL;
+		int f, k;
+
+		for (f = 0; CLI_GENERATED_FAMILIES[f] != NULL; f++) {
+			const char *fam = CLI_GENERATED_FAMILIES[f];
+			size_t len = strlen(fam);
+			char route[160], entry[160];
+			const char *hit;
+			int rows = 0;
+
+			for (i = 0; CLI_TREE[i].name != NULL; i++)
+				if (strcmp(CLI_TREE[i].name, fam) == 0)
+					fail("'%s' is a generated family and also a node in cmdtree.h", fam);
+			for (k = 0; k < CLI_OPS_COUNT; k++)
+				rows += strncmp(CLI_OPS[k].words, fam, len) == 0 &&
+				        CLI_OPS[k].words[len] == ' ';
+			if (rows == 0)
+				fail("'%s' is a generated family with no generated command", fam);
+			snprintf(route, sizeof(route), "strcmp(cmd, \"%s\")", fam);
+			if (strstr(g_src, route) != NULL)
+				fail("'%s' is a generated family and dispatch_command() routes it by hand",
+				     fam);
+			snprintf(entry, sizeof(entry), "\"  %s ", fam);
+			hit = begin != NULL ? strstr(begin, entry) : NULL;
+			if (hit != NULL && hit < finish)
+				fail("'%s' is a generated family and still has a USAGE_TEXT entry", fam);
 		}
 	}
 

@@ -32,7 +32,9 @@
 #include <unistd.h>
 
 #include "cmdtree.h"
+#include "genfamilies.h"
 #include "generated/cli_ops.h"
+#include "opexec.h"
 
 #define DEFAULT_HOST "127.0.0.1"
 #define DEFAULT_PORT 80
@@ -393,7 +395,7 @@ static const char USAGE_TEXT[] =
 	        "               verified -- then commits and publishes it as recipe commit does.\n"
 	        "  pkg source ls | add NAME --url=URL --kind=gitea|github|gitlab [--ref=REF]\n"
 	        "               [--token=TOKEN] [--write=on|off] [--trust-keys=on|off] | set NAME ... |\n"
-	        "               rm NAME | own [ITEM SOURCE | ITEM --clear]  -- where recipes come from\n"
+	        "               rm NAME | ownership show|set ITEM SOURCE|ITEM --clear  -- where recipes come from\n"
 	        "               (ADR-0324). A package offered by two sources is held until `own`\n"
 	        "               chooses one; write lets this host commit there; trust-keys lets the\n"
 	        "               source vouch for packages; --catalogue-key=PUBFILE makes a sync\n"
@@ -598,27 +600,6 @@ static const char USAGE_TEXT[] =
 	        "               frame per line, until the daemon ends the stream; each\n"
 	        "               --subscribe=PATH (a stats, log or ports read) adds its samples as\n"
 	        "               {\"data\":\"s1\",...} (ADR-0339 phase 2)\n"
-	        "  control-plane-reservation show\n"
-	        "  control-plane-reservation set [--enabled | --disabled] [--cpu-percent=N]\n"
-	        "               [--memory-bytes=N]  -- how much of the machine is held back for\n"
-	        "               cixd; every container and build is capped at the rest (#86)\n"
-	        "  tls-throttle show | status\n"
-	        "  tls-throttle set [--enabled | --disabled] [--threshold=N] [--window-seconds=N]\n"
-	        "               [--block-seconds=N] [--log-interval-seconds=N]  -- block a\n"
-	        "               source IP after repeated failed HTTPS handshakes (ADR-0134)\n"
-	        "  ksm show / ksm set [--enable | --disable] [--pages-to-scan=N]\n"
-	        "               [--sleep-millisecs=N]  -- merge identical memory pages across\n"
-	        "               containers; merges nothing until a container opts in\n"
-	        "  zswap show / zswap set [--enable | --disable] [--max-pool-percent=N]\n"
-	        "               [--compressor=NAME]  -- compress pages in RAM before they would\n"
-	        "               reach the swap device (ADR-0196)\n"
-	        "  mcp [show|on|off]  -- whether cixd serves its API to MCP clients as\n"
-	        "               tools (ADR-0368); off until turned on\n"
-	        "  wireless show / wireless set --country=CC | --clear  -- the host's\n"
-	        "               regulatory domain, one for every radio (ADR-0354)\n"
-	        "  kernel-policy show | refresh\n"
-	        "  kernel-policy set --channel=pinned|longterm|stable|mainline  -- which\n"
-	        "               kernel.org line this box tracks (#65); pinned proposes nothing\n"
 	        "  esp show / esp set [--default=PATTERN] [--timeout=N] / esp rm-entry NAME\n"
 	        "               -- the boot entries on the EFI system partition (ADR-0202)\n"
 	        "  boot console show / boot console set [--console=NAME ...] [--extra=\"...\"]\n"
@@ -678,9 +659,6 @@ static const char USAGE_TEXT[] =
 	        "  kmod policy set [--autoload=off|coldplug|hotplug|both] [--blacklist=NAME,...]\n"
 	        "               [--allowlist=NAME,...]  -- each flag given replaces that field;\n"
 	        "               an empty list clears it. Blacklisting never unloads a module\n"
-	        "  modeswitch-policy [show]  -- whether plugged-in multi-mode USB devices are\n"
-	        "               switched by themselves (ADR-0398): auto or off\n"
-	        "  modeswitch-policy set --mode=auto|off\n"
 	        "  kmod scan [show]  -- the last sweep's report: every modalias and its module\n"
 	        "  kmod scan run  -- sweep the devices present now, and print its report\n"
 	        "  kmod build [--version=VERSION] [--symbol=CONFIG_FOO ...]\n"
@@ -778,7 +756,7 @@ static int usage_entry_matches(const char *line, char **words, int nwords)
 static void print_help_topics(FILE *out)
 {
 	char seen[128][40];
-	int nseen = 0, col = 0;
+	int nseen = 0, col = 0, k0;
 	const char *p;
 
 	fputs("usage: cixctl [--host=ADDR] [--port=N] [--json] <command> [args]\n"
@@ -812,6 +790,16 @@ static void print_help_topics(FILE *out)
 		}
 		col += fprintf(out, "%s%s", col == 0 ? "  " : " ", word);
 	}
+	/* ADR-0422: the generated families, whose help is their rows. */
+	for (k0 = 0; CLI_GENERATED_FAMILIES[k0] != NULL; k0++) {
+		int n = (int)strlen(CLI_GENERATED_FAMILIES[k0]);
+
+		if (col > 0 && col + 1 + n > 78) {
+			fputc('\n', out);
+			col = 0;
+		}
+		col += fprintf(out, "%s%s", col == 0 ? "  " : " ", CLI_GENERATED_FAMILIES[k0]);
+	}
 	if (col > 0)
 		fputc('\n', out);
 }
@@ -832,9 +820,15 @@ static int print_help(FILE *out, int argc, char **argv)
 		return 0;
 	}
 	if (argc == 1 && strcmp(argv[0], "all") == 0) {
+		int k;
+
 		print_usage(out);
+		for (k = 0; CLI_GENERATED_FAMILIES[k] != NULL; k++)
+			opexec_help(out, (char **)&CLI_GENERATED_FAMILIES[k], 1);
 		return 0;
 	}
+	if (cli_family_is_generated(argv[0]) && opexec_help(out, argv, argc) > 0)
+		return 0;
 	for (p = USAGE_TEXT; *p != '\0';) {
 		size_t len = usage_line_len(p);
 
@@ -3857,43 +3851,6 @@ static void fmt_modeswitch_policy(const struct json_value *v)
 	       !json_bool_field(v, "saved") ? "  (default: this host has never saved a setting)" : "");
 }
 
-static int cmd_modeswitch_policy(const struct cix_client *c, int json_mode, int argc, char **argv)
-{
-	struct cix_response r;
-
-	if (argc < 1 || strcmp(argv[0], "show") == 0) {
-		if (cix_client_request(c, CIX_API_getModeswitchPolicy_METHOD, CIX_API_getModeswitchPolicy,
-		                       NULL, &r) != 0) {
-			fprintf(stderr, "cixctl: could not reach daemon\n");
-			return 1;
-		}
-		return emit(&r, json_mode, fmt_modeswitch_policy);
-	}
-	if (strcmp(argv[0], "set") == 0 && argc == 2 && strncmp(argv[1], "--mode=", 7) == 0) {
-		struct json_writer w;
-		int rc;
-
-		jw_init(&w);
-		jw_obj_open(&w);
-		jw_key(&w, "mode");
-		jw_str(&w, argv[1] + 7);
-		jw_obj_close(&w);
-		w.buf[w.len] = '\0';
-		rc = cix_client_request(c, CIX_API_putModeswitchPolicy_METHOD, CIX_API_putModeswitchPolicy,
-		                        w.buf, &r);
-		jw_free(&w);
-		if (rc != 0) {
-			fprintf(stderr, "cixctl: could not reach daemon\n");
-			return 1;
-		}
-		return emit(&r, json_mode, fmt_modeswitch_policy);
-	}
-	fprintf(stderr, "usage: cixctl modeswitch-policy [show]  -- whether plugged-in multi-mode USB "
-	                "devices are switched by themselves\n"
-	                "       cixctl modeswitch-policy set --mode=auto|off\n");
-	return 2;
-}
-
 /* Every entry that is not unclaimed, then one count line: a host has
  * hundreds of aliases with no driver, which --json lists in full. */
 static void fmt_kmodscan(const struct json_value *v)
@@ -5133,148 +5090,6 @@ static void fmt_ksm(const struct json_value *v)
 	       ksm_num(v, "full_scans", 0));
 }
 
-static int cmd_ksm(const struct cix_client *c, int json_mode, int argc, char **argv)
-{
-	struct cix_response r;
-	const char *sub = argc > 0 ? argv[0] : "show";
-	long pages_to_scan = -1, sleep_millisecs = -1;
-	int enabled = -1;
-	int i;
-	struct json_writer w;
-
-	if (strcmp(sub, "show") == 0) {
-		if (cix_client_request(c, CIX_API_getKsm_METHOD, CIX_API_getKsm, NULL, &r) != 0) {
-			fprintf(stderr, "cixctl: could not reach daemon\n");
-			return 1;
-		}
-		return emit(&r, json_mode, fmt_ksm);
-	}
-	if (strcmp(sub, "set") != 0) {
-		fprintf(stderr, "usage: cixctl ksm show\n"
-		                "       cixctl ksm set [--enable | --disable] "
-		                "[--pages-to-scan=N] [--sleep-millisecs=N]\n"
-		                "  KSM merges identical memory pages across containers. It merges\n"
-		                "  nothing until a container opts in, so enabling the scanner alone\n"
-		                "  costs CPU and saves nothing\n");
-		return 2;
-	}
-	for (i = 1; i < argc; i++) {
-		if (strcmp(argv[i], "--enable") == 0)
-			enabled = 1;
-		else if (strcmp(argv[i], "--disable") == 0)
-			enabled = 0;
-		else if (strncmp(argv[i], "--pages-to-scan=", 16) == 0)
-			pages_to_scan = atol(argv[i] + 16);
-		else if (strncmp(argv[i], "--sleep-millisecs=", 18) == 0)
-			sleep_millisecs = atol(argv[i] + 18);
-		else {
-			fprintf(stderr, "cixctl: unknown ksm set option '%s'\n", argv[i]);
-			return 2;
-		}
-	}
-	if (enabled < 0 && pages_to_scan < 0 && sleep_millisecs < 0) {
-		fprintf(stderr, "usage: cixctl ksm set [--enable | --disable] "
-		                "[--pages-to-scan=N] [--sleep-millisecs=N]\n");
-		return 2;
-	}
-
-	jw_init(&w);
-	jw_obj_open(&w);
-	if (enabled >= 0) {
-		jw_key(&w, "enabled");
-		jw_bool(&w, enabled);
-	}
-	if (pages_to_scan >= 0) {
-		jw_key(&w, "pages_to_scan");
-		jw_int(&w, pages_to_scan);
-	}
-	if (sleep_millisecs >= 0) {
-		jw_key(&w, "sleep_millisecs");
-		jw_int(&w, sleep_millisecs);
-	}
-	jw_obj_close(&w);
-	w.buf[w.len] = '\0';
-
-	if (cix_client_request(c, CIX_API_putKsm_METHOD, CIX_API_putKsm, w.buf, &r) != 0) {
-		jw_free(&w);
-		fprintf(stderr, "cixctl: could not reach daemon\n");
-		return 1;
-	}
-	jw_free(&w);
-	return emit(&r, json_mode, fmt_ksm);
-}
-
-static int cmd_zswap(const struct cix_client *c, int json_mode, int argc, char **argv)
-{
-	struct cix_response r;
-	const char *sub = argc > 0 ? argv[0] : "show";
-	const char *compressor = NULL;
-	long max_pool_percent = -1;
-	int enabled = -1;
-	int i;
-	struct json_writer w;
-
-	if (strcmp(sub, "show") == 0) {
-		if (cix_client_request(c, CIX_API_getZswap_METHOD, CIX_API_getZswap, NULL, &r) != 0) {
-			fprintf(stderr, "cixctl: could not reach daemon\n");
-			return 1;
-		}
-		return emit(&r, json_mode, fmt_zswap);
-	}
-	if (strcmp(sub, "set") != 0) {
-		fprintf(stderr, "usage: cixctl zswap show\n"
-		                "       cixctl zswap set [--enable | --disable] "
-		                "[--max-pool-percent=N] [--compressor=NAME]\n"
-		                "  zswap compresses pages in RAM before they would be written to the\n"
-		                "  real swap device -- memory pressure costs CPU instead of disk I/O\n");
-		return 2;
-	}
-	for (i = 1; i < argc; i++) {
-		if (strcmp(argv[i], "--enable") == 0)
-			enabled = 1;
-		else if (strcmp(argv[i], "--disable") == 0)
-			enabled = 0;
-		else if (strncmp(argv[i], "--max-pool-percent=", 19) == 0)
-			max_pool_percent = atol(argv[i] + 19);
-		else if (strncmp(argv[i], "--compressor=", 13) == 0)
-			compressor = argv[i] + 13;
-		else {
-			fprintf(stderr, "cixctl: unknown zswap set option '%s'\n", argv[i]);
-			return 2;
-		}
-	}
-	if (enabled < 0 && max_pool_percent < 0 && compressor == NULL) {
-		fprintf(stderr, "usage: cixctl zswap set [--enable | --disable] "
-		                "[--max-pool-percent=N] [--compressor=NAME]\n");
-		return 2;
-	}
-
-	jw_init(&w);
-	jw_obj_open(&w);
-	if (enabled >= 0) {
-		jw_key(&w, "enabled");
-		jw_bool(&w, enabled);
-	}
-	if (max_pool_percent >= 0) {
-		jw_key(&w, "max_pool_percent");
-		jw_int(&w, max_pool_percent);
-	}
-	if (compressor != NULL) {
-		jw_key(&w, "compressor");
-		jw_str(&w, compressor);
-	}
-	jw_obj_close(&w);
-	w.buf[w.len] = '\0';
-
-	if (cix_client_request(c, CIX_API_setZswap_METHOD, CIX_API_setZswap, w.buf, &r) != 0) {
-		jw_free(&w);
-		fprintf(stderr, "cixctl: could not reach daemon\n");
-		return 1;
-	}
-	jw_free(&w);
-	return emit(&r, json_mode, fmt_zswap);
-}
-
 /*
  * ADR-0354: cixctl wireless show|set. The configured country and the
  * kernel's side by side, because the kernel applies a country
@@ -5312,59 +5127,6 @@ static void fmt_wireless(const struct json_value *v)
 	}
 }
 
-static int cmd_wireless(const struct cix_client *c, int json_mode, int argc, char **argv)
-{
-	struct cix_response r;
-	const char *sub = argc > 0 ? argv[0] : "show";
-	const char *country = NULL;
-	int clear = 0;
-	int i;
-	struct json_writer w;
-
-	if (strcmp(sub, "show") == 0) {
-		if (cix_client_request(c, CIX_API_getWireless_METHOD, CIX_API_getWireless, NULL, &r) != 0) {
-			fprintf(stderr, "cixctl: could not reach daemon\n");
-			return 1;
-		}
-		return emit(&r, json_mode, fmt_wireless);
-	}
-	for (i = 1; i < argc; i++) {
-		if (strncmp(argv[i], "--country=", 10) == 0)
-			country = argv[i] + 10;
-		else if (strcmp(argv[i], "--clear") == 0)
-			clear = 1;
-		else {
-			fprintf(stderr, "cixctl: unknown wireless set option '%s'\n", argv[i]);
-			return 2;
-		}
-	}
-	if (strcmp(sub, "set") != 0 || (country == NULL) == (clear == 0)) {
-		fprintf(stderr, "usage: cixctl wireless show\n"
-		                "       cixctl wireless set --country=CC | --clear\n"
-		                "  the host's wireless regulatory domain, one for every radio\n"
-		                "  (ADR-0354); --clear returns to the world domain\n");
-		return 2;
-	}
-
-	jw_init(&w);
-	jw_obj_open(&w);
-	jw_key(&w, "country");
-	if (clear)
-		jw_null(&w);
-	else
-		jw_str(&w, country);
-	jw_obj_close(&w);
-	w.buf[w.len] = '\0';
-
-	if (cix_client_request(c, CIX_API_setWireless_METHOD, CIX_API_setWireless, w.buf, &r) != 0) {
-		jw_free(&w);
-		fprintf(stderr, "cixctl: could not reach daemon\n");
-		return 1;
-	}
-	jw_free(&w);
-	return emit(&r, json_mode, fmt_wireless);
-}
-
 /* ADR-0368: cixctl mcp show|on|off -- whether cixd serves MCP. */
 static void fmt_mcp(const struct json_value *v)
 {
@@ -5372,35 +5134,7 @@ static void fmt_mcp(const struct json_value *v)
 	int on = en != NULL && en->type == JSON_BOOL && en->u.boolean;
 
 	printf("mcp: %s\n", on ? "on -- cixd answers MCP clients"
-	                       : "off -- cixd refuses MCP clients (cixctl mcp on to start)");
-}
-
-static int cmd_mcp(const struct cix_client *c, int json_mode, int argc, char **argv)
-{
-	struct cix_response r;
-	const char *sub = argc > 0 ? argv[0] : "show";
-
-	if (strcmp(sub, "show") == 0) {
-		if (cix_client_request(c, CIX_API_getSystemMcp_METHOD, CIX_API_getSystemMcp, NULL, &r) !=
-		    0) {
-			fprintf(stderr, "cixctl: could not reach daemon\n");
-			return 1;
-		}
-		return emit(&r, json_mode, fmt_mcp);
-	}
-	if (argc != 1 || (strcmp(sub, "on") != 0 && strcmp(sub, "off") != 0)) {
-		fprintf(stderr, "usage: cixctl mcp [show|on|off]\n"
-		                "  whether cixd serves its API to MCP clients as tools (ADR-0368);\n"
-		                "  off until turned on\n");
-		return 2;
-	}
-	if (cix_client_request(c, CIX_API_setSystemMcp_METHOD, CIX_API_setSystemMcp,
-	                       strcmp(sub, "on") == 0 ? "{\"enabled\":true}" : "{\"enabled\":false}",
-	                       &r) != 0) {
-		fprintf(stderr, "cixctl: could not reach daemon\n");
-		return 1;
-	}
-	return emit(&r, json_mode, fmt_mcp);
+	                       : "off -- cixd refuses MCP clients (cixctl mcp set --enabled=true to start)");
 }
 
 static int cmd_swap_status(const struct cix_client *c, int json_mode)
@@ -10126,66 +9860,6 @@ static void fmt_kernel_policy(const struct json_value *v)
 		printf("last refresh error: %s\n", err);
 }
 
-static int cmd_kernel_policy(const struct cix_client *c, int json_mode, int argc, char **argv)
-{
-	struct cix_response r;
-	const char *sub = argc > 0 ? argv[0] : "show";
-	const char *channel = NULL;
-	int i;
-	struct json_writer w;
-
-	if (strcmp(sub, "show") == 0) {
-		if (cix_client_request(c, CIX_API_getKernelPolicy_METHOD, CIX_API_getKernelPolicy, NULL, &r) != 0) {
-			fprintf(stderr, "cixctl: could not reach daemon\n");
-			return 1;
-		}
-		return emit(&r, json_mode, fmt_kernel_policy);
-	}
-	if (strcmp(sub, "refresh") == 0) {
-		if (cix_client_request(c, CIX_API_refreshKernelPolicy_METHOD, CIX_API_refreshKernelPolicy, "{}", &r) != 0) {
-			fprintf(stderr, "cixctl: could not reach daemon\n");
-			return 1;
-		}
-		return emit(&r, json_mode, fmt_kernel_policy);
-	}
-	if (strcmp(sub, "set") != 0) {
-		fprintf(stderr, "usage: cixctl kernel-policy show\n"
-		                "       cixctl kernel-policy set --channel=pinned|longterm|stable|mainline\n"
-		                "       cixctl kernel-policy refresh\n"
-		                "  channels are kernel.org's own monikers; pinned (the default) means\n"
-		                "  the version stays where it is, in the kernel recipe\n");
-		return 2;
-	}
-	for (i = 1; i < argc; i++) {
-		if (strncmp(argv[i], "--channel=", 10) == 0)
-			channel = argv[i] + 10;
-		else {
-			fprintf(stderr, "cixctl: unknown kernel-policy set option '%s'\n", argv[i]);
-			return 2;
-		}
-	}
-	if (channel == NULL) {
-		fprintf(stderr, "usage: cixctl kernel-policy set "
-		                "--channel=pinned|longterm|stable|mainline\n");
-		return 2;
-	}
-
-	jw_init(&w);
-	jw_obj_open(&w);
-	jw_key(&w, "channel");
-	jw_str(&w, channel);
-	jw_obj_close(&w);
-	w.buf[w.len] = '\0';
-
-	if (cix_client_request(c, CIX_API_setKernelPolicy_METHOD, CIX_API_setKernelPolicy, w.buf, &r) != 0) {
-		jw_free(&w);
-		fprintf(stderr, "cixctl: could not reach daemon\n");
-		return 1;
-	}
-	jw_free(&w);
-	return emit(&r, json_mode, fmt_kernel_policy);
-}
-
 /*
  * Issue #86: cixctl control-plane-reservation show|set -- how much of
  * the machine is held back for the daemon itself. Reported with the
@@ -10219,75 +9893,6 @@ static void fmt_cpreserve(const struct json_value *v)
 	}
 }
 
-static int cmd_cpreserve(const struct cix_client *c, int json_mode, int argc, char **argv)
-{
-	struct cix_response r;
-	const char *sub = argc > 0 ? argv[0] : "show";
-	const char *cpu = NULL, *mem = NULL;
-	int want_enabled = -1;
-	int i;
-	struct json_writer w;
-
-	if (strcmp(sub, "show") == 0) {
-		if (cix_client_request(c, CIX_API_getControlPlaneReservation_METHOD, CIX_API_getControlPlaneReservation, NULL, &r) != 0) {
-			fprintf(stderr, "cixctl: could not reach daemon\n");
-			return 1;
-		}
-		return emit(&r, json_mode, fmt_cpreserve);
-	}
-	if (strcmp(sub, "set") != 0) {
-		fprintf(stderr, "usage: cixctl control-plane-reservation show\n"
-		                "       cixctl control-plane-reservation set [--enabled | --disabled] "
-		                "[--cpu-percent=N] [--memory-bytes=N]\n");
-		return 2;
-	}
-	for (i = 1; i < argc; i++) {
-		if (strcmp(argv[i], "--enabled") == 0)
-			want_enabled = 1;
-		else if (strcmp(argv[i], "--disabled") == 0)
-			want_enabled = 0;
-		else if (strncmp(argv[i], "--cpu-percent=", 14) == 0)
-			cpu = argv[i] + 14;
-		else if (strncmp(argv[i], "--memory-bytes=", 15) == 0)
-			mem = argv[i] + 15;
-		else {
-			fprintf(stderr, "cixctl: unknown control-plane-reservation set option '%s'\n",
-			        argv[i]);
-			return 2;
-		}
-	}
-	if (want_enabled == -1 && cpu == NULL && mem == NULL) {
-		fprintf(stderr, "usage: cixctl control-plane-reservation set [--enabled | --disabled] "
-		                "[--cpu-percent=N] [--memory-bytes=N]\n");
-		return 2;
-	}
-
-	jw_init(&w);
-	jw_obj_open(&w);
-	if (want_enabled != -1) {
-		jw_key(&w, "enabled");
-		jw_bool(&w, want_enabled);
-	}
-	if (cpu != NULL) {
-		jw_key(&w, "cpu_percent");
-		jw_int(&w, atol(cpu));
-	}
-	if (mem != NULL) {
-		jw_key(&w, "memory_bytes");
-		jw_int(&w, atoll(mem));
-	}
-	jw_obj_close(&w);
-	w.buf[w.len] = '\0';
-
-	if (cix_client_request(c, CIX_API_setControlPlaneReservation_METHOD, CIX_API_setControlPlaneReservation, w.buf, &r) != 0) {
-		jw_free(&w);
-		fprintf(stderr, "cixctl: could not reach daemon\n");
-		return 1;
-	}
-	jw_free(&w);
-	return emit(&r, json_mode, fmt_cpreserve);
-}
-
 
 /*
  * ADR-0134: cixctl tls-throttle show|set|status -- per-source-IP
@@ -10306,88 +9911,6 @@ static void fmt_tls_throttle(const struct json_value *v)
 	       (long)json_as_number(json_object_get(v, "window_seconds")),
 	       (long)json_as_number(json_object_get(v, "block_seconds")),
 	       (long)json_as_number(json_object_get(v, "log_interval_seconds")));
-}
-
-static int cmd_tls_throttle_show(const struct cix_client *c, int json_mode)
-{
-	struct cix_response r;
-
-	if (cix_client_request(c, CIX_API_getSystemTlsThrottle_METHOD, CIX_API_getSystemTlsThrottle, NULL, &r) != 0) {
-		fprintf(stderr, "cixctl: could not reach daemon\n");
-		return 1;
-	}
-	return emit(&r, json_mode, fmt_tls_throttle);
-}
-
-static int cmd_tls_throttle_set(const struct cix_client *c, int json_mode, int argc, char **argv)
-{
-	const char *threshold = NULL;
-	const char *window = NULL;
-	const char *block = NULL;
-	const char *log_interval = NULL;
-	int want_enabled = -1; /* -1: untouched, 0: disable, 1: enable */
-	int i;
-	struct json_writer w;
-	struct cix_response r;
-
-	for (i = 0; i < argc; i++) {
-		if (strcmp(argv[i], "--enabled") == 0)
-			want_enabled = 1;
-		else if (strcmp(argv[i], "--disabled") == 0)
-			want_enabled = 0;
-		else if (strncmp(argv[i], "--threshold=", 12) == 0)
-			threshold = argv[i] + 12;
-		else if (strncmp(argv[i], "--window-seconds=", 17) == 0)
-			window = argv[i] + 17;
-		else if (strncmp(argv[i], "--block-seconds=", 16) == 0)
-			block = argv[i] + 16;
-		else if (strncmp(argv[i], "--log-interval-seconds=", 23) == 0)
-			log_interval = argv[i] + 23;
-		else {
-			fprintf(stderr, "cixctl: unknown tls-throttle set option '%s'\n", argv[i]);
-			return 2;
-		}
-	}
-	if (want_enabled == -1 && threshold == NULL && window == NULL && block == NULL && log_interval == NULL) {
-		fprintf(stderr, "usage: cixctl tls-throttle set [--enabled | --disabled] "
-		                "[--threshold=N] [--window-seconds=N] [--block-seconds=N] "
-		                "[--log-interval-seconds=N]\n");
-		return 2;
-	}
-
-	jw_init(&w);
-	jw_obj_open(&w);
-	if (want_enabled != -1) {
-		jw_key(&w, "enabled");
-		jw_bool(&w, want_enabled);
-	}
-	if (threshold != NULL) {
-		jw_key(&w, "threshold");
-		jw_int(&w, atol(threshold));
-	}
-	if (window != NULL) {
-		jw_key(&w, "window_seconds");
-		jw_int(&w, atol(window));
-	}
-	if (block != NULL) {
-		jw_key(&w, "block_seconds");
-		jw_int(&w, atol(block));
-	}
-	if (log_interval != NULL) {
-		jw_key(&w, "log_interval_seconds");
-		jw_int(&w, atol(log_interval));
-	}
-	jw_obj_close(&w);
-	w.buf[w.len] = '\0';
-
-	if (cix_client_request(c, CIX_API_putSystemTlsThrottle_METHOD, CIX_API_putSystemTlsThrottle, w.buf, &r) != 0) {
-		jw_free(&w);
-		fprintf(stderr, "cixctl: could not reach daemon\n");
-		return 1;
-	}
-	jw_free(&w);
-
-	return emit(&r, json_mode, fmt_tls_throttle);
 }
 
 static void fmt_tls_throttle_status_line(const struct json_value *v)
@@ -10418,41 +9941,6 @@ static void fmt_tls_throttle_status(const struct json_value *v)
 		return;
 	for (i = 0; i < entries->u.array.count; i++)
 		fmt_tls_throttle_status_line(entries->u.array.items[i]);
-}
-
-static int cmd_tls_throttle_status(const struct cix_client *c, int json_mode)
-{
-	struct cix_response r;
-
-	if (cix_client_request(c, CIX_API_getSystemTlsThrottleStatus_METHOD, CIX_API_getSystemTlsThrottleStatus, NULL, &r) != 0) {
-		fprintf(stderr, "cixctl: could not reach daemon\n");
-		return 1;
-	}
-	return emit(&r, json_mode, fmt_tls_throttle_status);
-}
-
-static int cmd_tls_throttle(const struct cix_client *c, int json_mode, int argc, char **argv)
-{
-	const char *sub;
-
-	if (argc < 1) {
-		fprintf(stderr, "usage: cixctl tls-throttle show\n"
-		                "       cixctl tls-throttle set [--enabled | --disabled] "
-		                "[--threshold=N] [--window-seconds=N] [--block-seconds=N] "
-		                "[--log-interval-seconds=N]\n"
-		                "       cixctl tls-throttle status\n");
-		return 2;
-	}
-	sub = argv[0];
-	if (strcmp(sub, "show") == 0)
-		return cmd_tls_throttle_show(c, json_mode);
-	if (strcmp(sub, "set") == 0)
-		return cmd_tls_throttle_set(c, json_mode, argc - 1, argv + 1);
-	if (strcmp(sub, "status") == 0)
-		return cmd_tls_throttle_status(c, json_mode);
-
-	fprintf(stderr, "cixctl: unknown tls-throttle subcommand '%s'\n", sub);
-	return 2;
 }
 
 /* ADR-0144: PUT /system/hostauth/config is full-replacement (unlike
@@ -16182,7 +15670,7 @@ static void fmt_pkg_source_ownership(const struct json_value *v)
 			const char *item = json_str_field(c, "item");
 			const char *by = json_str_field(c, "offered_by");
 
-			printf("HELD   %-40s offered by %s -- choose with `cixctl pkg source own %s SOURCE`\n",
+			printf("HELD   %-40s offered by %s -- choose with `cixctl pkg source ownership set %s SOURCE`\n",
 			       item != NULL ? item : "?", by != NULL ? by : "?", item != NULL ? item : "ITEM");
 		}
 	}
@@ -16289,7 +15777,7 @@ static void write_source_body(struct json_writer *w, const char *name, const cha
 
 /*
  * cixctl pkg source ls | add NAME --url= --kind= [...] | set NAME [...] |
- * rm NAME | own [ITEM SOURCE|ITEM --clear]   (ADR-0324)
+ * rm NAME | ownership show | ownership set ITEM SOURCE|ITEM --clear   (ADR-0324)
  */
 static int cmd_pkg_source(const struct cix_client *c, int json_mode, int argc, char **argv)
 {
@@ -16313,7 +15801,7 @@ static int cmd_pkg_source(const struct cix_client *c, int json_mode, int argc, c
 		        "[--token=TOKEN | --clear-token] [--write=on|off] [--trust-keys=on|off]\n"
 		        "       [--catalogue-key=PUBFILE | --clear-catalogue-key]\n"
 		        "       cixctl pkg source rm NAME\n"
-		        "       cixctl pkg source own [ITEM SOURCE | ITEM --clear]\n");
+		        "       cixctl pkg source ownership show | set ITEM SOURCE | set ITEM --clear\n");
 		return 2;
 	}
 	sub = argv[0];
@@ -16373,8 +15861,9 @@ static int cmd_pkg_source(const struct cix_client *c, int json_mode, int argc, c
 		}
 		return emit(&r, json_mode, fmt_pkg_sources);
 	}
-	if (strcmp(sub, "own") == 0) {
-		if (argc == 1) {
+	/* The contract's words (ADR-0422): ownership show | set. */
+	if (strcmp(sub, "ownership") == 0) {
+		if (argc == 2 && strcmp(argv[1], "show") == 0) {
 			if (cix_client_request(c, CIX_API_getPkgSourceOwnership_METHOD,
 			                       CIX_API_getPkgSourceOwnership, NULL, &r) != 0) {
 				fprintf(stderr, "cixctl: could not reach daemon\n");
@@ -16382,16 +15871,17 @@ static int cmd_pkg_source(const struct cix_client *c, int json_mode, int argc, c
 			}
 			return emit(&r, json_mode, fmt_pkg_source_ownership);
 		}
-		if (argc != 3) {
-			fprintf(stderr, "usage: cixctl pkg source own [ITEM SOURCE | ITEM --clear]\n");
+		if (argc != 4 || strcmp(argv[1], "set") != 0) {
+			fprintf(stderr, "usage: cixctl pkg source ownership show\n"
+			                "       cixctl pkg source ownership set ITEM SOURCE | ITEM --clear\n");
 			return 2;
 		}
 		jw_init(&w);
 		jw_obj_open(&w);
 		jw_key(&w, "item");
-		jw_str(&w, argv[1]);
+		jw_str(&w, argv[2]);
 		jw_key(&w, "source");
-		jw_str(&w, strcmp(argv[2], "--clear") == 0 ? "" : argv[2]);
+		jw_str(&w, strcmp(argv[3], "--clear") == 0 ? "" : argv[3]);
 		jw_obj_close(&w);
 		w.buf[w.len] = '\0';
 		rc = cix_client_request(c, CIX_API_setPkgSourceOwnership_METHOD,
@@ -17515,6 +17005,17 @@ static int cmd_pkg_recipe(const struct cix_client *c, int json_mode, int argc, c
 		return cmd_pkg_recipe_add(c, json_mode, argc - 1, argv + 1);
 	if (strcmp(sub, "revise") == 0)
 		return cmd_pkg_recipe_revise(c, json_mode, argc - 1, argv + 1);
+	/* The last commit job's state, in the contract's words (ADR-0422). */
+	if (strcmp(sub, "commit") == 0 && argc == 2 && strcmp(argv[1], "show") == 0) {
+		struct cix_response r;
+
+		if (cix_client_request(c, CIX_API_getPkgRecipeCommit_METHOD, CIX_API_getPkgRecipeCommit,
+		                       NULL, &r) != 0) {
+			fprintf(stderr, "cixctl: could not reach daemon\n");
+			return 1;
+		}
+		return emit(&r, json_mode, fmt_pkg_recipe_commit);
+	}
 	if (strcmp(sub, "commit") == 0)
 		return cmd_pkg_recipe_commit(c, json_mode, argc - 1, argv + 1);
 	if (strcmp(sub, "show") == 0)
@@ -18292,17 +17793,16 @@ static int cmd_pkg_build_logs(const struct cix_client *c, int json_mode, int arg
 	struct cix_response r;
 	const char *file = NULL;
 	int want_last = 0;
-	int i;
 
-	for (i = 0; i < argc; i++) {
-		if (strncmp(argv[i], "--file=", 7) == 0)
-			file = argv[i] + 7;
-		else if (strcmp(argv[i], "--last") == 0)
-			want_last = 1;
-		else {
-			fprintf(stderr, "usage: cixctl pkg build logs [--last | --file=NAME]\n");
-			return 2;
-		}
+	/* argv[0] is ls or show; show takes FILE or --last. */
+	if (strcmp(argv[0], "show") == 0 && argc == 2 && strcmp(argv[1], "--last") == 0)
+		want_last = 1;
+	else if (strcmp(argv[0], "show") == 0 && argc == 2 && argv[1][0] != '-')
+		file = argv[1];
+	else if (strcmp(argv[0], "ls") != 0 || argc != 1) {
+		fprintf(stderr, "usage: cixctl pkg build log ls\n"
+		                "       cixctl pkg build log show FILE | --last\n");
+		return 2;
 	}
 
 	if (cix_client_request(c, CIX_API_listBuildLogs_METHOD, CIX_API_listBuildLogs, NULL, &r) != 0) {
@@ -19762,7 +19262,7 @@ static int cmd_pkg(const struct cix_client *c, int json_mode, int argc, char **a
 		                "       cixctl pkg resume --name=NAME [--image=IMAGE] [--version=VERSION] "
 		                "[--keep-on-failure]\n"
 		                "       cixctl pkg build log [--name=NAME [--image=IMAGE]]\n"
-		                "       cixctl pkg build logs [--last | --file=NAME]\n"
+		                "       cixctl pkg build log ls | show FILE | show --last\n"
 		                "       cixctl pkg policy ls | set NAME --policy=... | clear NAME\n"
 		                "       cixctl pkg upstreams  -- discovery kinds and their channels\n"
 		                "       cixctl pkg source catalogue  -- what upstream has that we have no recipe for\n"
@@ -19781,7 +19281,7 @@ static int cmd_pkg(const struct cix_client *c, int json_mode, int argc, char **a
 		                "       cixctl pkg verify  -- which installed packages are not "
 		                "actually in their image (#281)\n"
 		                "       cixctl pkg source ls | add NAME --url=URL --kind=gitea|github|gitlab | "
-		                "set NAME | rm NAME | own [ITEM SOURCE]  (ADR-0324; schedule: cixctl schedule)\n"
+		                "set NAME | rm NAME | ownership show|set  (ADR-0324; schedule: cixctl schedule)\n"
 		                "       cixctl pkg sync [--wait]\n"
 		                "       cixctl pkg sync-status\n"
 		                "       cixctl pkg cache config show\n"
@@ -19808,10 +19308,13 @@ static int cmd_pkg(const struct cix_client *c, int json_mode, int argc, char **a
 	if (strcmp(sub, "resume") == 0)
 		return cmd_pkg_resume(c, json_mode, argc - 1, argv + 1);
 	/* ADR-0418: the build and cache families, one word each. */
+	/* `pkg build log ls|show` are the retained logs, in the contract's
+	 * words (ADR-0422); `pkg build log --name=` follows a live build. */
+	if (strcmp(sub, "build") == 0 && argc > 2 && strcmp(argv[1], "log") == 0 &&
+	    (strcmp(argv[2], "ls") == 0 || strcmp(argv[2], "show") == 0))
+		return cmd_pkg_build_logs(c, json_mode, argc - 2, argv + 2);
 	if (strcmp(sub, "build") == 0 && argc > 1 && strcmp(argv[1], "log") == 0)
 		return cmd_pkg_build_log(c, argc - 2, argv + 2);
-	if (strcmp(sub, "build") == 0 && argc > 1 && strcmp(argv[1], "logs") == 0)
-		return cmd_pkg_build_logs(c, json_mode, argc - 2, argv + 2);
 	if (strcmp(sub, "cache") == 0 && argc > 1 && strcmp(argv[1], "config") == 0)
 		return cmd_pkg_cache_config(c, json_mode, argc - 2, argv + 2);
 	if (strcmp(sub, "cache") == 0 && argc == 2 && strcmp(argv[1], "status") == 0)
@@ -21000,11 +20503,90 @@ static int cmd_hostauth_group(const struct cix_client *c, int json_mode, int arg
 	return 2;
 }
 
-#include "opexec.h"
+
+/*
+ * ADR-0422 decision 7: how a generated command's answer is shown, by
+ * operation id. `fmt` is the line formatting the hand command used, and
+ * NULL prints the JSON. `run` is a hand-written body for a command that
+ * is more than one request; it takes the built request and owns it.
+ * An operation with no row here prints its JSON.
+ */
+static const struct cli_op_present {
+	const char *op_id;
+	void (*fmt)(const struct json_value *);
+	int (*run)(const struct cix_client *c, int json_mode, const struct cli_op *op,
+	           struct opexec_request *req);
+} CLI_OP_PRESENT[] = {
+	{ "getControlPlaneReservation", fmt_cpreserve, NULL },
+	{ "setControlPlaneReservation", fmt_cpreserve, NULL },
+	{ "getKernelPolicy", fmt_kernel_policy, NULL },
+	{ "setKernelPolicy", fmt_kernel_policy, NULL },
+	{ "refreshKernelPolicy", fmt_kernel_policy, NULL },
+	{ "getKsm", fmt_ksm, NULL },
+	{ "putKsm", fmt_ksm, NULL },
+	{ "getSystemMcp", fmt_mcp, NULL },
+	{ "setSystemMcp", fmt_mcp, NULL },
+	{ "getModeswitchPolicy", fmt_modeswitch_policy, NULL },
+	{ "putModeswitchPolicy", fmt_modeswitch_policy, NULL },
+	{ "getSystemTlsThrottle", fmt_tls_throttle, NULL },
+	{ "putSystemTlsThrottle", fmt_tls_throttle, NULL },
+	{ "getSystemTlsThrottleStatus", fmt_tls_throttle_status, NULL },
+	{ "getWireless", fmt_wireless, NULL },
+	{ "setWireless", fmt_wireless, NULL },
+	{ "getZswap", fmt_zswap, NULL },
+	{ "setZswap", fmt_zswap, NULL },
+};
+
+/*
+ * Runs a command of a generated family (genfamilies.h): its row, built
+ * by the one executor, sent, and shown. A line matching no command of
+ * the family prints the family's commands, exit 2.
+ */
+static int cli_run_generated(const struct cix_client *c, int json_mode, const char *cmd,
+                             int argc, char **argv)
+{
+	const struct cli_op_present *pr = NULL;
+	const struct cli_op *op;
+	struct opexec_request req;
+	struct cix_response r;
+	char **words = malloc(sizeof(char *) * (size_t)(argc + 1));
+	int nw, rc;
+	size_t k;
+
+	if (words == NULL)
+		return 1;
+	words[0] = (char *)cmd;
+	memcpy(words + 1, argv, sizeof(char *) * (size_t)argc);
+	op = opexec_find(argc + 1, words, &nw);
+	if (op == NULL) {
+		fprintf(stderr, "usage:\n");
+		opexec_help(stderr, words, 1);
+		free(words);
+		return 2;
+	}
+	rc = opexec_build(op, argc + 1 - nw, words + nw, &req);
+	free(words);
+	if (rc != 0)
+		return rc;
+	for (k = 0; k < sizeof(CLI_OP_PRESENT) / sizeof(CLI_OP_PRESENT[0]); k++)
+		if (strcmp(CLI_OP_PRESENT[k].op_id, op->op_id) == 0)
+			pr = &CLI_OP_PRESENT[k];
+	if (pr != NULL && pr->run != NULL)
+		return pr->run(c, json_mode, op, &req);
+	rc = cix_client_request(c, op->method, req.path, req.body, &r);
+	free(req.body);
+	if (rc != 0) {
+		fprintf(stderr, "cixctl: could not reach daemon\n");
+		return 1;
+	}
+	return emit(&r, json_mode, pr != NULL ? pr->fmt : NULL);
+}
 
 static int dispatch_command(const struct cix_client *client, int json_mode, const char *cmd,
                              int argc, char **argv)
 {
+	if (cli_family_is_generated(cmd))
+		return cli_run_generated(client, json_mode, cmd, argc, argv);
 	if (strcmp(cmd, "health") == 0)
 		return cmd_health(client, json_mode);
 	if (strcmp(cmd, "login") == 0)
@@ -21038,12 +20620,6 @@ static int dispatch_command(const struct cix_client *client, int json_mode, cons
 		return cmd_rolling_config(client, json_mode, argc, argv);
 	if (strcmp(cmd, "pkg-build-config") == 0)
 		return cmd_pkg_build_config(client, json_mode, argc, argv);
-	if (strcmp(cmd, "tls-throttle") == 0)
-		return cmd_tls_throttle(client, json_mode, argc, argv);
-	if (strcmp(cmd, "control-plane-reservation") == 0)
-		return cmd_cpreserve(client, json_mode, argc, argv);
-	if (strcmp(cmd, "kernel-policy") == 0)
-		return cmd_kernel_policy(client, json_mode, argc, argv);
 	if (strcmp(cmd, "esp") == 0)
 		return cmd_esp(client, json_mode, argc, argv);
 	if (strcmp(cmd, "stalls") == 0)
@@ -21077,14 +20653,6 @@ static int dispatch_command(const struct cix_client *client, int json_mode, cons
 		return cmd_logs_top(client, json_mode, argc, argv);
 	if (strcmp(cmd, "dhcp") == 0)
 		return cmd_dhcp(client, json_mode, argc, argv);
-	if (strcmp(cmd, "ksm") == 0)
-		return cmd_ksm(client, json_mode, argc, argv);
-	if (strcmp(cmd, "zswap") == 0)
-		return cmd_zswap(client, json_mode, argc, argv);
-	if (strcmp(cmd, "mcp") == 0)
-		return cmd_mcp(client, json_mode, argc, argv);
-	if (strcmp(cmd, "wireless") == 0)
-		return cmd_wireless(client, json_mode, argc, argv);
 	if (strcmp(cmd, "swap") == 0)
 		return cmd_swap(client, json_mode, argc, argv);
 	if (strcmp(cmd, "host-stats") == 0)
@@ -21138,8 +20706,6 @@ static int dispatch_command(const struct cix_client *client, int json_mode, cons
 			return cmd_kmod_build(client, json_mode, argc - 1, argv + 1);
 		return cmd_kmod(client, json_mode, argc, argv);
 	}
-	if (strcmp(cmd, "modeswitch-policy") == 0)
-		return cmd_modeswitch_policy(client, json_mode, argc, argv);
 	if (strcmp(cmd, "trust-anchors") == 0)
 		return cmd_trust_anchors(client, json_mode, argc, argv);
 	if (strcmp(cmd, "ntp") == 0)
@@ -21582,7 +21148,11 @@ static int cli_complete_candidates(char **words, int nwords, const char *partial
 	 * offers nothing rather than something wrong.
 	 */
 	for (i = 0; i < nwords; i++) {
-		const struct cli_node *next = nvals == 0 ? cli_tree_find(level, words[i]) : NULL;
+		/* ADR-0422: a generated family's tree is the generated one. */
+		const struct cli_node *next =
+		    nvals != 0                                 ? NULL
+		    : i == 0 && cli_family_is_generated(words[0]) ? cli_tree_find(CLI_GEN_TREE, words[0])
+		                                                   : cli_tree_find(level, words[i]);
 
 		if (next != NULL) {
 			node = next;
@@ -21631,8 +21201,13 @@ static int cli_complete_candidates(char **words, int nwords, const char *partial
 				out[n++] = node->flags[i];
 		}
 	}
-	/* At the top level the shell's own words complete too. */
+	/* At the top level the generated families and the shell's own
+	 * words complete too. */
 	if (nwords == 0) {
+		for (i = 0; CLI_GENERATED_FAMILIES[i] != NULL && n < max; i++) {
+			if (plen == 0 || strncmp(CLI_GENERATED_FAMILIES[i], partial, plen) == 0)
+				out[n++] = CLI_GENERATED_FAMILIES[i];
+		}
 		for (i = 0; SHELL_EXTRA_COMMANDS[i] != NULL && n < max; i++) {
 			if (plen == 0 || strncmp(SHELL_EXTRA_COMMANDS[i], partial, plen) == 0)
 				out[n++] = SHELL_EXTRA_COMMANDS[i];

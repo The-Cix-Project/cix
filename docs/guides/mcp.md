@@ -8,7 +8,7 @@ This guide connects one agent. The worked example is `agent-1`, the agent workst
 
 ```sh
 cixctl mcp show    # off on every host until turned on
-cixctl mcp on
+cixctl mcp set --enabled=true
 ```
 
 While it is off, `POST /v1/mcp` answers 503 to a caller holding `mcp:call`. Turning it on or off writes an audit line naming who did it.

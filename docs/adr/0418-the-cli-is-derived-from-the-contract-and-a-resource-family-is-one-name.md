@@ -4,6 +4,8 @@
 
 Accepted by the owner on 2026-12-06, the table in decision 4 included, after the site's engineer found no site tool calling a moving path directly (only MCP tool names, which do not change). He decided the scope: *"every family + REST paths"*, plus completion *"regardless of number of arguments ... covers names and variables like a container name, or a user id"*. He chose the remaining questions the same day: the CLI is **generated** from the contract (decision 1), completion runs **in the cixctl shell only** (decision 6), and a nested name that would collide with a `{name}` collection is a **reserved word** (decision 4). Decision 3 (operation names stay) went unchallenged.
 
+[ADR-0422](0422-a-cli-flag-is-a-field-name-and-a-command-is-the-default-rule.md) completes decision 1 (how a flag is spelled) and, by the owner's choice of 2026-12-07, drops the table of old CLI spellings: an old command is simply unknown, and `CLI_RENAMED` was removed in 0.2.57-773.
+
 ## Context
 
 **One source of truth holds for the API, the dashboard's forms and the MCP tools. It does not hold for the CLI.**

@@ -349,6 +349,53 @@ int main(void)
 		}
 	}
 
+	/*
+	 * ADR-0422 stage 2: the generated families, against this test's own
+	 * daemon. Every family's show answers through its formatter; a set
+	 * runs only where it changes nothing outside the daemon's state
+	 * (the others write /sys, nl80211 or cgroups, which a test daemon
+	 * must not). An old spelling is an unknown flag.
+	 */
+	{
+		struct {
+			const char *args[6];
+			int rc;
+			const char *want;
+		} live[] = {
+			{ { "control-plane-reservation", "show" }, 0, "enabled=" },
+			{ { "kernel-policy", "show" }, 0, "channel:" },
+			{ { "kernel-policy", "set", "--channel=pinned" }, 0, "channel:  pinned" },
+			{ { "ksm", "show" }, 0, "configured :" },
+			{ { "mcp", "set", "--enabled=true" }, 0, "mcp: on" },
+			{ { "mcp", "show" }, 0, "mcp: on" },
+			{ { "modeswitch", "set", "--mode=off" }, 0, "mode: off" },
+			{ { "tls-throttle", "set", "--threshold=7" }, 0, "threshold=7" },
+			{ { "tls-throttle", "status", "show" }, 0, "" },
+			{ { "wireless", "show" }, 0, "configured:" },
+			{ { "zswap", "show" }, 0, "configured:" },
+			{ { "zswap", "set", "--enable" }, 2, "a flag takes a value" },
+			{ { "wireless" }, 2, "wireless set --country=" },
+		};
+		size_t k;
+
+		for (k = 0; k < sizeof(live) / sizeof(live[0]); k++) {
+			char *argv[10] = { "cixctl", PORT_ARG };
+			int a;
+
+			for (a = 0; live[k].args[a] != NULL; a++)
+				argv[2 + a] = (char *)live[k].args[a];
+			argv[2 + a] = NULL;
+			if (run_cli(argv, out, sizeof(out), &rc) != 0 || rc != live[k].rc ||
+			    strstr(out, live[k].want) == NULL) {
+				fprintf(stderr, "FAIL: ADR-0422 cixctl %s %s expected rc %d and \"%s\", "
+				                "got rc %d: %.300s\n",
+				        live[k].args[0], live[k].args[1] != NULL ? live[k].args[1] : "",
+				        live[k].rc, live[k].want, rc, out);
+				ok = 0;
+			}
+		}
+	}
+
 	/* 2. run c1, exits quickly with code 5 */
 	{
 		char *argv[] = { "cixctl",  PORT_ARG,

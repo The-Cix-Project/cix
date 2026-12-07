@@ -12590,7 +12590,6 @@ paths:
         Which names more than one source offers with no choice made (each is
         held: synced from no source), and the operator's choices (ADR-0324).
       operationId: getPkgSourceOwnership
-      x-cix-cli: "pkg source own"
       x-cix-read: state
       x-cix-permission: packages:read
       x-cix-mcp: tool
@@ -12607,7 +12606,6 @@ paths:
         Chooses the source an item comes from when several offer it
         (ADR-0324). source "" or null clears the choice.
       operationId: setPkgSourceOwnership
-      x-cix-cli: "pkg source own"
       x-cix-invalidates: [getPkgSourceOwnership, getPkgArtifactExport, listPkgUpstreamKeys, listPkg, getPkg]
       x-cix-permission: packages:write
       x-cix-mcp: tool
@@ -12707,7 +12705,6 @@ paths:
     get:
       summary: The last recipe commit's state, path, commit and outcome (ADR-0323)
       operationId: getPkgRecipeCommit
-      x-cix-cli: "pkg recipe commit"
       x-cix-read: state
       x-cix-permission: packages:read
       x-cix-mcp: tool
@@ -14722,7 +14719,6 @@ paths:
         A killed build keeps its log, which is the case most worth
         reading.
       operationId: listBuildLogs
-      x-cix-cli: "pkg build logs"
       x-cix-read: state
       x-cix-volatile-fields: [size_bytes, modified_at]
       x-cix-permission: packages:read
@@ -14754,7 +14750,6 @@ paths:
         The filename is validated, not trusted -- it is a path component
         from a request and this opens a file with it.
       operationId: getBuildLog
-      x-cix-cli: "pkg build logs"
       x-cix-read: derived
       x-cix-permission: packages:read
       x-cix-mcp: tool

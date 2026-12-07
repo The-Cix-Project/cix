@@ -2194,6 +2194,7 @@ static char cli_type_code(const char *t)
  */
 /* Whether schema `comp`, or one it names, holds a secret field: a flag
  * whose JSON value is that schema carries the secret too. */
+static void emit_js_string(FILE *o, const char *raw);
 static int cli_schema_has_secret(const char *comp, int depth)
 {
 	const struct comp_schema *s = comp[0] != '\0' ? comp_schema_find(comp) : NULL;
@@ -2297,6 +2298,168 @@ static void cli_emit_flags(FILE *o, const struct api_op *op)
 	fprintf(o, "\t{ NULL, 0, 0, 0, 0, 0, 0, NULL },\n};\n\n");
 }
 
+/* Each CLI operation's command words, as emitted, for the checks and
+ * the completion tree below (ADR-0422). */
+static struct {
+	char words[APIGEN_CLI_MAX];
+	int np;
+	int op; /* index into g_ops */
+} g_cli[APIGEN_MAX_OPS];
+static int g_cli_n;
+
+/*
+ * Two operations must never be one command: the executor would pick
+ * one silently, so the build refuses it. A command whose positional
+ * sits where another command has a word (`storage format NAME` beside
+ * `storage format status`) is not a collision: the longest run of
+ * literal words wins, as the hand tree always resolved it.
+ */
+static void cli_check_words(const char *spec)
+{
+	int a, b, bad = 0;
+
+	for (a = 0; a < g_cli_n; a++)
+		for (b = 0; b < g_cli_n; b++) {
+			if (a == b)
+				continue;
+			if (a < b && strcmp(g_cli[a].words, g_cli[b].words) == 0) {
+				fprintf(stderr, "apigen: %s and %s are both the command \"%s\" (ADR-0422)\n",
+				        g_ops[g_cli[a].op].op_id, g_ops[g_cli[b].op].op_id, g_cli[a].words);
+				bad++;
+			}
+		}
+	if (bad > 0)
+		die_at(spec, 0, "%d CLI command collision(s); give one side x-cix-cli words", bad);
+}
+
+/* The completion tree's nodes: one per distinct word path. */
+#define CLI_TREE_MAX 2048
+static struct {
+	char name[48];
+	int first, next, last; /* children, as a list; -1 for none */
+	int ops[8], nops;      /* g_cli rows whose words end here */
+} g_tn[CLI_TREE_MAX];
+static int g_tn_n;
+
+static int cli_tree_child(int parent, const char *name, size_t n)
+{
+	int c;
+
+	for (c = g_tn[parent].first; c >= 0; c = g_tn[c].next)
+		if (strlen(g_tn[c].name) == n && strncmp(g_tn[c].name, name, n) == 0)
+			return c;
+	if (g_tn_n >= CLI_TREE_MAX || n >= sizeof(g_tn[0].name)) {
+		fprintf(stderr, "apigen: the CLI completion tree outgrew its table\n");
+		exit(1);
+	}
+	c = g_tn_n++;
+	snprintf(g_tn[c].name, sizeof(g_tn[c].name), "%.*s", (int)n, name);
+	g_tn[c].first = g_tn[c].next = g_tn[c].last = -1;
+	g_tn[c].nops = 0;
+	if (g_tn[parent].last >= 0)
+		g_tn[g_tn[parent].last].next = c;
+	else
+		g_tn[parent].first = c;
+	g_tn[parent].last = c;
+	return c;
+}
+
+/* A node's flags: every flag of every row ending at it, once each. */
+static void cli_tree_emit_flags(FILE *o, int id)
+{
+	char seen[256][APIGEN_ID_MAX];
+	int nseen = 0, k;
+
+	fprintf(o, "static const char *const gn_%d_flags[] = {\n", id);
+	for (k = 0; k < g_tn[id].nops; k++) {
+		const struct api_op *op = &g_ops[g_cli[g_tn[id].ops[k]].op];
+		const struct comp_schema *s =
+		    op->req_schema[0] != '\0' && !cli_body_by_hand(op) ? comp_schema_find(op->req_schema)
+		                                                        : NULL;
+		int nf = op->n_query + (s != NULL ? s->n_field : 0), f;
+
+		for (f = 0; f < nf; f++) {
+			const char *name = f < op->n_query ? op->query[f] : s->field[f - op->n_query].name;
+			int d, dup = 0;
+			const char *c;
+
+			if (f >= op->n_query && s->field[f - op->n_query].read_only)
+				continue;
+			for (d = 0; d < nseen; d++)
+				dup |= strcmp(seen[d], name) == 0;
+			if (dup || nseen >= 256)
+				continue;
+			snprintf(seen[nseen++], sizeof(seen[0]), "%s", name);
+			fputs("\t\"--", o);
+			for (c = name; *c != '\0'; c++)
+				fputc(*c == '_' ? '-' : *c, o);
+			fputs("=\",\n", o);
+		}
+	}
+	fprintf(o, "\tNULL\n};\n\n");
+}
+
+static void cli_tree_emit(FILE *o, int id)
+{
+	int c;
+
+	for (c = g_tn[id].first; c >= 0; c = g_tn[c].next)
+		cli_tree_emit(o, c);
+	if (g_tn[id].nops > 0)
+		cli_tree_emit_flags(o, id);
+	if (g_tn[id].first < 0)
+		return;
+	if (id == 0)
+		fprintf(o, "static const struct cli_node CLI_GEN_TREE[] = {\n");
+	else
+		fprintf(o, "static const struct cli_node gn_%d_subs[] = {\n", id);
+	for (c = g_tn[id].first; c >= 0; c = g_tn[c].next) {
+		fprintf(o, "\t{ \"%s\", ", g_tn[c].name);
+		if (g_tn[c].nops > 0)
+			fprintf(o, "gn_%d_flags, ", c);
+		else
+			fprintf(o, "NULL, ");
+		if (g_tn[c].first >= 0)
+			fprintf(o, "gn_%d_subs },\n", c);
+		else
+			fprintf(o, "NULL },\n");
+	}
+	fprintf(o, "\t{ NULL, NULL, NULL }\n};\n\n");
+}
+
+/*
+ * ADR-0422: the generated commands as a completion tree, in cmdtree.h's
+ * own node shape, so the one completion walker reads a generated family
+ * exactly as it reads a hand one. Only where cmdtree.h is included.
+ */
+static void cli_emit_tree(FILE *o)
+{
+	int r;
+
+	g_tn_n = 1;
+	g_tn[0].first = g_tn[0].next = g_tn[0].last = -1;
+	g_tn[0].nops = 0;
+	for (r = 0; r < g_cli_n; r++) {
+		const char *p = g_cli[r].words;
+		int node = 0;
+
+		while (*p != '\0') {
+			const char *e = strchr(p, ' ');
+			size_t n = e != NULL ? (size_t)(e - p) : strlen(p);
+
+			node = cli_tree_child(node, p, n);
+			p += n;
+			while (*p == ' ')
+				p++;
+		}
+		if (g_tn[node].nops < 8)
+			g_tn[node].ops[g_tn[node].nops++] = r;
+	}
+	fprintf(o, "#ifdef CIX_CLI_CMDTREE_H\n");
+	cli_tree_emit(o, 0);
+	fprintf(o, "#endif /* CIX_CLI_CMDTREE_H */\n\n");
+}
+
 static void emit_cli_ops(const char *out_path, const char *spec)
 {
 	FILE *o = fopen(out_path, "w");
@@ -2348,6 +2511,7 @@ static void emit_cli_ops(const char *out_path, const char *spec)
 	        "\tint n_flags;\n"
 	        "\tunsigned char has_body;\n"
 	        "\tunsigned char body_by_hand; /* not typed fields: a hand-written body */\n"
+	        "\tconst char *summary; /* the operation's one line, for help */\n"
 	        "};\n\n",
 	        spec);
 	for (i = 0; i < g_op_count; i++)
@@ -2430,6 +2594,19 @@ static void emit_cli_ops(const char *out_path, const char *spec)
 				exit(1);
 			}
 		}
+		/* An action word after a parameter is the command's verb
+		 * (`container start NAME`), unless another method shares the
+		 * path: then each takes its method's verb, or GET and PUT on
+		 * `/images/{name}/policy` would be one command (ADR-0422). */
+		if (ends_action) {
+			int j;
+
+			for (j = 0; j < g_op_count; j++)
+				if (j != i && strstr(g_ops[j].expose, "cli") != NULL &&
+				    strcmp(g_ops[j].path, op->path) == 0 &&
+				    strcmp(op->method, "POST") != 0)
+					ends_action = 0;
+		}
 		if (!ends_action) {
 			int coll_or_item = ends_item || ends_coll;
 
@@ -2481,12 +2658,23 @@ static void emit_cli_ops(const char *out_path, const char *spec)
 			}
 			fprintf(o, "\" },");
 		}
-		fprintf(o, " }, %d, clif_%s, (int)(sizeof(clif_%s) / sizeof(clif_%s[0])) - 1, %d, %d },\n",
+		fprintf(o, " }, %d, clif_%s, (int)(sizeof(clif_%s) / sizeof(clif_%s[0])) - 1, %d, %d, ",
 		        np, op->op_id, op->op_id, op->op_id, op->has_body ? 1 : 0,
 		        cli_body_by_hand(op));
+		emit_js_string(o, op->summary);
+		fprintf(o, " },\n");
+		if (g_cli_n >= APIGEN_MAX_OPS)
+			die_at(spec, 0, "more CLI operations than APIGEN_MAX_OPS");
+		snprintf(g_cli[g_cli_n].words, sizeof(g_cli[0].words), "%s",
+		         op->cli[0] != '\0' ? op->cli : dflt);
+		g_cli[g_cli_n].np = np;
+		g_cli[g_cli_n].op = i;
+		g_cli_n++;
 	}
-	fprintf(o, "};\n\n#define CLI_OPS_COUNT ((int)(sizeof(CLI_OPS) / sizeof(CLI_OPS[0])))\n\n"
-	           "#endif /* CIX_GENERATED_CLI_OPS_H */\n");
+	fprintf(o, "};\n\n#define CLI_OPS_COUNT ((int)(sizeof(CLI_OPS) / sizeof(CLI_OPS[0])))\n\n");
+	cli_check_words(spec);
+	cli_emit_tree(o);
+	fprintf(o, "#endif /* CIX_GENERATED_CLI_OPS_H */\n");
 	fclose(o);
 }
 
