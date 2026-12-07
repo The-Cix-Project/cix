@@ -94,8 +94,8 @@ Which network is "the management network" is **derived, not stored**: a network'
 
 ```sh
 cixctl management-address show
-cixctl management-address set 172.31.0.5
-cixctl management-address reset
+cixctl management-address set --address=172.31.0.5
+cixctl management-address rm
 ```
 
 `set` takes an address, never a network name. The network is whichever existing network's subnet contains the address, so create that network and attach its interface first; an address in no network's subnet is refused with `400`. The change applies live and then persists: the new listeners are bound before the old ones are torn down, and the superseded address is removed from its bridge a couple of seconds later so the reply to this call still gets out. `reset` drops the box to loopback-only, which is also how you free the management network for deletion.

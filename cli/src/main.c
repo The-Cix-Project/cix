@@ -434,16 +434,6 @@ static const char USAGE_TEXT[] =
 	        "               (ADR-0046); convenience for identification + suggesting FQDNs,\n"
 	        "               never enforced\n"
 	        "  site set [--instance-name=NAME] [--site-name=NAME] [--domain-suffix=NAME]\n"
-	        "  daemon-config show  -- cixd's own listen port and HTTP/HTTPS exposure\n"
-	        "  management-address show  -- the single off-box address cixd answers on,\n"
-	        "                              its bound state and derived network\n"
-	        "  management-address set A.B.C.D  -- set the off-box address (network derived\n"
-	        "                              from it); live and across reboots\n"
-	        "  management-address reset  -- unbind the off-box address; loopback-only\n"
-	        "                              (127.0.0.1 is always bound)\n"
-	        "  daemon-config set [--port=N] [--https-port=N] [--enable-http] [--disable-http]\n"
-	        "               [--enable-https] [--disable-https]\n"
-	        "               -- live, no-restart; only the fields given are changed\n"
 	        "  hostauth config show  -- current admin_groups/idle_timeout_seconds/live-LDAP\n"
 	        "               backend settings (ADR-0144)\n"
 	        "  hostauth config set [--admin-group=NAME ...] [--idle-timeout-seconds=N]\n"
@@ -472,30 +462,6 @@ static const char USAGE_TEXT[] =
 	        "               leave nobody holding identity:write)\n"
 	        "  app-password ls|add NAME|rm NAME  -- your own app passwords, the machine\n"
 	        "               credential scripts send as HTTP Basic (needs a login session)\n"
-	        "  rolling-config show  -- the rolling-restart jitter window and the rollback window\n"
-	        "               (Part 5, ADR-0124; ADR-0323)\n"
-	        "  rolling-config set --jitter-window-seconds=N  -- 0-3600, 0 = no jitter (restart\n"
-	        "               immediately); spreads out simultaneous restarts of every\n"
-	        "               follow_rolling container sharing an image that just rebuilt --\n"
-	        "               a single follow_rolling container can override this default via\n"
-	        "               run --follow-rolling-jitter-seconds=N at creation time\n"
-	        "  rolling-config set --rollback-window-seconds=N  -- 10-3600 (default 300): how long a\n"
-	        "               container rolled to a new image version has to be ready before it\n"
-	        "               goes back to the version before (ADR-0323; see pkg bad-versions)\n"
-	        "  pkg-build-config show  -- how many pkg install/hostbuild jobs may genuinely\n"
-	        "               run at once, and the memory/CPU budget all of them share\n"
-	        "               (ADR-0157/ADR-0165, #85): memory_max, the ceiling a recipe's\n"
-	        "               declared resources { memory } may raise it to, and what the\n"
-	        "               build parent has right now (cix#558)\n"
-	        "  pkg-build-config set [--max-concurrent-jobs=N] [--memory-max=BYTES]\n"
-	        "               [--memory-max-ceiling=BYTES] [--cpu-max=\"QUOTA PERIOD\"]  -- partial\n"
-	        "               update, only the flags given are changed; max-concurrent-jobs is\n"
-	        "               1-10 and lowering it doesn't disrupt jobs already in flight, only\n"
-	        "               future ones; memory-max=0 or cpu-max=\"\" means unlimited; the\n"
-	        "               ceiling is never below memory-max (0 = no ceiling), so raising\n"
-	        "               memory-max past it needs both flags; cpu-max is raw cgroup v2\n"
-	        "               cpu.max syntax (microseconds quota/period, e.g. \"100000 100000\"\n"
-	        "               for one full CPU), same format as run --cpu-max=\n"
 	        "  iso build [--disk=DEV --ip=A.B.C.D --prefix=N --gateway=A.B.C.D\n"
 	        "               --interface=IFNAME] [--wait]  -- assembles a fresh installer ISO\n"
 	        "               server-side (ADR-0064), from the most recent \"cix\"/\"kernel\"/\n"
@@ -614,14 +580,8 @@ static const char USAGE_TEXT[] =
 	        "  server-health [ls] | drain KIND NAME | undrain KIND NAME  -- health of every\n"
 	        "               registered LDAP/DNS/NTP/syslog server; drain takes one out of\n"
 	        "               service deliberately (issue #81)\n"
-	        "  process ls  -- every real process on the box (a direct /proc scan), each\n"
-	        "               correlated to a container by its own real host ppid chain, if any\n"
-	        "               (ADR-0131)\n"
-	        "  process kill PID  -- a real, immediate SIGKILL; refuses pid 1 and this\n"
-	        "               daemon's own pid\n"
 	        "  ping HOST  -- real ICMP echo against an IPv4 address, waits for the result\n"
 	        "               (~2s max) and exits nonzero if unreachable\n"
-	        "  resolv [show]  -- the host's own outbound DNS resolver config (ADR-0076)\n"
 	        "  signing-keys [show]  -- the Secure Boot signing key pair `iso build` needs\n"
 	        "  signing-keys set --key=PATH --cert=PATH  -- install it (ADR-0212)\n"
 	        "  signing-keys clear  -- remove it from this host\n"
@@ -635,7 +595,6 @@ static const char USAGE_TEXT[] =
 	        "  release-key clear  -- remove it from this host\n"
 	        "  catalogue-key [show] | set --key=PATH | clear  -- the Ed25519 key that signs\n"
 	        "               a source's recipe index on the host that writes it (ADR-0324)\n"
-	        "  resolv set [--nameserver=A.B.C.D ...]  -- replace it; no flags clears it\n"
 	        "  sysctl [show]  -- every persisted (daemon-managed) host-level sysctl (ADR-0160)\n"
 	        "  sysctl get KEY  -- live current value (e.g. net.ipv4.ip_forward), persisted or not\n"
 	        "  sysctl set KEY --value=V [--value=V ...] [--no-persist]  -- live write to\n"
@@ -669,8 +628,6 @@ static const char USAGE_TEXT[] =
 	        "               to actually take effect. --keep-on-failure (ADR-0175) leaves a\n"
 	        "               failed build container registered/mounted for real debugging\n"
 	        "               instead of tearing it down\n"
-	        "  time [show]  -- the host's current date/time (ADR-0110)\n"
-	        "  time set --unixtime=N  -- manually set the host clock (clock_settime())\n"
 	        "  ntp config [show]  -- upstream NTP server address list used to sync the\n"
 	        "               host clock\n"
 	        "  ntp config set [--server=A.B.C.D ...]  -- replace it; no flags clears it\n"
@@ -3175,8 +3132,8 @@ static int cmd_sysctl_get(const struct cix_client *c, int json_mode, int argc, c
 }
 
 /* cixctl sysctl set KEY --value=V [--value=V ...] [--no-persist]
- * -- repeatable --value= (matching resolv set's own --nameserver=
- * repeatable-flag convention) builds a JSON array when given more
+ * -- a repeatable --value= (sysctl is a hand command, setContainerSysctls'
+ * body is built by hand, ADR-0422) builds a JSON array when given more
  * than once, a bare JSON string when given exactly once -- either
  * shape the daemon already accepts. */
 #define CLI_SYSCTL_MAX_VALUES 8
@@ -3951,83 +3908,6 @@ static void fmt_resolv(const struct json_value *v)
 		printf("nameserver %s\n", json_as_string(arr->u.array.items[i]));
 }
 
-static int cmd_resolv_show(const struct cix_client *c, int json_mode)
-{
-	struct cix_response r;
-
-	if (cix_client_request(c, CIX_API_getSystemResolv_METHOD, CIX_API_getSystemResolv, NULL, &r) != 0) {
-		fprintf(stderr, "cixctl: could not reach daemon\n");
-		return 1;
-	}
-	return emit(&r, json_mode, fmt_resolv);
-}
-
-/* cixctl resolv set --nameserver=A.B.C.D [--nameserver=A.B.C.D ...]
- * -- repeatable, same convention run's own --network=/--device=/
- * --interface= already use. No flags at all means an empty list --
- * clears the host's own resolver config entirely -- "the absence of a
- * value is itself a real, valid choice" (the same reasoning that makes
- * `management-address reset` a first-class action, ADR-0287). */
-static int cmd_resolv_set(const struct cix_client *c, int json_mode, int argc, char **argv)
-{
-	const char *nameservers[CLI_RESOLV_MAX_NAMESERVERS];
-	int count = 0;
-	int i;
-	struct json_writer w;
-	struct cix_response r;
-
-	for (i = 0; i < argc; i++) {
-		if (strncmp(argv[i], "--nameserver=", 13) == 0) {
-			if (count >= CLI_RESOLV_MAX_NAMESERVERS) {
-				fprintf(stderr, "cixctl: too many --nameserver= flags (max %d)\n",
-				        CLI_RESOLV_MAX_NAMESERVERS);
-				return 2;
-			}
-			nameservers[count++] = argv[i] + 13;
-		} else {
-			fprintf(stderr, "cixctl: unknown resolv set option '%s'\n", argv[i]);
-			return 2;
-		}
-	}
-
-	jw_init(&w);
-	jw_obj_open(&w);
-	jw_key(&w, "nameservers");
-	jw_arr_open(&w);
-	for (i = 0; i < count; i++)
-		jw_str(&w, nameservers[i]);
-	jw_arr_close(&w);
-	jw_obj_close(&w);
-	w.buf[w.len] = '\0';
-
-	if (cix_client_request(c, CIX_API_putSystemResolv_METHOD, CIX_API_putSystemResolv, w.buf, &r) != 0) {
-		jw_free(&w);
-		fprintf(stderr, "cixctl: could not reach daemon\n");
-		return 1;
-	}
-	jw_free(&w);
-	return emit(&r, json_mode, fmt_resolv);
-}
-
-static int cmd_resolv(const struct cix_client *c, int json_mode, int argc, char **argv)
-{
-	const char *sub;
-
-	if (argc < 1)
-		return cmd_resolv_show(c, json_mode);
-
-	sub = argv[0];
-	if (strcmp(sub, "show") == 0)
-		return cmd_resolv_show(c, json_mode);
-	if (strcmp(sub, "set") == 0)
-		return cmd_resolv_set(c, json_mode, argc - 1, argv + 1);
-
-	fprintf(stderr,
-	        "usage: cixctl resolv [show]\n"
-	        "       cixctl resolv set [--nameserver=A.B.C.D ...]\n");
-	return 2;
-}
-
 /* cixctl ntp config show/set, ntp status, ntp server register/ls/
  * unregister, and the separate cixctl time show/set -- task
  * #751-755, mirroring resolv's own upstream-list shape (config) plus
@@ -4445,72 +4325,6 @@ static void fmt_time(const struct json_value *v)
 
 	if (unixtime != NULL && unixtime->type == JSON_NUMBER)
 		printf("unixtime=%lld\n", (long long)unixtime->u.number);
-}
-
-static int cmd_time_show(const struct cix_client *c, int json_mode)
-{
-	struct cix_response r;
-
-	if (cix_client_request(c, CIX_API_getSystemTime_METHOD, CIX_API_getSystemTime, NULL, &r) != 0) {
-		fprintf(stderr, "cixctl: could not reach daemon\n");
-		return 1;
-	}
-	return emit(&r, json_mode, fmt_time);
-}
-
-static int cmd_time_set(const struct cix_client *c, int json_mode, int argc, char **argv)
-{
-	const char *unixtime = NULL;
-	int i;
-	struct json_writer w;
-	struct cix_response r;
-
-	for (i = 0; i < argc; i++) {
-		if (strncmp(argv[i], "--unixtime=", 11) == 0)
-			unixtime = argv[i] + 11;
-		else {
-			fprintf(stderr, "cixctl: unknown time set option '%s'\n", argv[i]);
-			return 2;
-		}
-	}
-	if (unixtime == NULL) {
-		fprintf(stderr, "usage: cixctl time set --unixtime=N\n");
-		return 2;
-	}
-
-	jw_init(&w);
-	jw_obj_open(&w);
-	jw_key(&w, "unixtime");
-	jw_num(&w, atof(unixtime));
-	jw_obj_close(&w);
-	w.buf[w.len] = '\0';
-
-	if (cix_client_request(c, CIX_API_putSystemTime_METHOD, CIX_API_putSystemTime, w.buf, &r) != 0) {
-		jw_free(&w);
-		fprintf(stderr, "cixctl: could not reach daemon\n");
-		return 1;
-	}
-	jw_free(&w);
-	return emit(&r, json_mode, fmt_time);
-}
-
-static int cmd_time(const struct cix_client *c, int json_mode, int argc, char **argv)
-{
-	const char *sub;
-
-	if (argc < 1)
-		return cmd_time_show(c, json_mode);
-
-	sub = argv[0];
-	if (strcmp(sub, "show") == 0)
-		return cmd_time_show(c, json_mode);
-	if (strcmp(sub, "set") == 0)
-		return cmd_time_set(c, json_mode, argc - 1, argv + 1);
-
-	fprintf(stderr,
-	        "usage: cixctl time [show]\n"
-	        "       cixctl time set --unixtime=N\n");
-	return 2;
 }
 
 /*
@@ -7139,56 +6953,6 @@ static void fmt_process_list(const struct json_value *v)
 		fmt_process_line(v->u.array.items[i]);
 }
 
-static int cmd_process_ls(const struct cix_client *c, int json_mode)
-{
-	struct cix_response r;
-
-	if (cix_client_request(c, CIX_API_listSystemProcesses_METHOD, CIX_API_listSystemProcesses, NULL, &r) != 0) {
-		fprintf(stderr, "cixctl: could not reach daemon\n");
-		return 1;
-	}
-	return emit(&r, json_mode, fmt_process_list);
-}
-
-static int cmd_process_kill(const struct cix_client *c, int json_mode, int argc, char **argv)
-{
-	struct cix_response r;
-	char path[64];
-
-	if (argc < 1) {
-		fprintf(stderr, "cixctl: process kill requires a pid\n");
-		return 2;
-	}
-	snprintf(path, sizeof(path), CIX_API_killSystemProcess, argv[0]);
-	if (cix_client_request(c, "DELETE", path, NULL, &r) != 0) {
-		fprintf(stderr, "cixctl: could not reach daemon\n");
-		return 1;
-	}
-	return emit(&r, json_mode, fmt_removed);
-}
-
-static int cmd_process(const struct cix_client *c, int json_mode, int argc, char **argv)
-{
-	const char *sub;
-
-	if (argc < 1) {
-		fprintf(stderr,
-		        "usage: cixctl process ls  -- every real process on the box, correlated to a\n"
-		        "               container by its own real host ppid chain (ADR-0131)\n"
-		        "       cixctl process kill PID  -- a real, immediate SIGKILL; refuses pid 1\n"
-		        "               and this daemon's own pid\n");
-		return 2;
-	}
-	sub = argv[0];
-	if (strcmp(sub, "ls") == 0)
-		return cmd_process_ls(c, json_mode);
-	if (strcmp(sub, "kill") == 0)
-		return cmd_process_kill(c, json_mode, argc - 1, argv + 1);
-
-	fprintf(stderr, "cixctl: unknown process subcommand '%s'\n", sub);
-	return 2;
-}
-
 static void fmt_ping(const struct json_value *v)
 {
 	const char *host = json_str_field(v, "host");
@@ -8728,7 +8492,7 @@ static void fmt_management_address(const struct json_value *v)
 
 	if (!configured) {
 		printf("loopback-only -- cixd answers on 127.0.0.1 and nothing off-box\n");
-		printf("  set an off-box address with: cixctl management-address set A.B.C.D\n");
+		printf("  set an off-box address with: cixctl management-address set --address=A.B.C.D\n");
 		return;
 	}
 	if (unavail != NULL && unavail[0] != '\0') {
@@ -8739,91 +8503,6 @@ static void fmt_management_address(const struct json_value *v)
 	printf("address=%s bound=%s network=%s\n", addr != NULL ? addr : "?",
 	       (bound != NULL && bound[0] != '\0') ? bound : "(not bound)",
 	       net != NULL ? net : "?");
-}
-
-static int cmd_management_address_show(const struct cix_client *c, int json_mode)
-{
-	struct cix_response r;
-
-	if (cix_client_request(c, CIX_API_getManagementAddress_METHOD, CIX_API_getManagementAddress,
-	                        NULL, &r) != 0) {
-		fprintf(stderr, "cixctl: could not reach daemon\n");
-		return 1;
-	}
-	return emit(&r, json_mode, fmt_management_address);
-}
-
-/*
- * Just an address (ADR-0287). The network is derived from it server-side
- * -- there is no interface/prefix/gateway here: interface attach is a
- * network operation, and the upstream default route is /system/routes.
- */
-static int cmd_management_address_set(const struct cix_client *c, int json_mode, const char *addr)
-{
-	struct json_writer w;
-	struct cix_response r;
-
-	jw_init(&w);
-	jw_obj_open(&w);
-	jw_key(&w, "address");
-	jw_str(&w, addr);
-	jw_obj_close(&w);
-	w.buf[w.len] = '\0';
-
-	/*
-	 * The daemon rebinds to the new address before replying, over this
-	 * same already-accepted connection (ADR-0068), so this completes
-	 * even though the address it was sent to is coming up. Point later
-	 * commands at the new address with --host= (or use 127.0.0.1
-	 * locally, which is always bound).
-	 */
-	if (cix_client_request(c, CIX_API_putManagementAddress_METHOD, CIX_API_putManagementAddress,
-	                        w.buf, &r) != 0) {
-		jw_free(&w);
-		fprintf(stderr, "cixctl: could not reach daemon\n");
-		return 1;
-	}
-	jw_free(&w);
-
-	return emit(&r, json_mode, fmt_management_address);
-}
-
-static int cmd_management_address_reset(const struct cix_client *c, int json_mode)
-{
-	struct cix_response r;
-
-	if (cix_client_request(c, CIX_API_deleteManagementAddress_METHOD,
-	                        CIX_API_deleteManagementAddress, NULL, &r) != 0) {
-		fprintf(stderr, "cixctl: could not reach daemon\n");
-		return 1;
-	}
-	return emit(&r, json_mode, fmt_management_address);
-}
-
-static int cmd_management_address(const struct cix_client *c, int json_mode, int argc, char **argv)
-{
-	const char *sub;
-
-	if (argc < 1) {
-		fprintf(stderr, "usage: cixctl management-address show\n"
-		                "       cixctl management-address set A.B.C.D\n"
-		                "       cixctl management-address reset\n");
-		return 2;
-	}
-	sub = argv[0];
-	if (strcmp(sub, "show") == 0)
-		return cmd_management_address_show(c, json_mode);
-	if (strcmp(sub, "set") == 0) {
-		if (argc < 2) {
-			fprintf(stderr, "usage: cixctl management-address set A.B.C.D\n");
-			return 2;
-		}
-		return cmd_management_address_set(c, json_mode, argv[1]);
-	}
-	if (strcmp(sub, "reset") == 0)
-		return cmd_management_address_reset(c, json_mode);
-	fprintf(stderr, "cixctl: unknown management-address subcommand '%s'\n", sub);
-	return 2;
 }
 
 static void fmt_daemon_config(const struct json_value *v)
@@ -8838,110 +8517,6 @@ static void fmt_daemon_config(const struct json_value *v)
 	       (jhttp != NULL && jhttp->type == JSON_BOOL && jhttp->u.boolean) ? "true" : "false",
 	       (jhttps != NULL && jhttps->type == JSON_BOOL && jhttps->u.boolean) ? "true" : "false",
 	       (long)json_as_number(json_object_get(v, "https_port")));
-}
-
-static int cmd_daemon_config_show(const struct cix_client *c, int json_mode)
-{
-	struct cix_response r;
-
-	if (cix_client_request(c, CIX_API_getDaemonConfig_METHOD, CIX_API_getDaemonConfig, NULL, &r) != 0) {
-		fprintf(stderr, "cixctl: could not reach daemon\n");
-		return 1;
-	}
-	return emit(&r, json_mode, fmt_daemon_config);
-}
-
-/*
- * Unlike PUT /v1/system/site, the daemon-config PUT is a genuine
- * partial update server-side (handle_daemon_config_put(), daemon/src/
- * main.c) -- fields not present in the body are left exactly as they
- * are. So this sends only what the operator actually gave on the
- * command line, no fetch-then-merge dance needed.
- */
-static int cmd_daemon_config_set(const struct cix_client *c, int json_mode, int argc, char **argv)
-{
-	const char *port = NULL;
-	const char *https_port = NULL;
-	int want_http = -1;  /* -1: untouched, 0: disable, 1: enable */
-	int want_https = -1;
-	int i;
-	struct json_writer w;
-	struct cix_response r;
-
-	for (i = 0; i < argc; i++) {
-		if (strncmp(argv[i], "--port=", 7) == 0)
-			port = argv[i] + 7;
-		else if (strncmp(argv[i], "--https-port=", 13) == 0)
-			https_port = argv[i] + 13;
-		else if (strcmp(argv[i], "--enable-http") == 0)
-			want_http = 1;
-		else if (strcmp(argv[i], "--disable-http") == 0)
-			want_http = 0;
-		else if (strcmp(argv[i], "--enable-https") == 0)
-			want_https = 1;
-		else if (strcmp(argv[i], "--disable-https") == 0)
-			want_https = 0;
-		else {
-			fprintf(stderr, "cixctl: unknown daemon-config set option '%s'\n", argv[i]);
-			return 2;
-		}
-	}
-	if (port == NULL && https_port == NULL && want_http == -1 && want_https == -1) {
-		fprintf(stderr,
-		        "usage: cixctl daemon-config set [--port=N] [--https-port=N] "
-		        "[--enable-http] [--disable-http] [--enable-https] [--disable-https]\n");
-		return 2;
-	}
-
-	jw_init(&w);
-	jw_obj_open(&w);
-	if (port != NULL) {
-		jw_key(&w, "port");
-		jw_int(&w, atol(port));
-	}
-	if (https_port != NULL) {
-		jw_key(&w, "https_port");
-		jw_int(&w, atol(https_port));
-	}
-	if (want_http != -1) {
-		jw_key(&w, "http_enabled");
-		jw_bool(&w, want_http);
-	}
-	if (want_https != -1) {
-		jw_key(&w, "https_enabled");
-		jw_bool(&w, want_https);
-	}
-	jw_obj_close(&w);
-	w.buf[w.len] = '\0';
-
-	if (cix_client_request(c, CIX_API_putDaemonConfig_METHOD, CIX_API_putDaemonConfig, w.buf, &r) != 0) {
-		jw_free(&w);
-		fprintf(stderr, "cixctl: could not reach daemon\n");
-		return 1;
-	}
-	jw_free(&w);
-
-	return emit(&r, json_mode, fmt_daemon_config);
-}
-
-static int cmd_daemon_config(const struct cix_client *c, int json_mode, int argc, char **argv)
-{
-	const char *sub;
-
-	if (argc < 1) {
-		fprintf(stderr, "usage: cixctl daemon-config show\n"
-		                "       cixctl daemon-config set [--port=N] [--https-port=N] "
-		                "[--enable-http] [--disable-http] [--enable-https] [--disable-https]\n");
-		return 2;
-	}
-	sub = argv[0];
-	if (strcmp(sub, "show") == 0)
-		return cmd_daemon_config_show(c, json_mode);
-	if (strcmp(sub, "set") == 0)
-		return cmd_daemon_config_set(c, json_mode, argc - 1, argv + 1);
-
-	fprintf(stderr, "cixctl: unknown daemon-config subcommand '%s'\n", sub);
-	return 2;
 }
 
 /* ADR-0141 Phase 5: cixctl backup config show|set|status|snapshot-now
@@ -9095,9 +8670,8 @@ static int cmd_backup_config(const struct cix_client *c, int json_mode, int argc
 }
 
 /*
- * Part 5 (ADR-0124): cixctl rolling-config show|set -- mirrors
- * cmd_daemon_config's own shape. ADR-0323 answer 4 adds the rollback
- * window; set sends only the fields given, and the daemon keeps the rest.
+ * Part 5 (ADR-0124), ADR-0323 answer 4: the output of `cixctl
+ * rolling-config show|set`, a generated command (ADR-0422).
  */
 static void fmt_rolling_config(const struct json_value *v)
 {
@@ -9107,89 +8681,9 @@ static void fmt_rolling_config(const struct json_value *v)
 	       (long)json_as_number(json_object_get(v, "rollback_window_seconds")));
 }
 
-static int cmd_rolling_config_show(const struct cix_client *c, int json_mode)
-{
-	struct cix_response r;
-
-	if (cix_client_request(c, CIX_API_getSystemRollingConfig_METHOD, CIX_API_getSystemRollingConfig, NULL, &r) != 0) {
-		fprintf(stderr, "cixctl: could not reach daemon\n");
-		return 1;
-	}
-	return emit(&r, json_mode, fmt_rolling_config);
-}
-
-static int cmd_rolling_config_set(const struct cix_client *c, int json_mode, int argc, char **argv)
-{
-	static const char usage[] = "usage: cixctl rolling-config set [--jitter-window-seconds=N] "
-	                            "[--rollback-window-seconds=N]\n";
-	const char *window = NULL, *rollback = NULL;
-	int i;
-	struct json_writer w;
-	struct cix_response r;
-
-	for (i = 0; i < argc; i++) {
-		if (strncmp(argv[i], "--jitter-window-seconds=", 24) == 0)
-			window = argv[i] + 24;
-		else if (strncmp(argv[i], "--rollback-window-seconds=", 26) == 0)
-			rollback = argv[i] + 26;
-		else {
-			fprintf(stderr, "cixctl: unknown rolling-config set option '%s'\n", argv[i]);
-			return 2;
-		}
-	}
-	if (window == NULL && rollback == NULL) {
-		fputs(usage, stderr);
-		return 2;
-	}
-
-	jw_init(&w);
-	jw_obj_open(&w);
-	if (window != NULL) {
-		jw_key(&w, "jitter_window_seconds");
-		jw_int(&w, atol(window));
-	}
-	if (rollback != NULL) {
-		jw_key(&w, "rollback_window_seconds");
-		jw_int(&w, atol(rollback));
-	}
-	jw_obj_close(&w);
-	w.buf[w.len] = '\0';
-
-	if (cix_client_request(c, CIX_API_putSystemRollingConfig_METHOD, CIX_API_putSystemRollingConfig, w.buf, &r) != 0) {
-		jw_free(&w);
-		fprintf(stderr, "cixctl: could not reach daemon\n");
-		return 1;
-	}
-	jw_free(&w);
-
-	return emit(&r, json_mode, fmt_rolling_config);
-}
-
-static int cmd_rolling_config(const struct cix_client *c, int json_mode, int argc, char **argv)
-{
-	const char *sub;
-
-	if (argc < 1) {
-		fprintf(stderr, "usage: cixctl rolling-config show\n"
-		                "       cixctl rolling-config set [--jitter-window-seconds=N] "
-		                "[--rollback-window-seconds=N]\n");
-		return 2;
-	}
-	sub = argv[0];
-	if (strcmp(sub, "show") == 0)
-		return cmd_rolling_config_show(c, json_mode);
-	if (strcmp(sub, "set") == 0)
-		return cmd_rolling_config_set(c, json_mode, argc - 1, argv + 1);
-
-	fprintf(stderr, "cixctl: unknown rolling-config subcommand '%s'\n", sub);
-	return 2;
-}
-
 /*
- * ADR-0157 Phase 3 / ADR-0165: cixctl pkg-build-config show|set --
- * mirrors cmd_rolling_config's own shape, now four independently
- * settable fields (partial update, only the flags given are changed)
- * instead of one.
+ * ADR-0157 Phase 3 / ADR-0165: the output of `cixctl pkg-build-config
+ * show|set`, a generated command (ADR-0422).
  */
 static void fmt_pkg_build_config(const struct json_value *v)
 {
@@ -9203,116 +8697,6 @@ static void fmt_pkg_build_config(const struct json_value *v)
 	printf("memory_max_effective=%.0f\n",
 	       json_as_number(json_object_get(v, "memory_max_effective")));
 	printf("cpu_max=%s\n", cpu_max != NULL ? cpu_max : "(none)");
-}
-
-static int cmd_pkg_build_config_show(const struct cix_client *c, int json_mode)
-{
-	struct cix_response r;
-
-	if (cix_client_request(c, CIX_API_getSystemPkgBuildConfig_METHOD, CIX_API_getSystemPkgBuildConfig, NULL, &r) != 0) {
-		fprintf(stderr, "cixctl: could not reach daemon\n");
-		return 1;
-	}
-	return emit(&r, json_mode, fmt_pkg_build_config);
-}
-
-static int cmd_pkg_build_config_set(const struct cix_client *c, int json_mode, int argc, char **argv)
-{
-	const char *max_jobs = NULL;
-	const char *memory_max = NULL;
-	const char *memory_max_ceiling = NULL;
-	const char *cpu_max = NULL;
-	int i;
-	struct json_writer w;
-	struct cix_response r;
-
-	/*
-	 * 22, not 23. `--max-concurrent-jobs=` is 22 bytes, and comparing
-	 * 23 included the literal's own NUL -- so this matched only an
-	 * argument that ENDED there, the flag with no value, and every
-	 * real invocation fell through to "unknown option". The offset
-	 * was wrong the same way, so even a match would have dropped the
-	 * first digit of N. ADR-0157 made the concurrent-build limit
-	 * operator-controlled and this is the CLI route to it; it has
-	 * been unreachable for as long as it has existed, while `cixctl
-	 * help` advertised it throughout. Found by hand, trying to set it
-	 * to 1 for a supervised batch of rebuilds.
-	 *
-	 * Left in this file's one idiom rather than rewritten to
-	 * sizeof(): 183 other flags here are matched the same way, and a
-	 * second spelling in one of them is worse than the first. What
-	 * stops this recurring is test_clitree's check 8, which compares
-	 * every such length against its literal -- all 183 of them.
-	 */
-	for (i = 0; i < argc; i++) {
-		if (strncmp(argv[i], "--max-concurrent-jobs=", 22) == 0)
-			max_jobs = argv[i] + 22;
-		else if (strncmp(argv[i], "--memory-max-ceiling=", 21) == 0)
-			memory_max_ceiling = argv[i] + 21;
-		else if (strncmp(argv[i], "--memory-max=", 13) == 0)
-			memory_max = argv[i] + 13;
-		else if (strncmp(argv[i], "--cpu-max=", 10) == 0)
-			cpu_max = argv[i] + 10;
-		else {
-			fprintf(stderr, "cixctl: unknown pkg-build-config set option '%s'\n", argv[i]);
-			return 2;
-		}
-	}
-	if (max_jobs == NULL && memory_max == NULL && memory_max_ceiling == NULL && cpu_max == NULL) {
-		fprintf(stderr, "usage: cixctl pkg-build-config set [--max-concurrent-jobs=N] "
-		                "[--memory-max=BYTES] [--memory-max-ceiling=BYTES] "
-		                "[--cpu-max=\"QUOTA PERIOD\"]\n");
-		return 2;
-	}
-
-	jw_init(&w);
-	jw_obj_open(&w);
-	if (max_jobs != NULL) {
-		jw_key(&w, "max_concurrent_jobs");
-		jw_int(&w, atol(max_jobs));
-	}
-	if (memory_max != NULL) {
-		jw_key(&w, "memory_max");
-		jw_int(&w, atoll(memory_max));
-	}
-	if (memory_max_ceiling != NULL) {
-		jw_key(&w, "memory_max_ceiling");
-		jw_int(&w, atoll(memory_max_ceiling));
-	}
-	if (cpu_max != NULL) {
-		jw_key(&w, "cpu_max");
-		jw_str(&w, cpu_max);
-	}
-	jw_obj_close(&w);
-	w.buf[w.len] = '\0';
-
-	if (cix_client_request(c, CIX_API_putSystemPkgBuildConfig_METHOD, CIX_API_putSystemPkgBuildConfig, w.buf, &r) != 0) {
-		jw_free(&w);
-		fprintf(stderr, "cixctl: could not reach daemon\n");
-		return 1;
-	}
-	jw_free(&w);
-
-	return emit(&r, json_mode, fmt_pkg_build_config);
-}
-
-static int cmd_pkg_build_config(const struct cix_client *c, int json_mode, int argc, char **argv)
-{
-	const char *sub;
-
-	if (argc < 1) {
-		fprintf(stderr, "usage: cixctl pkg-build-config show\n"
-		                "       cixctl pkg-build-config set --max-concurrent-jobs=N\n");
-		return 2;
-	}
-	sub = argv[0];
-	if (strcmp(sub, "show") == 0)
-		return cmd_pkg_build_config_show(c, json_mode);
-	if (strcmp(sub, "set") == 0)
-		return cmd_pkg_build_config_set(c, json_mode, argc - 1, argv + 1);
-
-	fprintf(stderr, "cixctl: unknown pkg-build-config subcommand '%s'\n", sub);
-	return 2;
 }
 
 
@@ -20535,6 +19919,21 @@ static const struct cli_op_present {
 	{ "setWireless", fmt_wireless, NULL },
 	{ "getZswap", fmt_zswap, NULL },
 	{ "setZswap", fmt_zswap, NULL },
+	{ "getDaemonConfig", fmt_daemon_config, NULL },
+	{ "putDaemonConfig", fmt_daemon_config, NULL },
+	{ "getManagementAddress", fmt_management_address, NULL },
+	{ "putManagementAddress", fmt_management_address, NULL },
+	{ "deleteManagementAddress", fmt_management_address, NULL },
+	{ "getSystemPkgBuildConfig", fmt_pkg_build_config, NULL },
+	{ "putSystemPkgBuildConfig", fmt_pkg_build_config, NULL },
+	{ "listSystemProcesses", fmt_process_list, NULL },
+	{ "killSystemProcess", fmt_removed, NULL },
+	{ "getSystemResolv", fmt_resolv, NULL },
+	{ "putSystemResolv", fmt_resolv, NULL },
+	{ "getSystemRollingConfig", fmt_rolling_config, NULL },
+	{ "putSystemRollingConfig", fmt_rolling_config, NULL },
+	{ "getSystemTime", fmt_time, NULL },
+	{ "putSystemTime", fmt_time, NULL },
 };
 
 /*
@@ -20612,14 +20011,6 @@ static int dispatch_command(const struct cix_client *client, int json_mode, cons
 		return cmd_restore(client, json_mode, argc, argv);
 	if (strcmp(cmd, "site") == 0)
 		return cmd_site(client, json_mode, argc, argv);
-	if (strcmp(cmd, "daemon-config") == 0)
-		return cmd_daemon_config(client, json_mode, argc, argv);
-	if (strcmp(cmd, "management-address") == 0)
-		return cmd_management_address(client, json_mode, argc, argv);
-	if (strcmp(cmd, "rolling-config") == 0)
-		return cmd_rolling_config(client, json_mode, argc, argv);
-	if (strcmp(cmd, "pkg-build-config") == 0)
-		return cmd_pkg_build_config(client, json_mode, argc, argv);
 	if (strcmp(cmd, "esp") == 0)
 		return cmd_esp(client, json_mode, argc, argv);
 	if (strcmp(cmd, "stalls") == 0)
@@ -20667,12 +20058,8 @@ static int dispatch_command(const struct cix_client *client, int json_mode, cons
 		return cmd_volume(client, json_mode, argc, argv);
 	if (strcmp(cmd, "kmsg") == 0)
 		return cmd_kmsg(client, json_mode, argc, argv);
-	if (strcmp(cmd, "process") == 0)
-		return cmd_process(client, json_mode, argc, argv);
 	if (strcmp(cmd, "ping") == 0)
 		return cmd_ping(client, json_mode, argc, argv);
-	if (strcmp(cmd, "resolv") == 0)
-		return cmd_resolv(client, json_mode, argc, argv);
 	/*
 	 * Issue #108: `cixctl console NAME` was advertised and unroutable.
 	 * cmd_console()'s own usage string has always said "cixctl console
@@ -20712,8 +20099,6 @@ static int dispatch_command(const struct cix_client *client, int json_mode, cons
 		return cmd_ntp(client, json_mode, argc, argv);
 	if (strcmp(cmd, "syslog") == 0)
 		return cmd_syslog(client, json_mode, argc, argv);
-	if (strcmp(cmd, "time") == 0)
-		return cmd_time(client, json_mode, argc, argv);
 	/*
 	 * All container operations are under the `container` namespace (issue
 	 * #74) -- ls/run/start/stop/pause/unpause/rm/inspect/stats/console/

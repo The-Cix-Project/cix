@@ -88,3 +88,7 @@ The first families moved in 0.2.57-774: `control-plane-reservation`, `kernel-pol
 Moving them found two rule gaps, both fixed in `apigen`:
 - **Two operations had the same words.** GET and PUT on an action-shaped path (`/images/{name}/policy`, `/containers/{name}/files`) both dropped their verb. An action word after a parameter is now the verb only when no other method shares the path. Three overrides made the same collision (`pkg source own`, `pkg recipe commit`, `pkg build logs`) and were removed for the default words.
 - **`apigen` refuses two operations with the same words.** A positional where another command has a literal word (`storage format NAME` beside `storage format status`) is not refused: the longest run of literal words wins, as the hand tree resolved it.
+
+## Implementation note (2026-12-07, stage 2 second batch)
+
+0.2.57-775 moves `daemon-config`, `management-address`, `pkg-build-config`, `process`, `resolv`, `rolling-config` and `time`. Auditing the candidates found one more rule gap: the default rule gives a POST a verb only on a collection or an item, so a POST on a singleton path is named by the path alone (`swap`, `routes`, `iso`, `pki ca`). Where the final word is an action (`reboot`, `sync`) that is right; where it is a noun, the family's own name would run the POST. `swap` and `routes` stay hand-written until the rule tells the two apart (#790).

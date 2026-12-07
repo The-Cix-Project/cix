@@ -19,11 +19,11 @@ cixctl [--host=ADDR] [--port=N] [--json] <command> [args...]
 
 ## Commands generated from the contract
 
-Some command families are generated from [`openapi.yaml`](../api/openapi.yaml) rather than written by hand ([ADR-0422](../adr/0422-a-cli-flag-is-a-field-name-and-a-command-is-the-default-rule.md)): `control-plane-reservation`, `kernel-policy`, `ksm`, `mcp`, `modeswitch`, `tls-throttle`, `wireless` and `zswap`. More move with each release. Their reference is the contract itself: **`cixctl help FAMILY`** prints every command of a family with its flags and summary, and this guide does not repeat them.
+Some command families are generated from [`openapi.yaml`](../api/openapi.yaml) rather than written by hand ([ADR-0422](../adr/0422-a-cli-flag-is-a-field-name-and-a-command-is-the-default-rule.md)): `control-plane-reservation`, `daemon-config`, `kernel-policy`, `ksm`, `management-address`, `mcp`, `modeswitch`, `pkg-build-config`, `process`, `resolv`, `rolling-config`, `time`, `tls-throttle`, `wireless` and `zswap`. More move with each release. Their reference is the contract itself: **`cixctl help FAMILY`** prints every command of a family with its flags and summary, and this guide does not repeat them.
 
 - **A command is its operation's words**: `zswap show`, `zswap set`, `tls-throttle status show`. A path parameter is a positional (`container show NAME`).
-- **A flag is a field name**, with `_` written as `-`: the field `max_pool_percent` is `--max-pool-percent=VALUE`. There is no other spelling, so `zswap set --enable` is now `zswap set --enabled=true`, `mcp on` is `mcp set --enabled=true`, and `wireless set --clear` is `wireless set --country=null`.
-- **A value is written by its type**: a string or number as it is, a boolean as `true` or `false`, `null` where the field takes null, an array as a comma list (or as JSON, `[...]`), and an object as JSON.
+- **A flag is a field name**, with `_` written as `-`: the field `max_pool_percent` is `--max-pool-percent=VALUE`. There is no other spelling, so `zswap set --enable` is now `zswap set --enabled=true`, `mcp on` is `mcp set --enabled=true`, `wireless set --clear` is `wireless set --country=null`, `daemon-config set --enable-https` is `--https-enabled=true`, `management-address set ADDR` is `--address=ADDR`, and `process kill PID` is `process rm PID`.
+- **A value is written by its type**: a string or number as it is, a boolean as `true` or `false`, `null` where the field takes null, an array as a comma list (or as JSON, `[...]`; an empty value is the empty list, so `resolv set --nameservers=` clears the resolvers), and an object as JSON.
 - **`@PATH` reads a value from a file, and `-` from stdin.** A secret takes only these two, never a literal on the command line.
 - **An old spelling is not kept**: it fails as an unknown command or flag (exit 2), and `cixctl help` shows what exists.
 
@@ -191,20 +191,6 @@ Nine sections are replaced whole, the ones a single setter owns: site, daemon, r
 
 Runbooks: [`kernel-build-and-ab-updates.md`](kernel-build-and-ab-updates.md) and [`staying-updated.md`](staying-updated.md).
 
-## Daemon settings
-
-| Command | |
-|---|---|
-| `daemon-config show` | `cixd`'s listen ports and HTTP/HTTPS exposure |
-| `daemon-config set [--port=N] [--https-port=N] [--enable-http] [--disable-http] [--enable-https] [--disable-https]` | Live, no restart; only the flags given change |
-| `management-address show` | The one off-box address `cixd` answers on, whether it is bound, and the network derived from it ([ADR-0287](../adr/0287-the-management-address-is-the-single-truth.md)) |
-| `management-address set A.B.C.D` | Set the off-box address; the network follows from it. Live and persistent. Point later commands at the new address with `--host=` |
-| `management-address reset` | Unbind the off-box address. `127.0.0.1` stays bound |
-| `rolling-config show` | The rolling-restart jitter window (`jitter_window_seconds`) used by `container run --follow-rolling` (ADR-0124), and the rollback window (`rollback_window_seconds`, ADR-0323) |
-| `rolling-config set [--jitter-window-seconds=N] [--rollback-window-seconds=N]` | Jitter 0-3600 (`0` restarts immediately on every rolling reconcile); rollback window 10-3600, how long a rolled container has to be ready before it goes back to the version it ran. Either alone is fine |
-| `pkg-build-config show` | How many package jobs may run at once (`max_concurrent_jobs`, default 10), and the memory and CPU budget all builds share (#85): `memory_max`, the most a recipe's declared `resources { memory }` may raise it to (`memory_max_ceiling`, #558), and what the build parent has right now (`memory_max_effective`) |
-| `pkg-build-config set [--max-concurrent-jobs=N] [--memory-max=BYTES] [--memory-max-ceiling=BYTES] [--cpu-max="QUOTA PERIOD"]` | Change only the flags given. `max-concurrent-jobs` is 1-10; lowering it affects only future jobs. `--memory-max=0` or `--cpu-max=""` means unlimited. The ceiling is never below `memory-max` (0 is no ceiling), so raising `memory-max` past it needs both flags (ADR-0322). `cpu-max` is raw cgroup v2 `cpu.max` syntax, as for `container run --cpu-max=` |
-
 ## Backup and scheduling
 
 | Command | |
@@ -233,8 +219,6 @@ Runbooks: [`kernel-build-and-ab-updates.md`](kernel-build-and-ab-updates.md) and
 | `kmsg [--tail=N]` | The kernel ring buffer (`/dev/kmsg`) over REST (#77) |
 | `logs [--source=kernel\|cixd\|audit\|container] [--level=...] [--container=NAME] [--regex=PATTERN] [--tail=N] [--since=UNIXTS]` | The consolidated log: kernel messages, `cixd` diagnostics, the per-request audit trail and every container's stdout/stderr (ADR-0070, ADR-0126). `--regex=` is a case-insensitive POSIX extended regex on the message text |
 | `logs config [--max-bytes=N] [--min-level=LEVEL]` | Show or set the log's size cap and minimum severity (`emerg`/`alert`/`crit`/`err`\|`error`/`warning`\|`warn`/`notice`/`info`/`debug`, default `debug`) |
-| `process ls` | Every process on the box (a `/proc` scan), each matched to a container through its host parent chain, if any (ADR-0131) |
-| `process kill PID` | Immediate `SIGKILL`; refuses pid 1 and the daemon's own pid |
 | `routes [ls]` | The kernel IPv4 routing table (ADR-0066) |
 | `routes add --dest=A.B.C.D --prefix=N [--gateway=A.B.C.D]` / `routes add --default --gateway=A.B.C.D` | Add a route |
 | `routes rm --dest=A.B.C.D --prefix=N` / `routes rm --default` | Remove one |
@@ -265,15 +249,11 @@ Runbooks: [`kernel-build-and-ab-updates.md`](kernel-build-and-ab-updates.md) and
 | `swap [status]` | Whether the host swap file is enabled (ADR-0069) and which disk it is on |
 | `swap enable --size-mb=N [--disk=NAME]` | Create and activate a swap file; `--disk=` puts it on a disk carrying the `swap` role (#28) |
 | `swap disable` | Deactivate and remove it |
-| `time [show]` | The host's date and time (ADR-0110) |
-| `time set --unixtime=N` | Set the host clock (`clock_settime()`) |
 | `ntp config [show]` | Upstream NTP servers used to set the host clock |
 | `ntp config set [--server=A.B.C.D ...]` | Replace them (up to 3); no flags clears them |
 | `ntp status` | Outcome, source and time of the most recent sync |
 | `ntp sync` | Sync now |
 | `ntp server register --container=NAME` / `ntp server ls` / `ntp server unregister CONTAINER` | Register a running container as an internal NTP source |
-| `resolv [show]` | The host's outbound DNS resolvers (ADR-0076) |
-| `resolv set [--nameserver=A.B.C.D ...]` | Replace them (up to 3), live; no flags clears them |
 | `syslog target register --container=NAME` / `syslog target ls` / `syslog target unregister CONTAINER` | Forward every container log line to a running container as an RFC 3164 UDP datagram, in addition to the log store (ADR-0127) |
 
 ## Storage

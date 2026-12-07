@@ -1308,7 +1308,7 @@ DELETE /v1/system/management-address
 
 Clears the address, stops the off-box listeners, and removes the address from its bridge *unless it coincides with the network's own address* (never deleted out from under the network). The box stays fully reachable on `127.0.0.1`. `management` then derives to `false` on every network. This deliberate loopback-only state is distinct from a *configured* address that could not be bound at boot — that shows up as a non-empty `bind_unavailable`, and such a box must not be treated as a healthy off-box host. Reset is idempotent (a `200` no-op when already unset).
 
-`cixctl management-address show`, `cixctl management-address set A.B.C.D`, and `cixctl management-address reset` are the CLI surface. After a move, point subsequent commands at the new address with `--host=` (or just use the always-present `127.0.0.1` locally).
+`cixctl management-address show`, `cixctl management-address set --address=A.B.C.D`, and `cixctl management-address rm` are the CLI surface. After a move, point subsequent commands at the new address with `--host=` (or just use the always-present `127.0.0.1` locally).
 
 
 ## Per-source-IP throttling for failed HTTPS handshakes (ADR-0134)
@@ -2426,7 +2426,7 @@ DELETE /v1/system/processes/{pid}
 
 A real, immediate `SIGKILL` — no grace period, unlike `DELETE /containers/{name}` (which has real container-lifecycle semantics: the container's own restart policy, network/cgroup teardown, etc.). Refuses `pid 1` outright (`400`): on an installed host `cixd` *is* `pid 1`, and killing init crashes the machine.
 
-**This daemon's own pid is refused too** (`400`), whatever number it carries. On an installed host that is `pid 1` and the rule above already covers it; a `cixd` started by hand is refused for the same reason, since nothing would bring it back and the caller would be left with no control plane and no way to say so. ADR-0246 briefly made this killable-when-supervised, and ADR-0247 removed the supervisor along with that allowance. Every other pid is allowed, **including one that happens to belong to a running container** — killing a container's own init pid this way is exactly equivalent to that container crashing on its own; the existing `SIGCHLD`-driven exit handling already covers it correctly, restart policy and all. `404` for a pid that isn't currently running, `400` for a non-numeric path segment. `cixctl process ls`/`process kill PID` is the CLI surface.
+**This daemon's own pid is refused too** (`400`), whatever number it carries. On an installed host that is `pid 1` and the rule above already covers it; a `cixd` started by hand is refused for the same reason, since nothing would bring it back and the caller would be left with no control plane and no way to say so. ADR-0246 briefly made this killable-when-supervised, and ADR-0247 removed the supervisor along with that allowance. Every other pid is allowed, **including one that happens to belong to a running container** — killing a container's own init pid this way is exactly equivalent to that container crashing on its own; the existing `SIGCHLD`-driven exit handling already covers it correctly, restart policy and all. `404` for a pid that isn't currently running, `400` for a non-numeric path segment. `cixctl process ls`/`process rm PID` is the CLI surface.
 
 ## Reading a file back out of a container
 

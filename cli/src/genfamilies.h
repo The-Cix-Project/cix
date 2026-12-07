@@ -16,10 +16,17 @@
 
 static const char *const CLI_GENERATED_FAMILIES[] = {
 	"control-plane-reservation",
+	"daemon-config",
 	"kernel-policy",
 	"ksm",
+	"management-address",
 	"mcp",
 	"modeswitch",
+	"pkg-build-config",
+	"process",
+	"resolv",
+	"rolling-config",
+	"time",
 	"tls-throttle",
 	"wireless",
 	"zswap",

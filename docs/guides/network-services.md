@@ -76,7 +76,7 @@ Three separate settings, often confused:
 | Setting | Who it affects | Command |
 |---|---|---|
 | Forwarders | What the DNS containers ask for names they are not authoritative for | `cixctl dns forwarders set` |
-| Host resolver | What the host itself (package fetches, git, `curl`) resolves through — up to 3 addresses | `cixctl resolv set --nameserver=A.B.C.D ...` ([ADR-0076](../adr/0076-host-dns-resolver-config.md)); `dns provision` sets it for you |
+| Host resolver | What the host itself (package fetches, git, `curl`) resolves through — up to 3 addresses | `cixctl resolv set --nameservers=A.B.C.D,...` ([ADR-0076](../adr/0076-host-dns-resolver-config.md)); `dns provision` sets it for you |
 | Container resolver | What a container's own `/etc/resolv.conf` names | Default: the registered DNS servers that share a network with it, up to 3 ([ADR-0295](../adr/0295-a-container-in-the-directory-can-read-it.md)); override with `--dns-server=A.B.C.D` on `container run` or `dns_servers` in a deployment ([ADR-0143](../adr/0143-container-dns-servers-field.md)) |
 
 The usual arrangement: forwarders at real upstream resolvers, the host resolver at the DNS containers, and containers left on the default. Then the host and every container resolve both internal names and the internet through one path.
@@ -171,7 +171,7 @@ cixctl ntp server unregister ntp-1
 
 Registration is bookkeeping only: the container's address is looked up fresh at every sync, and nothing is written into it. The shipped `ntp-*` deployments carry chrony's own configuration as a staged file and grant it `CAP_SYS_TIME` with `cap_add`.
 
-The clock can be set by hand with `cixctl time set --unixtime=N` (`cixctl time` shows it); the next sync overwrites it. Full contract: [NTP: host clock sync](../api/README.md#ntp-host-clock-sync-adr-0110).
+The clock can be set by hand with `cixctl time set --unixtime=N` (`cixctl time show` shows it); the next sync overwrites it. Full contract: [NTP: host clock sync](../api/README.md#ntp-host-clock-sync-adr-0110).
 
 ## Syslog
 

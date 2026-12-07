@@ -281,7 +281,7 @@ The install is then allowed, and every path it shares with `util-linux` becomes 
 
 ### Declaring how much memory the build needs
 
-Every build shares one memory budget, `memory_max` in `cixctl pkg-build-config` (2 GiB by default, #85). A package whose build needs more says so at package level, after `requires` and any `replaces` and before `metadata` and the first phase ([ADR-0322](../adr/0322-a-recipe-declares-its-build-memory-within-an-operator-ceiling.md)):
+Every build shares one memory budget, `memory_max` in `cixctl pkg-build-config show` (2 GiB by default, #85). A package whose build needs more says so at package level, after `requires` and any `replaces` and before `metadata` and the first phase ([ADR-0322](../adr/0322-a-recipe-declares-its-build-memory-within-an-operator-ceiling.md)):
 
 ```
 resources {

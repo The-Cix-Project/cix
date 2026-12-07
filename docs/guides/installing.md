@@ -97,7 +97,7 @@ It then formats, writes the system, and reboots into a running `cixd` at the IP 
 ```
 cixctl network create --name=lan --subnet=192.168.15.0 --prefix=24
 cixctl network attach-interface lan --interface=eth0
-cixctl management-address set 192.168.15.95
+cixctl management-address set --address=192.168.15.95
 cixctl routes add --default --gateway=192.168.15.1
 ```
 
@@ -139,7 +139,7 @@ network attach-interface management --interface=<the right name>
 
 ### Outbound DNS on a fresh install
 
-Set the host's resolvers with `cixctl resolv set --nameserver=A.B.C.D` (up to three). It takes effect immediately, with no reboot, and anything the box fetches for itself (an artifact cache, a package source) resolves through them.
+Set the host's resolvers with `cixctl resolv set --nameservers=A.B.C.D[,A.B.C.D...]` (up to three). It takes effect immediately, with no reboot, and anything the box fetches for itself (an artifact cache, a package source) resolves through them.
 
 This platform's own `.internal` DNS (the `dns-1`/`dns-2` containers) is a
 separate mechanism; see the DNS section of
@@ -173,8 +173,8 @@ The `--ip=`/`--prefix=`/`--gateway=`/`--interface=` values above are a one-time 
 ```sh
 cixctl --host=<install-ip> daemon-config show
 cixctl --host=<install-ip> daemon-config set --port=8080
-cixctl --host=<install-ip> daemon-config set --enable-https
-cixctl --host=<install-ip> management-address set 192.168.20.5
+cixctl --host=<install-ip> daemon-config set --https-enabled=true
+cixctl --host=<install-ip> management-address set --address=192.168.20.5
 ```
 
 The same calls with `curl`:
@@ -189,7 +189,7 @@ curl -X PUT http://<install-ip>:80/v1/system/daemon-config \
 
 Once write-gating is active, every `curl` call here, read or write, needs `-H "Authorization: Bearer <token>"`.
 
-Every change here is applied live (no reboot, no restart — `cixd` runs as real PID 1 on an installed system, so there is no restart to fall back on) and persisted, so it survives a real one too. `https_enabled` (and `http_enabled`) both already default to `true` on a fresh install (ADR-0171), on ports 80/443 — but HTTPS has nothing to actually serve TLS with until a PKI root CA is bootstrapped (`POST /v1/pki/ca`, which also auto-issues the `"host"` leaf certificate HTTPS reuses), so a genuinely fresh install's own first boot just has the HTTPS listener silently not come up (logged, non-fatal). Once PKI is bootstrapped, re-running `daemon-config set --enable-https` (even though it's already logically enabled) brings the listener up immediately, live, with no reboot needed — the handler checks whether the listener is actually running, not just the persisted flag. `management-address set` needs an existing network whose subnet contains the new address, and refuses (400) otherwise. Check that you can reach the new address before relying on it: a mistake here has no remote undo, only the console (above), which always answers on `127.0.0.1`.
+Every change here is applied live (no reboot, no restart — `cixd` runs as real PID 1 on an installed system, so there is no restart to fall back on) and persisted, so it survives a real one too. `https_enabled` (and `http_enabled`) both already default to `true` on a fresh install (ADR-0171), on ports 80/443 — but HTTPS has nothing to actually serve TLS with until a PKI root CA is bootstrapped (`POST /v1/pki/ca`, which also auto-issues the `"host"` leaf certificate HTTPS reuses), so a genuinely fresh install's own first boot just has the HTTPS listener silently not come up (logged, non-fatal). Once PKI is bootstrapped, re-running `daemon-config set --https-enabled=true` (even though it's already logically enabled) brings the listener up immediately, live, with no reboot needed — the handler checks whether the listener is actually running, not just the persisted flag. `management-address set` needs an existing network whose subnet contains the new address, and refuses (400) otherwise. Check that you can reach the new address before relying on it: a mistake here has no remote undo, only the console (above), which always answers on `127.0.0.1`.
 
 ## Secure Boot
 

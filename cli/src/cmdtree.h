@@ -149,31 +149,6 @@ static const struct cli_node n_site_subs[] = {
 	{ NULL, NULL, NULL },
 };
 
-static const char *const n_daemon_config_set_flags[] = {
-	"--disable-http",
-	"--disable-https",
-	"--enable-http",
-	"--enable-https",
-	"--https-port=",
-	"--port=",
-	NULL
-};
-
-static const struct cli_node n_daemon_config_subs[] = {
-	{ "set", n_daemon_config_set_flags, NULL },
-	{ "show", NULL, NULL },
-	{ NULL, NULL, NULL },
-};
-
-/* ADR-0287: management-address set takes a positional address, not
- * flags -- the network is derived from it. */
-static const struct cli_node n_management_address_subs[] = {
-	{ "set", NULL, NULL },
-	{ "show", NULL, NULL },
-	{ "reset", NULL, NULL },
-	{ NULL, NULL, NULL },
-};
-
 static const char *const n_backup_config_set_flags[] = {
 	"--clear-disk",
 	"--disable",
@@ -194,32 +169,6 @@ static const struct cli_node n_backup_config_subs[] = {
 /* ADR-0418: `backup` downloads a bundle; `backup config` is its family. */
 static const struct cli_node n_backup_subs[] = {
 	{ "config", NULL, n_backup_config_subs },
-	{ NULL, NULL, NULL },
-};
-
-static const char *const n_rolling_config_set_flags[] = {
-	"--jitter-window-seconds=",
-	"--rollback-window-seconds=",
-	NULL
-};
-
-static const struct cli_node n_rolling_config_subs[] = {
-	{ "set", n_rolling_config_set_flags, NULL },
-	{ "show", NULL, NULL },
-	{ NULL, NULL, NULL },
-};
-
-static const char *const n_pkg_build_config_set_flags[] = {
-	"--cpu-max=",
-	"--max-concurrent-jobs=",
-	"--memory-max-ceiling=",
-	"--memory-max=",
-	NULL
-};
-
-static const struct cli_node n_pkg_build_config_subs[] = {
-	{ "set", n_pkg_build_config_set_flags, NULL },
-	{ "show", NULL, NULL },
 	{ NULL, NULL, NULL },
 };
 
@@ -606,23 +555,6 @@ static const char *const n_kmsg_flags[] = {
 	NULL
 };
 
-static const struct cli_node n_process_subs[] = {
-	{ "kill", NULL, NULL },
-	{ "ls", NULL, NULL },
-	{ NULL, NULL, NULL },
-};
-
-static const char *const n_resolv_set_flags[] = {
-	"--nameserver=",
-	NULL
-};
-
-static const struct cli_node n_resolv_subs[] = {
-	{ "set", n_resolv_set_flags, NULL },
-	{ "show", NULL, NULL },
-	{ NULL, NULL, NULL },
-};
-
 static const char *const n_console_flags[] = {
 	"--console=",
 	NULL
@@ -785,17 +717,6 @@ static const struct cli_node n_syslog_target_subs[] = {
 
 static const struct cli_node n_syslog_subs[] = {
 	{ "target", NULL, n_syslog_target_subs },
-	{ NULL, NULL, NULL },
-};
-
-static const char *const n_time_set_flags[] = {
-	"--unixtime=",
-	NULL
-};
-
-static const struct cli_node n_time_subs[] = {
-	{ "set", n_time_set_flags, NULL },
-	{ "show", NULL, NULL },
 	{ NULL, NULL, NULL },
 };
 
@@ -1697,10 +1618,6 @@ static const struct cli_node CLI_TREE[] = {
 	{ "backup", n_backup_flags, n_backup_subs },
 	{ "restore", n_restore_flags, NULL },
 	{ "site", NULL, n_site_subs },
-	{ "daemon-config", NULL, n_daemon_config_subs },
-	{ "management-address", NULL, n_management_address_subs },
-	{ "rolling-config", NULL, n_rolling_config_subs },
-	{ "pkg-build-config", NULL, n_pkg_build_config_subs },
 	{ "esp", n_esp_flags, n_esp_subs },
 	{ "stalls", NULL, NULL },
 	{ "events", n_events_flags, n_events_subs },
@@ -1719,9 +1636,7 @@ static const struct cli_node CLI_TREE[] = {
 	{ "software", NULL, NULL },
 	{ "volume", n_volume_flags, n_volume_subs },
 	{ "kmsg", n_kmsg_flags, NULL },
-	{ "process", NULL, n_process_subs },
 	{ "ping", NULL, NULL },
-	{ "resolv", NULL, n_resolv_subs },
 	{ "console", n_console_flags, NULL },
 	{ "release-key", NULL, n_release_key_subs },
 	{ "catalogue-key", NULL, n_release_key_subs },
@@ -1731,7 +1646,6 @@ static const struct cli_node CLI_TREE[] = {
 	{ "kmod", NULL, n_kmod_family_subs },
 	{ "ntp", NULL, n_ntp_subs },
 	{ "syslog", NULL, n_syslog_subs },
-	{ "time", NULL, n_time_subs },
 	{ "container", NULL, n_container_subs },
 	{ "deployment", NULL, n_deployment_subs },
 	{ "network", NULL, n_network_subs },

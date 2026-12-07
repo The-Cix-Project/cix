@@ -6,6 +6,13 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### Seven more command families are generated from the contract (ADR-0422 stage 2, 0.2.57-775)
+
+- **What changed:** `daemon-config`, `management-address`, `pkg-build-config`, `process`, `resolv`, `rolling-config` and `time` run through the generated executor, with their hand parsers, usage entries, completion nodes and cli-reference rows removed. The output is the same hand formatting.
+- **Spellings that changed:** `daemon-config set --enable-https` is `--https-enabled=true` (and likewise for the other three http/https flags); `management-address set ADDR` is `set --address=ADDR`, and `reset` is `rm`; `process kill PID` is `process rm PID`; `resolv set --nameserver=A --nameserver=B` is `resolv set --nameservers=A,B`, and clearing is `--nameservers=` instead of no flags. A bare `time` or `resolv` prints the family's commands instead of showing.
+- **Not moved yet:** `swap` and `routes` make one request per command, but the default rule names a POST on a singleton path after the path itself (`swap`, `routes`), so typing the family's name would create something. They stay hand-written until that rule is settled (#790).
+- **Gate:** `test_cli` runs every newly moved family's show against its daemon, the sets that touch only the daemon's own state (`pkg-build-config`, `resolv` including the empty list, `rolling-config`), and checks that `process kill` is refused.
+
 ### Eight command families are generated from the contract (ADR-0422 stage 2, 0.2.57-774)
 
 - **What changed:** `control-plane-reservation`, `kernel-policy`, `ksm`, `mcp`, `modeswitch`, `tls-throttle`, `wireless` and `zswap` run through the generated executor. Their commands, flags, help and completion come from `openapi.yaml`, and their hand-written parsers, usage entries and completion nodes are gone. The output is the same line formatting as before.

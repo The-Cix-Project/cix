@@ -130,7 +130,7 @@ Containers still holding certs delivered from the previous store are not restage
 Requires a bootstrapped root CA first (`cixctl pki ca bootstrap`, above) — the daemon reuses its own already-issued `"host"` leaf rather than a separate certificate:
 
 ```sh
-cixctl daemon-config set --enable-https
+cixctl daemon-config set --https-enabled=true
 ```
 
 Starts a second, independent listener on `--https-port=` (default `443`), live immediately. `daemon-config` owns only the ports and HTTP/HTTPS exposure; *where* `cixd` listens off-box is the management address ([`networking.md`](networking.md#the-management-network)). Full contract: [`docs/api/README.md`](../api/README.md#http-https-and-the-listen-port).
