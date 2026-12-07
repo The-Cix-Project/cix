@@ -46,10 +46,16 @@ struct rd_ctx {
 	long count;
 };
 
+/*
+ * What container_dev_stage_baseline() makes at every start, host-side
+ * and so outside cixd's staging record: the baseline nodes, and the
+ * /dev/ptmx link it makes beside them.
+ */
 static const char *const g_baseline_dev_paths[] = {
 #define ROOTFSDIFF_DEV_(name, maj, min) "/dev/" name,
 	CIX_BASELINE_DEVICES(ROOTFSDIFF_DEV_)
 #undef ROOTFSDIFF_DEV_
+	"/dev/ptmx",
 };
 
 static int cmp_name(const void *a, const void *b)
@@ -122,15 +128,37 @@ static const char *type_of(mode_t m)
 	return "other";
 }
 
-static int is_staged(const struct rd_ctx *c, const char *path)
+/* below is beneath dir: "/etc/x" is beneath "/etc", "/etcx" is not. */
+static int is_beneath(const char *below, const char *dir)
 {
-	size_t i;
+	size_t n = strlen(dir);
+
+	return strncmp(below, dir, n) == 0 && below[n] == '/';
+}
+
+/*
+ * A path is staged when cixd makes it at every start: it is in the
+ * create's record, or it is a baseline device. A directory is staged
+ * too when a staged path lies beneath it, since staging creates the
+ * parents of what it writes.
+ */
+static int is_staged(const struct rd_ctx *c, const char *path, mode_t mode)
+{
+	size_t i, nbase = sizeof(g_baseline_dev_paths) / sizeof(g_baseline_dev_paths[0]);
 
 	if (c->nstaged > 0 &&
 	    bsearch(&path, c->staged, c->nstaged, sizeof(*c->staged), cmp_name) != NULL)
 		return 1;
-	for (i = 0; i < sizeof(g_baseline_dev_paths) / sizeof(g_baseline_dev_paths[0]); i++)
+	for (i = 0; i < nbase; i++)
 		if (strcmp(path, g_baseline_dev_paths[i]) == 0)
+			return 1;
+	if (!S_ISDIR(mode))
+		return 0;
+	for (i = 0; i < c->nstaged; i++)
+		if (is_beneath(c->staged[i], path))
+			return 1;
+	for (i = 0; i < nbase; i++)
+		if (is_beneath(g_baseline_dev_paths[i], path))
 			return 1;
 	return 0;
 }
@@ -145,7 +173,7 @@ static void emit(struct rd_ctx *c, const char *path, const char *change, mode_t 
 	jw_key(c->w, "type");
 	jw_str(c->w, type_of(mode));
 	jw_key(c->w, "staged");
-	jw_bool(c->w, is_staged(c, path));
+	jw_bool(c->w, is_staged(c, path, mode));
 	jw_obj_close(c->w);
 	c->count++;
 }

@@ -302,7 +302,7 @@ static int expect_changes(const struct cix_client *c, const char *name, const ch
 	struct cix_response r;
 	const struct json_value *changes;
 	const char *s;
-	int ok = 1, saw_staged = 0, saw_written = 0;
+	int ok = 1, saw_staged = 0, saw_written = 0, unstaged = 0;
 	size_t i;
 
 	snprintf(path, sizeof(path), "/v1/containers/%s/rootfs/changes", name);
@@ -341,6 +341,8 @@ static int expect_changes(const struct cix_client *c, const char *name, const ch
 
 		if (p == NULL || ch == NULL)
 			continue;
+		if (!staged)
+			unstaged++;
 		if (strcmp(p, "/etc/bird.conf") == 0 && staged && strcmp(ch, "added") == 0)
 			saw_staged = 1;
 		if (strcmp(p, "/etc/written.txt") == 0 && !staged && strcmp(ch, "added") == 0)
@@ -354,6 +356,16 @@ static int expect_changes(const struct cix_client *c, const char *name, const ch
 	if (saw_written != want_written) {
 		fprintf(stderr, "FAIL: %s changes %s /etc/written.txt: %.600s\n", name,
 		        want_written ? "do not name" : "still name", r.body != NULL ? r.body : "");
+		ok = 0;
+	}
+	/*
+	 * Everything else in this nearly empty image was made by cixd or the
+	 * runtime at the start, so it must be marked staged: an unstaged entry
+	 * here is noise an operator's audit would read as a write to keep.
+	 */
+	if (unstaged != want_written) {
+		fprintf(stderr, "FAIL: %s changes have %d unstaged entries, expected %d: %.2000s\n",
+		        name, unstaged, want_written, r.body != NULL ? r.body : "");
 		ok = 0;
 	}
 	cix_response_free(&r);

@@ -299,6 +299,25 @@ struct device_spec {
 	X("tty", 5, 0)
 
 /*
+ * ADR-0421: the directories mountns_pivot() creates on a container's
+ * rootfs at every start, to mount over. cixd notes them as staged, so
+ * GET /v1/containers/{name}/rootfs/changes does not report them as the
+ * container's own writes. test_rootfsdiff reads src/mountns.c and
+ * fails when a mkdir("/...") there is missing from this list, or this
+ * list names one it does not make.
+ */
+#define CIX_RUNTIME_MOUNT_POINTS(X)                                                                \
+	X("/proc")                                                                                 \
+	X("/sys")                                                                                  \
+	X("/sys/fs")                                                                               \
+	X("/sys/fs/cgroup")                                                                        \
+	X("/run")                                                                                  \
+	X("/tmp")                                                                                  \
+	X("/dev")                                                                                  \
+	X("/dev/pts")                                                                              \
+	X("/dev/shm")
+
+/*
  * Provenance of the sixth entry, kept here because it is a measurement
  * and this is now where the list lives.
  *

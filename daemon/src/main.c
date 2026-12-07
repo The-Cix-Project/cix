@@ -20276,7 +20276,21 @@ static int create_or_check_container(const char *body, size_t body_len,
 		json_free(root);
 		return 500;
 	}
-	stage_record_finish(rootfs_dir); /* ADR-0421: the last write cixd makes into it */
+	/*
+	 * ADR-0421: what the container's own start will make on the rootfs
+	 * too, every time: the runtime's mount points and each volume's.
+	 * Then the record is complete, after the last write cixd makes.
+	 */
+	{
+		int v;
+
+#define CIXD_NOTE_MOUNT_POINT_(p) stage_record_note(stage_dir, p);
+		CIX_RUNTIME_MOUNT_POINTS(CIXD_NOTE_MOUNT_POINT_)
+#undef CIXD_NOTE_MOUNT_POINT_
+		for (v = 0; v < spec.volume_count; v++)
+			stage_record_note(stage_dir, spec.volumes[v].mount_path);
+	}
+	stage_record_finish(rootfs_dir);
 
 	/*
 	 * Always-on stdout/stderr capture for an ordinary, operator-created
@@ -24940,14 +24954,16 @@ static void deployment_replace(int fd, const char *name, struct container_def *d
 	 * next start. */
 	if (proot != NULL && (!container_category_ok(json_object_get(proot, "category")) ||
 	                      !container_roll_group_ok(json_object_get(proot, "roll_group")) ||
-	                      !container_roll_order_ok(json_object_get(proot, "roll_order")))) {
+	                      !container_roll_order_ok(json_object_get(proot, "roll_order")) ||
+	                      !containerdef_rootfs_ok(json_object_get(proot, "rootfs")))) {
 		json_free(proot);
 		json_free(oroot);
 		jw_free(&w);
 		respond_error(fd, 400, "Bad Request",
 		              CONTAINER_CATEGORY_RULE "; roll_group must be 1-63 characters of letters, "
 		                                      "digits, '_' or '-'; " CONTAINER_ROLL_ORDER_RULE
-		                                      " -- nothing was changed");
+		                                      "; rootfs is \"ephemeral\" or \"persistent\" "
+		                                      "(ADR-0421) -- nothing was changed");
 		return;
 	}
 

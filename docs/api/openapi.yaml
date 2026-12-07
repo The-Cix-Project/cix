@@ -15845,9 +15845,10 @@ paths:
 
         `staged: true` marks a path cixd itself wrote at the container's
         last create (its declared `files`, cix-init, the name-service and
-        resolver files, issued certificates and secrets). Those are
-        written again at every create, so they are never state a
-        container would lose. For a `persistent` container the list is
+        resolver files, issued certificates and secrets, the baseline
+        device nodes), a mount point every start creates, and an added
+        directory with a staged path beneath it. Those are made again at
+        every create, so they are never state a container would lose. For a `persistent` container the list is
         everything written since its snapshot was made; for an
         `ephemeral` one, what the current run has written.
 

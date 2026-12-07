@@ -10,6 +10,7 @@
  */
 #include "json.h"
 #include "rootfsdiff.h"
+#include "container.h" /* CIX_RUNTIME_MOUNT_POINTS */
 
 #include <errno.h>
 #include <fcntl.h>
@@ -81,6 +82,71 @@ static long diff(const char *ctr, const char *img, const char *const *staged, si
 	jw_arr_close(w);
 	jw_obj_close(w);
 	return count;
+}
+
+/*
+ * CIX_RUNTIME_MOUNT_POINTS is a copy of what mountns_pivot() makes, so it
+ * is held to src/mountns.c: every mkdir("/...") there, outside a comment,
+ * is in the list, and every entry is one of them. Comments are skipped
+ * because the file discusses mkdir("/dev/pts", ...) in prose.
+ */
+static void check_mount_points_match_mountns(void)
+{
+	static const char *const listed[] = {
+#define ROOTFSDIFF_TEST_MP_(p) p,
+		CIX_RUNTIME_MOUNT_POINTS(ROOTFSDIFF_TEST_MP_)
+#undef ROOTFSDIFF_TEST_MP_
+	};
+	size_t nlisted = sizeof(listed) / sizeof(listed[0]), i;
+	int seen[sizeof(listed) / sizeof(listed[0])] = { 0 };
+	FILE *f = fopen("src/mountns.c", "r");
+	char line[1024];
+	int found = 0;
+
+	if (f == NULL) {
+		fail("open src/mountns.c (run from the repository root)");
+		return;
+	}
+	while (fgets(line, sizeof(line), f) != NULL) {
+		const char *s = line, *p;
+
+		while (*s == ' ' || *s == '\t')
+			s++;
+		if (*s == '*' || (s[0] == '/' && (s[1] == '*' || s[1] == '/')))
+			continue;
+		for (p = strstr(s, "mkdir(\"/"); p != NULL; p = strstr(p + 1, "mkdir(\"/")) {
+			const char *b = p + 7, *e = strchr(b, '"');
+			char path[256];
+			int hit = 0;
+
+			if (e == NULL || (size_t)(e - b) >= sizeof(path))
+				continue;
+			memcpy(path, b, (size_t)(e - b));
+			path[e - b] = '\0';
+			found++;
+			for (i = 0; i < nlisted; i++)
+				if (strcmp(listed[i], path) == 0) {
+					seen[i] = 1;
+					hit = 1;
+				}
+			if (!hit) {
+				fprintf(stderr, "  src/mountns.c makes %s, which CIX_RUNTIME_MOUNT_POINTS "
+				                "does not list\n",
+				        path);
+				fail("a mount point missing from include/container.h");
+			}
+		}
+	}
+	fclose(f);
+	for (i = 0; i < nlisted; i++)
+		if (!seen[i]) {
+			fprintf(stderr, "  CIX_RUNTIME_MOUNT_POINTS lists %s, which src/mountns.c "
+			                "does not make\n",
+			        listed[i]);
+			fail("a mount point listed that nothing makes");
+		}
+	if (found == 0)
+		fail("no mkdir(\"/...\") found in src/mountns.c -- the scan is broken");
 }
 
 int main(void)
@@ -186,6 +252,38 @@ int main(void)
 		fail("an untouched path is listed");
 	jw_free(&w);
 
+	/*
+	 * 2b. A directory staging created for a staged file is staged; a
+	 * directory the container made is not. /cfg holds a staged file,
+	 * /cfgx (a name with /cfg as its prefix) does not.
+	 */
+	dir(ctr, "/cfg");
+	put(ctr, "/cfg/app.conf", "c");
+	dir(ctr, "/cfgx");
+	{
+		static const char *const staged2[] = { "/cfg/app.conf", "/etc/new" };
+		static const char *const want2[] = {
+			"{\"path\":\"/cfg\",\"change\":\"added\",\"type\":\"dir\",\"staged\":true}",
+			"{\"path\":\"/cfg/app.conf\",\"change\":\"added\",\"type\":\"file\",\"staged\":true}",
+			"{\"path\":\"/cfgx\",\"change\":\"added\",\"type\":\"dir\",\"staged\":false}",
+		};
+
+		count = diff(ctr, img, staged2, 2, &w);
+		at = w.buf;
+		for (i = 0; i < sizeof(want2) / sizeof(want2[0]); i++) {
+			const char *hit = strstr(at, want2[i]);
+
+			if (hit == NULL) {
+				fprintf(stderr, "  missing, or out of order: %s\n  in %s\n", want2[i],
+				        w.buf);
+				fail("a staged parent directory");
+				break;
+			}
+			at = hit + strlen(want2[i]);
+		}
+		jw_free(&w);
+	}
+
 	/* 3. A root that cannot be read is an error, not an empty list. */
 	{
 		char missing[4300];
@@ -196,6 +294,8 @@ int main(void)
 			fail("a missing root is not -1");
 		jw_free(&w);
 	}
+
+	check_mount_points_match_mountns();
 
 	snprintf(cmd, sizeof(cmd), "rm -rf '%s'", base);
 	if (system(cmd) != 0)
