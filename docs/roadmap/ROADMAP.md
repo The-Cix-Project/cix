@@ -2462,7 +2462,16 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 66 build tar
 - **#689 live:** 687 ran its first drain at 11:02:26 (`image gc: set aside 3 version(s)`). At 11:10 `cixctl process ls` showed no cixd child but procfuse and the watchdog. A look logs nothing when it finds the drops settled or still pending, so that absence alone cannot tell a working check from one that never ran. Nor does the gap between staging and switching prove it: 9 s at 687 → 688, but 5 s at 686 → 687, on the old code, so a short gap shows only that no check was pending then. What holds the change is `test_blocking_waits` and the code. A `deleted subvolumes were still being freed after 7200 s` line would show the looks ran for two hours without holding anything, and that drops are not settling on .95.
 - **#690 shown live at the next switch.** It acts in the process that *writes* the handover, and 686 wrote this one, so the kernel log again took 2,180 lines at 11:02:26. At the 687 → 688 switch (12:22:12, 687 writing), the kernel log has no line at all from two seconds before to five seconds after.
 
-## Part 393: a container may declare an ephemeral rootfs, and says what it has written (ADR-0421 release A, 0.2.57-769 to -770)
+## Part 393: a container starts from its image unless it declares otherwise (ADR-0421, 0.2.57-769 to -771)
+
+**Release B, 0.2.57-771.** `rootfs` defaults to `ephemeral`, on the owner's word of 2026-12-07 not to wait for the site engineer's restart-based audit.
+
+**How it was verified.**
+- **The read-only audit** read all 38 site containers the same morning. The 35 an agent may read wrote nothing worth keeping outside a volume: bytecode caches, keepalived's `rt_addrprotos.d`, chrony's socket, dhcpcd leases, `/dev/stderr` in nas. The site engineer's own reads agree. git, chat and chat-web are owner-only.
+- **Compile probe 908 passed.** A container declaring nothing reads `ephemeral`, and the two tests that rely on a kept write declare `persistent`.
+- **The switch.** The box switched in place at 05:44 UTC, with no package version marked bad, a self-diff of 0 changed, and every container running. Container reads (dns-1, psql-1, vpn-1) report `rootfs: ephemeral`, and vpn-1 and vpn-2 have dial tone.
+
+The parts below record release A.
 
 **What shipped.**
 - **0.2.57-769:**
