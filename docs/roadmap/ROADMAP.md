@@ -2462,6 +2462,32 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 66 build tar
 - **#689 live:** 687 ran its first drain at 11:02:26 (`image gc: set aside 3 version(s)`). At 11:10 `cixctl process ls` showed no cixd child but procfuse and the watchdog. A look logs nothing when it finds the drops settled or still pending, so that absence alone cannot tell a working check from one that never ran. Nor does the gap between staging and switching prove it: 9 s at 687 → 688, but 5 s at 686 → 687, on the old code, so a short gap shows only that no check was pending then. What holds the change is `test_blocking_waits` and the code. A `deleted subvolumes were still being freed after 7200 s` line would show the looks ran for two hours without holding anything, and that drops are not settling on .95.
 - **#690 shown live at the next switch.** It acts in the process that *writes* the handover, and 686 wrote this one, so the kernel log again took 2,180 lines at 11:02:26. At the 687 → 688 switch (12:22:12, 687 writing), the kernel log has no line at all from two seconds before to five seconds after.
 
+## Part 392: config apply runs each section's operation, and a family is one name in the API and the CLI (ADR-0419, ADR-0418, 0.2.57-767 to -768)
+
+**What shipped.**
+- **0.2.57-767, ADR-0419 stage 1:** config apply changes every section except `daemon` through that section's own operation, under its own permission and guards. Each path is spelled by its operation, and the gate covers `sysctl` and `kernel_modules`.
+- **0.2.57-768, ADR-0418:**
+  - The 31 paths that split a family moved under its word, and cixctl's commands moved with them. Old paths are 404, and an old command exits 2 naming the new one. Operation and MCP tool names are unchanged.
+  - Tab in the cixctl shell completes names and ids from the box. A read waits at most 0.8 s and is never retried, and a list is kept for 10 s.
+  - Reserved names are derived from the paths (`cix_api_name_reserved()`), and a source, image or package by such a name is refused.
+  - A periodic schedule that has never run reports when it was made as its `next_run_at`, not the current time.
+
+**How it was verified.**
+- **Compile probes:** 900 (767) passed. For 768:
+  - 901 failed `test_factory_reset`'s drift check, because a reseeded never-run schedule's `next_run_at` moved every second.
+  - 902 failed a guide link the CLI word sweep had rewritten, and `test_cli`'s help check, which the shorter command list had re-wrapped.
+  - 903 passed.
+- **The gates:**
+  - `test_apigen` applies ADR-0418 rule 2 to the whole contract: before the move it found exactly the ADR's 31 moves, and after it, none.
+  - `test_clitree` fails when a moved family's operation is not a command, word for word.
+  - Before reserved names were enforced, none appeared on the box, in the cix-recipes corpus or in the test fixtures.
+- **Live on the site box:**
+  - 768 switched in place at 00:18:59 UTC on 2026-12-07.
+  - No package version is marked bad, and the config self-diff showed 37 sections supplied and 0 changed.
+  - vpn-1 and vpn-2 kept running with dial tone.
+  - `hostauth config show`, `kmod policy` and `pkg source catalogue` answered on the new paths, and `hostauth-config` exited 2 naming `hostauth config`.
+  - The site engineer was given the old-to-new table before publishing and found one runbook line to change.
+
 ## Part 391: a factory reset before any state loads, and partial edits are a PATCH (#699, #782, ADR-0420, 0.2.57-765 to -766)
 
 **What shipped.**
