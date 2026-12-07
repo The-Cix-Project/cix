@@ -50,8 +50,8 @@ decides whether a start keeps what it wrote outside its volumes:
   the image version. cixd stages the container's files, certificates
   and LDAP account again, as it does at every start.
 - `"persistent"` — the rootfs is kept until the image version changes.
-  This is the default for now; `"ephemeral"` becomes the default in a
-  later release.
+  Declare it for a container that needs its writes but cannot put them
+  on a volume. `"ephemeral"` is the default since 0.2.57-771.
 
 Before choosing, see what a container has written:
 

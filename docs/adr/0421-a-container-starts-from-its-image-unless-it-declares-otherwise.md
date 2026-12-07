@@ -44,3 +44,7 @@ The owner's expectation was the opposite: a container is ephemeral except for it
 - **Ephemeral for every container, no setting.** Simplest, but some services need a writable tree that outlives a restart and have no volume yet. The owner chose a setting.
 - **Persistent by default, ephemeral as an opt-in.** Changes nothing for anyone, and leaves the platform's default contradicting what the owner expects a container to be.
 - **Reset on request (`POST /v1/containers/{name}/reset`).** A second operation where a property of the container is the fact, and it still needs a credential to call.
+
+## Implementation note (2026-12-07)
+
+Release A shipped as 0.2.57-769 and -770, and release B as 0.2.57-771. The audit between them was done the same day, read-only, at the owner's direction (*"I don't think we should wait for an ok, this is the right think to do"*), rather than by the site engineer after a restart of every container. A read with no staging record only over-reports, since cixd's own files show unstaged, and it never hides a container's own write, so a restart was not needed to audit. Of the 38 site containers, the 35 readable without an owner's session wrote nothing worth keeping outside their volumes: Python bytecode caches (dav, searxng), keepalived's `rt_addrprotos.d` file (cr-1, cr-2), chrony's socket (ntp-1, ntp-2) and dhcpcd leases (br-1, br-2), all made again at a start. git, chat and chat-web are owner-only (ADR-0412) and were left to the owner to read.

@@ -6,6 +6,12 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A container starts from its image unless it declares otherwise (ADR-0421 release B, 0.2.57-771)
+
+- **What changed:** `rootfs` defaults to `ephemeral`. Every start of a container that declares nothing begins from a new snapshot of its image version; a container that needs its writes declares `"persistent"`, or puts them on a volume.
+- **The audit:** read-only on the site box the same day, at the owner's direction. Of 38 containers, the 35 an agent session may read wrote nothing worth keeping outside their volumes (bytecode caches, a keepalived file, chrony's socket, dhcpcd leases). git, chat and chat-web are owner-only.
+- **Gates:** `test_container_files` holds that a container declaring nothing reads `ephemeral`; `test_direct_rootfs` and `test_container_files`' persistent case now declare `persistent`.
+
 ### The rootfs changes read says when it has no staging record (ADR-0421, 0.2.57-770)
 
 - **What changed:** the answer carries `staged_recorded`. The record of what a create staged began with 0.2.57-769, and the in-place switch kept every container running, so none had one: read on the site box, dns-1's dnsmasq files, `nsswitch.conf`, `cix-init` and CA bundle all read as its own writes. Now that state is named, in the answer and in cixctl's summary, and a container's next start writes the record. The runtime's fixed mount points are marked by the walk itself, so they are right with or without one.

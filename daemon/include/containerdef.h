@@ -319,11 +319,11 @@ void containerdef_write_json_labels(const struct json_value *root, struct json_w
  * "persistent" -- the body's own `rootfs` when it declares one, else
  * the default. The one place the default is applied: the create's
  * reseed decision, the container reads and the changes read all ask
- * this. Release B changes CONTAINERDEF_ROOTFS_DEFAULT and nothing else.
+ * this. Release B (0.2.57-771) made the default "ephemeral".
  * NULL root, or an invalid value (the create refuses one), is the
  * default.
  */
-#define CONTAINERDEF_ROOTFS_DEFAULT "persistent"
+#define CONTAINERDEF_ROOTFS_DEFAULT "ephemeral"
 const char *containerdef_rootfs_mode(const struct json_value *root);
 
 /* ADR-0421: absent, "ephemeral" or "persistent". */

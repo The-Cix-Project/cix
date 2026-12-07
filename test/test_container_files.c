@@ -463,7 +463,7 @@ int main(void)
 	 * content and mode. */
 	memset(&r, 0, sizeof(r));
 	if (cix_client_request(&client, "POST", "/v1/containers",
-	                       "{\"name\":\"filetest\",\"image\":\"filestest\","
+	                       "{\"name\":\"filetest\",\"image\":\"filestest\",\"rootfs\":\"persistent\","
 	                       "\"services\":[{\"name\":\"main\",\"on_exit\":\"fail-container\",\"cmd\":[\"/bin/daemon_child\",\"30\",\"0\"]}],"
 	                       "\"files\":[{\"path\":\"/etc/bird.conf\","
 	                       "\"content\":\"router id 1.1.1.1;\\n\",\"mode\":\"0640\"}]}",
@@ -566,7 +566,7 @@ int main(void)
 	cix_response_free(&r);
 
 	/*
-	 * 1d. ADR-0421: rootfs, persistent (today's default), and the changes
+	 * 1d. ADR-0421: rootfs, persistent (declared), and the changes
 	 * read. A write the container makes survives a stop and start, the
 	 * read names it, and it names the file cixd staged as staged.
 	 */
@@ -629,6 +629,29 @@ int main(void)
 		ok = 0;
 	}
 	cix_response_free(&r);
+	/* ADR-0421 release B: a container that declares nothing is ephemeral. */
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "POST", "/v1/containers",
+	                       "{\"name\":\"defrootfs\",\"image\":\"filestest\","
+	                       "\"services\":[{\"name\":\"main\",\"on_exit\":\"fail-container\",\"cmd\":[\"/bin/daemon_child\",\"30\",\"0\"]}]}",
+	                       &r) != 0 ||
+	    r.status != 201) {
+		fprintf(stderr, "FAIL: POST defrootfs, status=%d\n", r.status);
+		ok = 0;
+	}
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "GET", "/v1/containers/defrootfs", NULL, &r) != 0 ||
+	    r.status != 200 || json_as_string(json_object_get(r.json, "rootfs")) == NULL ||
+	    strcmp(json_as_string(json_object_get(r.json, "rootfs")), "ephemeral") != 0) {
+		fprintf(stderr, "FAIL: a container declaring no rootfs does not read ephemeral\n");
+		ok = 0;
+	}
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	cix_client_request(&client, "DELETE", "/v1/containers/defrootfs", NULL, &r);
+	cix_response_free(&r);
+
 	memset(&r, 0, sizeof(r));
 	if (cix_client_request(&client, "GET", "/v1/containers/nosuch/rootfs/changes", NULL, &r) != 0 ||
 	    r.status != 404) {

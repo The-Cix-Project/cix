@@ -19362,8 +19362,8 @@ components:
             container's processes: an in-place control-plane switch, pause
             and unpause, or cix-init restarting one service inside a
             running container does not reset it. Absent means the default,
-            `persistent` until ADR-0421's second release makes it
-            `ephemeral`; a container read reports the effective value.
+            `ephemeral` (since 0.2.57-771); a container read reports the
+            effective value.
             Takes effect at the next start: a re-apply that changes only
             this field stores it with no restart.
         depends_on:

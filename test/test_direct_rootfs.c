@@ -251,7 +251,7 @@ int main(void)
 	 * must provision <base>/rootfs and stage the file INTO it. */
 	memset(&r, 0, sizeof(r));
 	if (cix_client_request(&client, "POST", "/v1/containers",
-	                       "{\"name\":\"dt\",\"image\":\"dtest\","
+	                       "{\"name\":\"dt\",\"image\":\"dtest\",\"rootfs\":\"persistent\","
 	                       "\"services\":[{\"name\":\"main\",\"on_exit\":\"fail-container\",\"cmd\":[\"/bin/daemon_child\",\"60\",\"0\"]}],"
 	                       "\"restart\":\"no\","
 	                       "\"files\":[{\"path\":\"/etc/seed.conf\","

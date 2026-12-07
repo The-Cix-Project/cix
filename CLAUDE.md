@@ -428,7 +428,7 @@ Stated by the owner on 2026-09-26, in these words: *"we should never ever have a
 
 - **A start is every time cixd creates the container's processes**: a crash restart, the restart timer, boot autostart, an operator start, a restarting re-apply or a roll. An in-place switch, pause and unpause, and cix-init restarting one service are not starts.
 - **One decision, `rootfs_needs_reseed()`**; the old tree leaves through ADR-0341's discard queue. `rootfs` is a live field.
-- **Two releases.** A ships the field with `persistent` still the default, plus `GET /v1/containers/{name}/rootfs/changes` (what a container wrote outside its volumes, walked in a helper child). The site's containers are audited with it, and anything that needs its writes gets a volume (preferred) or `persistent` in its site deployment. Only then does B make `ephemeral` the default. Never ship B before that audit.
+- **Two releases, both shipped.** A (0.2.57-769/-770) added the field and `GET /v1/containers/{name}/rootfs/changes`, which marks as staged what cixd makes at every start and says when a container has no staging record yet (`staged_recorded`). B (0.2.57-771) made `ephemeral` the default. The owner on 2026-12-07, over waiting for the site engineer's audit: *"I don't think we should wait for an ok, this is the right think to do"*. The read-only audit of the 35 readable site containers that day found no write worth keeping (only bytecode caches, a keepalived file, chrony's socket, dhcpcd leases); git, chat and chat-web are owner-only and were left to the owner to read. A container that needs its writes gets a volume (preferred) or `persistent` in its site deployment.
 
 ## A block device is read only in a helper child
 
