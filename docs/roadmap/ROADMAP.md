@@ -2462,6 +2462,22 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 66 build tar
 - **#689 live:** 687 ran its first drain at 11:02:26 (`image gc: set aside 3 version(s)`). At 11:10 `cixctl process ls` showed no cixd child but procfuse and the watchdog. A look logs nothing when it finds the drops settled or still pending, so that absence alone cannot tell a working check from one that never ran. Nor does the gap between staging and switching prove it: 9 s at 687 → 688, but 5 s at 686 → 687, on the old code, so a short gap shows only that no check was pending then. What holds the change is `test_blocking_waits` and the code. A `deleted subvolumes were still being freed after 7200 s` line would show the looks ran for two hours without holding anything, and that drops are not settling on .95.
 - **#690 shown live at the next switch.** It acts in the process that *writes* the handover, and 686 wrote this one, so the kernel log again took 2,180 lines at 11:02:26. At the 687 → 688 switch (12:22:12, 687 writing), the kernel log has no line at all from two seconds before to five seconds after.
 
+## Part 394: every config section changes through its own operation (#789, ADR-0419, 0.2.57-772)
+
+**What shipped.**
+- The port the HTTP listener is on has one owner, `daemon_config_listening_port()`. `GET /v1/system/daemon-config`, the config document's `daemon` section and every other reader in cixd ask it.
+- The section renders exactly the fields `putDaemonConfig` takes, `userns_default` included.
+- An apply that changes the section sends the changed fields through `putDaemonConfig` in one request, so a new port is bound at once.
+
+**Before.** The section rendered the persisted override, `port: 0` on the site box, while the endpoint said 80. `putDaemonConfig` refuses 0, so the applier called setters that only persisted.
+
+**How it was verified.**
+- Compile probe 909 passed. `test_config_roundtrip` carries the section from one daemon to another and finds nothing to change.
+- 772 switched in place at 06:44 UTC on 2026-12-07.
+  - The live section reads `{"port":80,...,"userns_default":true}`.
+  - A self-diff of the exported document finds 37 sections, 0 changed.
+  - No package version is marked bad, and vpn-1 and vpn-2 have dial tone.
+
 ## Part 393: a container starts from its image unless it declares otherwise (ADR-0421, 0.2.57-769 to -771)
 
 **Release B, 0.2.57-771.** `rootfs` defaults to `ephemeral`, on the owner's word of 2026-12-07 not to wait for the site engineer's restart-based audit.

@@ -6,7 +6,7 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
-### Config apply changes the daemon section through its own operation (#789, ADR-0419)
+### Config apply changes the daemon section through its own operation (#789, ADR-0419, 0.2.57-772)
 
 - **Before:** the `daemon` section rendered the persisted port override, 0 on a host that never set one (measured on the site box), while `GET /v1/system/daemon-config` reported the port in use, 80. `putDaemonConfig` refuses 0, so an exported document could not be applied through it; the applier called the setters instead, which only persisted, so a port applied this way took effect only at the next start. The section also left out `userns_default`, so that setting never travelled with a document.
 - **After:** the port the HTTP listener is on has one owner, `daemon_config_listening_port()`, read by the endpoint, the section and every other part of cixd. The section renders exactly the fields `putDaemonConfig` takes, and an apply sends the changed ones through it in one request. Every config section now changes through its own operation.
