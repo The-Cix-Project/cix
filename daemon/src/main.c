@@ -19714,6 +19714,18 @@ static int create_or_check_container(const char *body, size_t body_len,
 				snprintf(err_msg, err_msg_size, "failed to stage /etc/hosts");
 				return 500;
 			}
+		} else if (!declared) {
+			char image_hosts[PATH_MAX];
+
+			/*
+			 * ADR-0421: a kept rootfs still holds the one an earlier
+			 * create wrote. Where the image has none, every start writes
+			 * it again, so it is staged; where the image ships one, a
+			 * change to it is the container's (compile probe 905).
+			 */
+			snprintf(image_hosts, sizeof(image_hosts), "%s/etc/hosts", image_rootfs);
+			if (access(image_hosts, F_OK) != 0 && errno == ENOENT)
+				stage_record_note(stage_dir, "/etc/hosts");
 		}
 	}
 
