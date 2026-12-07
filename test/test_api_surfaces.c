@@ -24,6 +24,8 @@
 #include <stdlib.h>
 #include <stdlib.h>
 #include <string.h>
+#include "genfamilies.h"
+#include "generated/cli_ops.h"
 
 static int failures;
 
@@ -219,6 +221,29 @@ static void blank_comment_lines(char *buf)
 	}
 }
 
+/*
+ * ADR-0422 stage 2: a family in genfamilies.h is run by the generated
+ * executor, which names no CIX_API_<op> in the source -- it sends the
+ * row's method and path. So an operation whose generated row's first
+ * word is such a family is called by the CLI, through that row.
+ */
+static int cli_op_is_generated(const char *op_id)
+{
+	int k;
+
+	for (k = 0; k < CLI_OPS_COUNT; k++) {
+		char first[64];
+		size_t n = strcspn(CLI_OPS[k].words, " ");
+
+		if (strcmp(CLI_OPS[k].op_id, op_id) != 0 || n >= sizeof(first))
+			continue;
+		memcpy(first, CLI_OPS[k].words, n);
+		first[n] = '\0';
+		return cli_family_is_generated(first);
+	}
+	return 0;
+}
+
 static void check_declared_exposure(void)
 {
 	/* Both halves of the CLI, concatenated: an operation used by either
@@ -286,7 +311,7 @@ static void check_declared_exposure(void)
 		decl_web = mentions(expose, "web");
 		snprintf(want_cli, sizeof(want_cli), "CIX_API_%s", op_id);
 		snprintf(want_web, sizeof(want_web), "CIX_API.%s", op_id);
-		has_cli = mentions(cli, want_cli);
+		has_cli = mentions(cli, want_cli) || cli_op_is_generated(op_id);
 		has_web = mentions(web, want_web);
 		/*
 		 * ADR-0338 (#594): a renderer-driven surface may name its

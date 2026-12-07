@@ -1250,8 +1250,8 @@ $(BUILD)/test_srctrust: test/test_srctrust.c daemon/src/srctrust.c daemon/src/pe
 $(BUILD)/test_pkgbad: test/test_pkgbad.c daemon/src/pkgbad.c daemon/src/persist.c daemon/src/json.c | $(BUILD)
 	$(CC) $(DAEMON_CFLAGS) $^ -o $@
 
-$(BUILD)/test_api_surfaces: test/test_api_surfaces.c | $(BUILD)
-	$(CC) $(CFLAGS) test/test_api_surfaces.c -o $@
+$(BUILD)/test_api_surfaces: test/test_api_surfaces.c cli/src/genfamilies.h $(BUILD)/generated/cli_ops.h | $(BUILD)
+	$(CC) $(CFLAGS) -Icli/src -I$(BUILD) test/test_api_surfaces.c -o $@
 
 $(BUILD)/test_apiroute: test/test_apiroute.c daemon/src/apiroute.c | $(BUILD)
 	$(CC) $(CFLAGS) -Idaemon/include test/test_apiroute.c daemon/src/apiroute.c -o $@
