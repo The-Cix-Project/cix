@@ -20964,68 +20964,6 @@ static int cmd_logout(const struct cix_client *c, int json_mode)
  * global flags and the command name itself are stripped by the
  * caller before this is reached).
  */
-/*
- * ADR-0418: a family is one name. Each of these commands moved under its
- * family's word in the release that moved the API's paths the same way
- * (0.2.57-768). An old command is refused with the new one named, exit
- * 2, and never runs: ADR-0418 keeps no aliases. This table is also the
- * cli-reference guide's table.
- */
-static const struct cli_renamed {
-	const char *old_words; /* the command as typed before the move */
-	const char *new_words;
-} CLI_RENAMED[] = {
-	{ "hostauth-config", "hostauth config" },
-	{ "hostauth-sessions", "hostauth session" },
-	{ "hostauth-permissions", "hostauth permission" },
-	{ "boot-next", "boot next" },
-	{ "boot-manager", "boot manager" },
-	{ "boot-console", "boot console" },
-	{ "backup-config", "backup config" },
-	{ "kmod-config", "kmod config" },
-	{ "kmod-policy", "kmod policy" },
-	{ "kmod-scan", "kmod scan" },
-	{ "kmod-build", "kmod build" },
-	{ "storage-role", "storage role" },
-	{ "storage data-dir", "storage data dir" },
-	{ "storage format-status", "storage format status" },
-	{ "storage partition-table", "storage partition table" },
-	{ "storage add-partition", "storage partition add" },
-	{ "storage grow-partition", "storage partition grow" },
-	{ "storage rm-partition", "storage partition rm" },
-	{ "storage logs migrate-status", "storage logs migrate status" },
-	{ "storage rebuildable migrate-status", "storage rebuildable migrate status" },
-	{ "pkg build-log", "pkg build log" },
-	{ "pkg build-logs", "pkg build logs" },
-	{ "pkg cache-config", "pkg cache config" },
-	{ "pkg cache-status", "pkg cache status" },
-	{ "pkg cache-clear", "pkg cache clear" },
-	{ "pkg source-catalogue", "pkg source catalogue" },
-	{ "pkg source-policy", "pkg source policy" },
-};
-
-/* The renamed command `cmd argv...` begins with, or NULL. */
-static const struct cli_renamed *cli_renamed_find(const char *cmd, int argc, char **argv)
-{
-	size_t k;
-
-	for (k = 0; k < sizeof(CLI_RENAMED) / sizeof(CLI_RENAMED[0]); k++) {
-		char words[96], *w, *save = NULL;
-		int i = -1;
-
-		snprintf(words, sizeof(words), "%s", CLI_RENAMED[k].old_words);
-		for (w = strtok_r(words, " ", &save); w != NULL; w = strtok_r(NULL, " ", &save), i++) {
-			const char *typed = i < 0 ? cmd : (i < argc ? argv[i] : NULL);
-
-			if (typed == NULL || strcmp(typed, w) != 0)
-				break;
-		}
-		if (w == NULL)
-			return &CLI_RENAMED[k];
-	}
-	return NULL;
-}
-
 /* `boot`: the boot status, and the boot family's commands (ADR-0418). */
 static int cmd_boot_group(const struct cix_client *c, int json_mode, int argc, char **argv)
 {
@@ -21067,13 +21005,6 @@ static int cmd_hostauth_group(const struct cix_client *c, int json_mode, int arg
 static int dispatch_command(const struct cix_client *client, int json_mode, const char *cmd,
                              int argc, char **argv)
 {
-	const struct cli_renamed *renamed = cli_renamed_find(cmd, argc, argv);
-
-	if (renamed != NULL) {
-		fprintf(stderr, "cixctl: '%s' is now '%s' (ADR-0418)\n", renamed->old_words,
-		        renamed->new_words);
-		return 2;
-	}
 	if (strcmp(cmd, "health") == 0)
 		return cmd_health(client, json_mode);
 	if (strcmp(cmd, "login") == 0)
