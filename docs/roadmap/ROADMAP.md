@@ -7354,3 +7354,16 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
   - `zswap show`, `mcp show`, `wireless show` and `tls-throttle status show` answer against the box.
   - A self-diff of the exported config document finds 37 sections, 0 changed.
   - All containers are running, no package version is marked bad, and vpn-1 and vpn-2 have dial tone.
+
+## Part 397: seven more command families are generated (ADR-0422 stage 2, 0.2.57-775)
+
+**What shipped.**
+- `daemon-config`, `management-address`, `pkg-build-config`, `process`, `resolv`, `rolling-config` and `time` run through the generated executor; their hand parsers, usage entries, completion nodes and cli-reference rows are gone, and the guides use the field-name spellings (`--https-enabled=true`, `management-address set --address=`, `process rm PID`, `resolv set --nameservers=A,B`).
+- `swap` and `routes` wait for #790: the default rule names a POST on a singleton path after the path alone, so their family's name would create something.
+
+**How it was verified.**
+- Compile probe 913 failed in `test_clitree`: `daemon-config set --port=` had covered cixctl's global `--port=` by coincidence, and it joined the exempt list beside `--json`. Probe 914 passed, `test_cli`'s live cases for the seven families included.
+- 775 switched in place at 13:28 UTC on 2026-12-07.
+  - `daemon-config show`, `rolling-config show`, `time show` and `pkg-build-config show` answer against the box.
+  - A self-diff of the exported config document finds 37 sections, 0 changed.
+  - All containers are running, no package version is marked bad, and vpn-1 and vpn-2 have dial tone.
