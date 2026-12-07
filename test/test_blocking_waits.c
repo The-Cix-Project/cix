@@ -643,6 +643,24 @@ static const char *const g_datadir_calls[] = {
 };
 
 /*
+ * A COUNTED SET for ADR-0421: comparing a container's rootfs with its
+ * image. rootfsdiff_write_json() walks both trees, unbounded. Its one
+ * caller is rootfs_changes_work(), the helper child
+ * GET /v1/containers/{name}/rootfs/changes reaches through
+ * rootfs_changes_ask().
+ */
+static const struct call_budget g_rootfsdiff_budgets[] = {
+	{ "rootfsdiff.c", "rootfsdiff_write_json(", 1, "the definition, not a call" },
+	{ "main.c", "rootfsdiff_write_json(", 1,
+	  "rootfs_changes_work(), which runs only in a helper child" },
+};
+
+static const char *const g_rootfsdiff_calls[] = {
+	"rootfsdiff_write_json(",
+	NULL,
+};
+
+/*
  * A COUNTED SET for ADR-0386: reading the DHCP servers' lease files.
  * dhcpd's lease file is an append log, rewritten only now and then, so
  * dhcp_leases_scan() reads an unbounded amount (ADR-0342). Its one
@@ -807,6 +825,11 @@ static const struct call_set g_call_sets[] = {
 	  "Reporting the data directory walks every tree beneath it, and cixd has one event loop. "
 	  "Ask for it through datadir_ask() (#249), which parks the request and makes the report "
 	  "in a helper child." },
+	{ "rootfs changes report", g_rootfsdiff_budgets,
+	  (int)(sizeof(g_rootfsdiff_budgets) / sizeof(g_rootfsdiff_budgets[0])), g_rootfsdiff_calls,
+	  "Comparing a container's rootfs with its image walks both trees, and cixd has one event "
+	  "loop. Ask for it through rootfs_changes_ask() (ADR-0421), which parks the request and "
+	  "makes the report in a helper child." },
 	{ "DHCP lease read", g_dhcpleases_budgets,
 	  (int)(sizeof(g_dhcpleases_budgets) / sizeof(g_dhcpleases_budgets[0])), g_dhcpleases_calls,
 	  "A dhcpd lease file is an append log, unbounded, and cixd has one event loop. Read "

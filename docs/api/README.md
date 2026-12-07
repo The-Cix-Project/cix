@@ -158,6 +158,7 @@ Default base URL: `http://127.0.0.1/v1` (port 80, loopback-only by default; see 
 | POST | `/containers/{name}/pause` | Freeze a running container via the cgroup v2 freezer |
 | POST | `/containers/{name}/unpause` | Thaw a paused container |
 | GET | `/containers/{name}/stats` | Real, host-side CPU/memory/disk/network usage, a point-in-time snapshot |
+| GET | `/containers/{name}/rootfs/changes` | What the container's rootfs holds that its image version does not, each path marked staged or not ([ADR-0421](#container-rootfs-ephemeral-or-persistent-and-what-it-has-written)) |
 | GET | `/containers/{name}/files` | Read one file's raw bytes back out of a container's rootfs | **Read `X-Cix-Source` (#394)** — `container`, `writable` or `image`: a 200 means "some tree the daemon can reach has these bytes", and only `container` answers "what does this container see". The endpoint once returned 2 MB of valid ELF for a binary a shell inside that same container could not find, and was believed over the shell twice. `X-Cix-Mode`/`Uid`/`Gid`/`Size` carry the metadata the body cannot (#139).
 | PUT | `/containers/{name}/files` | Write/overwrite one file inside an already-existing container, live, without a recreate (ADR-0153). The write lands in the container's **host-side rootfs** when it has one — the tree it pivoted onto, reached without crossing its id-mapped mount. Creating a file through `/proc/<pid>/root` is refused with `EOVERFLOW` on a running userns container, which is why this returned 500 for every container on a userns-by-default host while `GET` on the same container worked (#333). The kernel-side mechanism is **not established** — the obvious id-mapped-mount explanation is ruled out, since the rootfs that failed is not id-mapped. Omitting `owner`/`group` inherits the rootfs's own ownership, which is what makes the file read as root inside the container under either userns presentation. A path shadowed inside the container by a mount (`/run`, a volume) gets a **409 with nothing written**, rather than a 204 that would be invisible to it. |
 | DELETE | `/containers/{name}/files` | Remove one file from inside an already-existing container, live, without a recreate |
@@ -2360,6 +2361,35 @@ A real, host-side, point-in-time snapshot — no in-container agent, no server-s
 - `load` ([ADR-0349](../adr/0349-a-containers-load-average-is-sampled-from-its-own-threads.md)) is this container's own load average, the same figure to the hundredth that its own `/proc/loadavg` shows, named as host stats name the host's (`load1`/`load5`/`load15`). The kernel keeps no load average per cgroup, so procfuse samples the container's running and uninterruptible threads every 5 s and applies the kernel's own averaging; `running`/`threads` are `/proc/loadavg`'s fourth field. A new or restarted container starts at 0 and climbs, as a host does after boot. **Absent until the first sample**, normally within 5 s of the start, and absent for good on a host without FUSE; never `0` for "not sampled".
 - Works for a container that exited on its own (it stays queryable, same as `GET /containers/{name}` itself does, until a real `DELETE`); `404`s once actually removed.
 - `networks[].name` is always the container-facing network name (`"internal"`), never the host-side veth implementation name — a host implementation detail this API never leaks.
+
+## Container rootfs: ephemeral or persistent, and what it has written
+
+```
+GET /v1/containers/{name}/rootfs/changes
+```
+
+**A container's `rootfs` setting decides whether each start begins from its image ([ADR-0421](../adr/0421-a-container-starts-from-its-image-unless-it-declares-otherwise.md)).** `"ephemeral"`: every start (a crash restart, the restart timer, boot autostart, an operator's start, a restarting re-apply, a roll) takes a new snapshot of the image version, so nothing the container wrote outside its volumes survives it. `"persistent"`: the rootfs is kept until the image version changes, as before. Volumes are never affected. An in-place switch, pause and unpause, and cix-init restarting one service are not starts. The default is `"persistent"` for now; it becomes `"ephemeral"` in a later release, once a site's containers have been read with the endpoint below. Every container read returns the effective value. A re-apply that changes only `rootfs` stores it and restarts nothing; it applies from the next start. Any other value is a 400.
+
+The read answers what the container's rootfs holds that the image version it was seeded from does not, which is what an `"ephemeral"` start would discard:
+
+```json
+{
+  "container": "web-1",
+  "image_version": "3f9c…",
+  "rootfs": "persistent",
+  "count": 2,
+  "changes": [
+    {"path": "/etc/nginx/nginx.conf", "change": "added", "type": "file", "staged": true},
+    {"path": "/var/cache/app", "change": "added", "type": "dir", "staged": false}
+  ]
+}
+```
+
+- `change` is `added`, `changed` or `removed`; `type` is what is at the path now (`file`, `dir`, `symlink`, `other`), or what was there for `removed`. Entries are in tree order, each directory's entries sorted by name. An added directory is listed with everything under it; a removed one once.
+- A file counts as changed when its size, mode, owner or ctime differ, a directory only by mode or owner, a symlink by its target or owner. A snapshot's untouched files share the image's inodes, so this is exact for files the container never wrote.
+- `staged: true` marks a path cixd wrote itself at the container's last create — a `files[]` entry, a rendered configuration, an LDAP account, `cix-init`, a baseline device node — which it writes again at every start whatever the setting. So the paths an `"ephemeral"` start would really lose are the `staged: false` ones. Mount points cixd makes (`/run`, `/dev` and the like) are staged too; what is mounted on them, and every volume, is never part of the rootfs and never listed.
+- It walks both trees, unbounded, so it runs in a helper child and the request waits for it ([ADR-0342](../adr/0342-a-log-read-never-walks-the-store-on-the-event-loop.md)'s park). `503` with `Retry-After` when reports are busy; `409` when the container has no rootfs to compare (never created, or waiting for its image) or the image version it was seeded from has left this host; `404` for no such container. Owner-only containers ([ADR-0412](../adr/0412-an-owner-only-deployment-changes-only-from-an-owners-session.md)) answer only an owner's session.
+- `cixctl container rootfs changes NAME` prints one line per path (`+` added, `~` changed, `-` removed, `(staged)`); `cixctl container run --rootfs=ephemeral|persistent` sets the field.
 
 ## Host processes (ADR-0131)
 

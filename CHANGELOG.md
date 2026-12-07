@@ -6,6 +6,13 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A container may declare an ephemeral rootfs, and says what it has written (ADR-0421 release A)
+
+- **What changed:** a container definition takes `rootfs: "ephemeral" | "persistent"`. Ephemeral starts every time from a new snapshot of its image version, through `rootfs_needs_reseed()`, the decision that already re-seeded on an image change; persistent keeps the rootfs as before and is still the default. Every container read returns the effective value; a re-apply that changes only `rootfs` stores it and restarts nothing.
+- **And a read of what a container has written:** `GET /v1/containers/{name}/rootfs/changes` (`cixctl container rootfs changes NAME`, an MCP tool) compares the rootfs with the image version it was seeded from, in a helper child (`PARK_ROOTFS`, `rootfsdiff.c`), and marks each path cixd itself staged at the last create, recorded beside the rootfs as `<rootfs>.staged`. The unstaged paths are what an ephemeral start would lose.
+- **Why two releases:** measured on the site box before ADR-0421, a crash restart kept a file written under `/etc`. Release B makes ephemeral the default only after each site container has been read with this endpoint and given a volume or `persistent` where it needs its writes.
+- **Gates:** `test_rootfsdiff` (new, in SELFTESTS) on hard-linked trees; `test_container_files` holds both modes across a stop and start, the staged marking and the 400; `test_blocking_waits` counts the walk's one caller.
+
 ### A schedule that has never run reads the same until it runs (ADR-0339)
 
 - **What changed:** a periodic schedule that has never run reported `next_run_at` as the current time, so `GET /v1/schedules` changed every second with nothing having happened. It now reports the instant the schedule was made, when it became due. The scheduler still runs such a job at once.

@@ -1012,6 +1012,7 @@ static const char *const n_container_run_flags[] = {
 	"--reserve-devices",
 	"--restart-delay=",
 	"--restart=",
+	"--rootfs=",
 	"--route=",
 	"--service=",
 	"--sysctl=",
@@ -1051,6 +1052,11 @@ static const char *const n_container_ls_flags[] = {
 	NULL
 };
 
+static const struct cli_node n_container_rootfs_subs[] = {
+	{ "changes", NULL, NULL },
+	{ NULL, NULL, NULL },
+};
+
 static const struct cli_node n_container_subs[] = {
 	{ "console", n_container_console_flags, NULL },
 	{ "device", NULL, n_container_device_subs },
@@ -1062,6 +1068,7 @@ static const struct cli_node n_container_subs[] = {
 	{ "network", NULL, n_container_network_subs },
 	{ "pause", NULL, NULL },
 	{ "rm", NULL, NULL },
+	{ "rootfs", NULL, n_container_rootfs_subs },
 	{ "run", n_container_run_flags, NULL },
 	{ "service", NULL, n_container_service_subs },
 	{ "start", NULL, NULL },

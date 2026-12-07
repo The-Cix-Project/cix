@@ -221,6 +221,145 @@ static int read_sysctl_in_netns(long pid, const char *sysctl_path, char *out_val
 	return 0;
 }
 
+/*
+ * ADR-0421: the container's read reports `rootfs` as mode, and a file
+ * written into the running container lands. The write stands in for
+ * anything a container's own software writes outside its volumes.
+ */
+static int expect_rootfs_write(const struct cix_client *c, const char *name, const char *mode)
+{
+	char path[160];
+	struct cix_response r;
+	int ok = 1;
+
+	snprintf(path, sizeof(path), "/v1/containers/%s", name);
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(c, "GET", path, NULL, &r) != 0 || r.status != 200 ||
+	    json_as_string(json_object_get(r.json, "rootfs")) == NULL ||
+	    strcmp(json_as_string(json_object_get(r.json, "rootfs")), mode) != 0) {
+		fprintf(stderr, "FAIL: %s does not read rootfs \"%s\" (status=%d)\n", name, mode,
+		        r.status);
+		ok = 0;
+	}
+	cix_response_free(&r);
+
+	snprintf(path, sizeof(path), "/v1/containers/%s/files?path=%%2Fetc%%2Fwritten.txt", name);
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(c, "PUT", path, "{\"content\":\"written at run time\\n\"}", &r) != 0 ||
+	    (r.status != 204 && r.status != 200)) {
+		fprintf(stderr, "FAIL: writing /etc/written.txt in %s, status=%d\n", name, r.status);
+		ok = 0;
+	}
+	cix_response_free(&r);
+	return ok;
+}
+
+/* Stops and starts name, and waits for a new pid: a start, by ADR-0421's
+ * definition. */
+static int rootfs_restart(const struct cix_client *c, const char *name)
+{
+	char path[160];
+	struct cix_response r;
+	long pid1 = fetch_pid(c, name), pid2 = -1;
+	int i;
+
+	snprintf(path, sizeof(path), "/v1/containers/%s/stop", name);
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(c, "POST", path, NULL, &r) != 0 || r.status != 200) {
+		fprintf(stderr, "FAIL: stop %s, status=%d\n", name, r.status);
+		cix_response_free(&r);
+		return 0;
+	}
+	cix_response_free(&r);
+	snprintf(path, sizeof(path), "/v1/containers/%s/start", name);
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(c, "POST", path, NULL, &r) != 0 || r.status != 200) {
+		fprintf(stderr, "FAIL: start %s, status=%d\n", name, r.status);
+		cix_response_free(&r);
+		return 0;
+	}
+	cix_response_free(&r);
+	for (i = 0; i < 40; i++) {
+		pid2 = fetch_pid(c, name);
+		if (pid2 > 0 && pid2 != pid1)
+			return 1;
+		usleep(250000);
+	}
+	fprintf(stderr, "FAIL: %s did not come back with a new pid (was %ld, now %ld)\n", name,
+	        pid1, pid2);
+	return 0;
+}
+
+/*
+ * GET .../rootfs/changes: the mode, the image version, a count that
+ * matches the list, /etc/bird.conf marked staged, and /etc/written.txt
+ * listed as an unstaged addition exactly when want_written.
+ */
+static int expect_changes(const struct cix_client *c, const char *name, const char *mode,
+                          int want_written)
+{
+	char path[160];
+	struct cix_response r;
+	const struct json_value *changes;
+	const char *s;
+	int ok = 1, saw_staged = 0, saw_written = 0;
+	size_t i;
+
+	snprintf(path, sizeof(path), "/v1/containers/%s/rootfs/changes", name);
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(c, "GET", path, NULL, &r) != 0 || r.status != 200 || r.json == NULL) {
+		fprintf(stderr, "FAIL: GET %s, status=%d %.300s\n", path, r.status,
+		        r.body != NULL ? r.body : "");
+		cix_response_free(&r);
+		return 0;
+	}
+	s = json_as_string(json_object_get(r.json, "rootfs"));
+	if (s == NULL || strcmp(s, mode) != 0) {
+		fprintf(stderr, "FAIL: %s changes say rootfs \"%s\", expected \"%s\"\n", name,
+		        s != NULL ? s : "(none)", mode);
+		ok = 0;
+	}
+	s = json_as_string(json_object_get(r.json, "image_version"));
+	if (s == NULL || strcmp(s, "v1") != 0) {
+		fprintf(stderr, "FAIL: %s changes name image version \"%s\", expected v1\n", name,
+		        s != NULL ? s : "(none)");
+		ok = 0;
+	}
+	changes = json_object_get(r.json, "changes");
+	if (changes == NULL || changes->type != JSON_ARRAY ||
+	    json_num_field(r.json, "count") != (long)changes->u.array.count) {
+		fprintf(stderr, "FAIL: %s changes: count does not match the list\n", name);
+		cix_response_free(&r);
+		return 0;
+	}
+	for (i = 0; i < changes->u.array.count; i++) {
+		const struct json_value *e = changes->u.array.items[i];
+		const struct json_value *st = json_object_get(e, "staged");
+		const char *p = json_as_string(json_object_get(e, "path"));
+		const char *ch = json_as_string(json_object_get(e, "change"));
+		int staged = st != NULL && st->type == JSON_BOOL && st->u.boolean;
+
+		if (p == NULL || ch == NULL)
+			continue;
+		if (strcmp(p, "/etc/bird.conf") == 0 && staged && strcmp(ch, "added") == 0)
+			saw_staged = 1;
+		if (strcmp(p, "/etc/written.txt") == 0 && !staged && strcmp(ch, "added") == 0)
+			saw_written = 1;
+	}
+	if (!saw_staged) {
+		fprintf(stderr, "FAIL: %s changes do not name /etc/bird.conf as staged: %.600s\n",
+		        name, r.body != NULL ? r.body : "");
+		ok = 0;
+	}
+	if (saw_written != want_written) {
+		fprintf(stderr, "FAIL: %s changes %s /etc/written.txt: %.600s\n", name,
+		        want_written ? "do not name" : "still name", r.body != NULL ? r.body : "");
+		ok = 0;
+	}
+	cix_response_free(&r);
+	return ok;
+}
+
 int main(void)
 {
 	pid_t daemon_pid;
@@ -371,8 +510,77 @@ int main(void)
 	}
 	cix_response_free(&r);
 
+	/*
+	 * 1d. ADR-0421: rootfs, persistent (today's default), and the changes
+	 * read. A write the container makes survives a stop and start, the
+	 * read names it, and it names the file cixd staged as staged.
+	 */
+	if (!expect_rootfs_write(&client, "filetest", "persistent"))
+		ok = 0;
+	if (!rootfs_restart(&client, "filetest"))
+		ok = 0;
+	if (!expect_changes(&client, "filetest", "persistent", 1))
+		ok = 0;
+
 	memset(&r, 0, sizeof(r));
 	cix_client_request(&client, "DELETE", "/v1/containers/filetest", NULL, &r);
+	cix_response_free(&r);
+
+	/*
+	 * 1e. ADR-0421: an ephemeral container starts from its image. The
+	 * same write is gone after a stop and start, and the staged file is
+	 * staged again from the definition.
+	 */
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "POST", "/v1/containers",
+	                       "{\"name\":\"ephtest\",\"image\":\"filestest\",\"rootfs\":\"ephemeral\","
+	                       "\"services\":[{\"name\":\"main\",\"on_exit\":\"fail-container\",\"cmd\":[\"/bin/daemon_child\",\"30\",\"0\"]}],"
+	                       "\"files\":[{\"path\":\"/etc/bird.conf\","
+	                       "\"content\":\"router id 1.1.1.1;\\n\",\"mode\":\"0640\"}]}",
+	                       &r) != 0 ||
+	    r.status != 201) {
+		fprintf(stderr, "FAIL: POST ephtest, status=%d\n", r.status);
+		ok = 0;
+	}
+	cix_response_free(&r);
+	if (!expect_rootfs_write(&client, "ephtest", "ephemeral"))
+		ok = 0;
+	if (!rootfs_restart(&client, "ephtest"))
+		ok = 0;
+	if (!expect_changes(&client, "ephtest", "ephemeral", 0))
+		ok = 0;
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "GET",
+	                       "/v1/containers/ephtest/files?path=%2Fetc%2Fwritten.txt", NULL,
+	                       &r) != 0 ||
+	    r.status != 404) {
+		fprintf(stderr, "FAIL: ephtest's write survived a restart, status=%d (ADR-0421)\n",
+		        r.status);
+		ok = 0;
+	}
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	cix_client_request(&client, "DELETE", "/v1/containers/ephtest", NULL, &r);
+	cix_response_free(&r);
+
+	/* 1f. Any other value is refused, and nothing is created. */
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "POST", "/v1/containers",
+	                       "{\"name\":\"badrootfs\",\"image\":\"filestest\",\"rootfs\":\"overlay\","
+	                       "\"services\":[{\"name\":\"main\",\"on_exit\":\"fail-container\",\"cmd\":[\"/bin/daemon_child\",\"1\",\"0\"]}]}",
+	                       &r) != 0 ||
+	    r.status != 400) {
+		fprintf(stderr, "FAIL: rootfs \"overlay\" expected 400, got %d\n", r.status);
+		ok = 0;
+	}
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "GET", "/v1/containers/nosuch/rootfs/changes", NULL, &r) != 0 ||
+	    r.status != 404) {
+		fprintf(stderr, "FAIL: changes of a missing container expected 404, got %d\n",
+		        r.status);
+		ok = 0;
+	}
 	cix_response_free(&r);
 
 	/* 2. path traversal rejected -- both a ".." component and a

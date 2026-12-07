@@ -15827,6 +15827,80 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /containers/{name}/rootfs/changes:
+    get:
+      summary: What a container has written outside its volumes (ADR-0421)
+      description: >
+        Every path where the container's root filesystem differs from the
+        image version it was seeded from: `added`, `changed` (type,
+        content, mode, owner or a symlink's target) or `removed`. A
+        directory whose own mode and owner are unchanged is not listed for
+        what changed inside it. Everything beneath an added directory is
+        listed; a removed directory is listed once. Paths and kinds only,
+        never content. Volumes are not part of the root filesystem and
+        never appear, though a directory cixd creates in it as a mount
+        point (`/proc`, `/sys`, `/run`, `/tmp`, `/dev`, a volume's path)
+        is listed as added when the image lacks it.
+
+
+        `staged: true` marks a path cixd itself wrote at the container's
+        last create (its declared `files`, cix-init, the name-service and
+        resolver files, issued certificates and secrets). Those are
+        written again at every create, so they are never state a
+        container would lose. For a `persistent` container the list is
+        everything written since its snapshot was made; for an
+        `ephemeral` one, what the current run has written.
+
+
+        It walks two whole trees, so it is made in a helper child while
+        the request waits, one at a time. A deployment marked owner-only
+        (ADR-0412) answers this only to an owner's session.
+      operationId: getContainerRootfsChanges
+      x-cix-cli: "container rootfs changes"
+      x-cix-read: derived
+      x-cix-permission: containers:read
+      x-cix-mcp: tool
+      x-cix-expose: [cli]
+      parameters:
+        - $ref: "#/components/parameters/ContainerName"
+      responses:
+        "200":
+          description: The changes
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ContainerRootfsChanges"
+        "404":
+          description: No such container
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: >
+            The container has no root filesystem to compare yet (it has
+            never been created, or it waits for its image), or the image
+            version it was seeded from is no longer on the host
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: The walk ran and produced nothing (a tree could not be read)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: >
+            No walk could start: one runs at a time with up to 4 waiting,
+            and one arriving beyond that is answered at once. Retry after
+            the `Retry-After` header's seconds.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /containers/{name}/stop:
     post:
       summary: >
@@ -19271,6 +19345,26 @@ components:
             so it belongs in a deployment, never in a container recipe.
             Changes nothing that runs: a deployment re-apply that changes
             only this field and `roll_group` stores it with no restart.
+        rootfs:
+          title: Root filesystem
+          type: string
+          enum: [ephemeral, persistent]
+          description: >
+            ADR-0421. `ephemeral`: every start (a crash restart, the
+            restart timer, boot autostart, an operator's start, a re-apply
+            that restarts, a roll) begins from a new snapshot of the image
+            version, so nothing the previous run wrote outside a volume
+            remains. `persistent`: the snapshot is kept from start to start
+            until the image version changes, and what was written outside
+            a volume survives a restart but not a roll (ADR-0277). Volumes
+            are never affected. A start is when cixd creates the
+            container's processes: an in-place control-plane switch, pause
+            and unpause, or cix-init restarting one service inside a
+            running container does not reset it. Absent means the default,
+            `persistent` until ADR-0421's second release makes it
+            `ephemeral`; a container read reports the effective value.
+            Takes effect at the next start: a re-apply that changes only
+            this field stores it with no restart.
         depends_on:
           title: Depends on
           type: array
@@ -20617,6 +20711,13 @@ components:
             (ContainerCreateRequest.category, ADR-0399); null when it
             names none. A '/'-separated path, so clients draw a tree of
             categories, the roll groups in each, and their members.
+        rootfs:
+          type: string
+          enum: [ephemeral, persistent]
+          description: >
+            Whether the next start begins from a new snapshot of the image
+            (ADR-0421): the definition's own value, or the default when it
+            declares none, so a client never has to know the default.
         depends_on:
           type: array
           items:
@@ -22700,6 +22801,44 @@ components:
         group_id:
           type: integer
           description: Real (not effective/saved/filesystem) gid.
+    ContainerRootfsChanges:
+      type: object
+      required: [container, image_version, rootfs, count, changes]
+      properties:
+        container:
+          type: string
+        image_version:
+          type: string
+          description: The image version the root filesystem was seeded from, which it is compared with.
+        rootfs:
+          type: string
+          enum: [ephemeral, persistent]
+          description: The container's effective mode (ADR-0421).
+        count:
+          type: integer
+          description: How many entries `changes` holds.
+        changes:
+          type: array
+          description: In tree order, each directory's entries sorted by name.
+          items:
+            $ref: "#/components/schemas/ContainerRootfsChange"
+    ContainerRootfsChange:
+      type: object
+      required: [path, change, type, staged]
+      properties:
+        path:
+          type: string
+          description: Absolute inside the container.
+        change:
+          type: string
+          enum: [added, changed, removed]
+        type:
+          type: string
+          enum: [file, dir, symlink, other]
+          description: What is at the path now, or what was there for `removed`.
+        staged:
+          type: boolean
+          description: cixd wrote this path at the container's last create.
     ContainerStats:
       type: object
       required: [cpu, memory, disk, networks]

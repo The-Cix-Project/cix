@@ -317,6 +317,7 @@ Every container operation is a subcommand of `container`. `console NAME` is also
 | `container rm NAME` | Stop it if running, and delete it and its definition |
 | `container service start\|stop\|restart NAME SERVICE` | Act on one declared service. A stop holds until the next container start |
 | `container stats NAME` | Host-side CPU, memory, disk and network usage, including pressure-stall figures (ADR-0074) |
+| `container rootfs changes NAME` | What the container wrote outside its volumes since its image, each path marked staged or not (ADR-0421) |
 | `container console NAME [--console=NAME]` | Attach to a console the container **declares** (#248). `--console=` picks which; the default is the first declared. A container that declares none says so. There is no free-text command ([ADR-0261](../adr/0261-reaching-inside-a-container.md)) |
 | `container files get NAME --path=/some/path [--output=PATH]` | Read one file's bytes out of the container; stdout if `--output=` is omitted |
 | `container files put NAME --path=/some/path --file=LOCAL_PATH [--mode=0644]` | Write one file into an existing container, live and not persisted (ADR-0153) |

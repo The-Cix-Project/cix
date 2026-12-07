@@ -1,0 +1,205 @@
+/*
+ * ADR-0421: rootfsdiff_write_json(), the walk behind
+ * GET /v1/containers/{name}/rootfs/changes.
+ *
+ * A container's rootfs is a btrfs snapshot of its image, whose untouched
+ * files are the image's own inodes, ctime included. A hard link shares
+ * an inode the same way, so a tree of hard links to the "image" stands
+ * in for an unchanged snapshot here, with no root and no btrfs. The
+ * daemon test holds the same rule on a real snapshot.
+ */
+#include "json.h"
+#include "rootfsdiff.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static int g_failed;
+
+static void fail(const char *what)
+{
+	fprintf(stderr, "  FAIL: %s\n", what);
+	g_failed = 1;
+}
+
+static void put(const char *base, const char *rel, const char *content)
+{
+	char p[4096];
+	int fd;
+
+	snprintf(p, sizeof(p), "%s%s", base, rel);
+	fd = open(p, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	if (fd < 0 || write(fd, content, strlen(content)) != (ssize_t)strlen(content))
+		fail(p);
+	if (fd >= 0)
+		close(fd);
+}
+
+static void dir(const char *base, const char *rel)
+{
+	char p[4096];
+
+	snprintf(p, sizeof(p), "%s%s", base, rel);
+	if (mkdir(p, 0755) != 0)
+		fail(p);
+}
+
+static void hardlink(const char *from_base, const char *to_base, const char *rel)
+{
+	char a[4096], b[4096];
+
+	snprintf(a, sizeof(a), "%s%s", from_base, rel);
+	snprintf(b, sizeof(b), "%s%s", to_base, rel);
+	if (link(a, b) != 0)
+		fail(b);
+}
+
+static void sym(const char *base, const char *rel, const char *target)
+{
+	char p[4096];
+
+	snprintf(p, sizeof(p), "%s%s", base, rel);
+	if (symlink(target, p) != 0)
+		fail(p);
+}
+
+static long diff(const char *ctr, const char *img, const char *const *staged, size_t n,
+                 struct json_writer *w)
+{
+	long count;
+
+	jw_init(w);
+	jw_obj_open(w);
+	jw_key(w, "changes");
+	jw_arr_open(w);
+	count = rootfsdiff_write_json(w, ctr, img, staged, n);
+	jw_arr_close(w);
+	jw_obj_close(w);
+	return count;
+}
+
+int main(void)
+{
+	char base[] = "/tmp/test_rootfsdiff_XXXXXX";
+	char img[4200], ctr[4200], cmd[8500];
+	static const char *const staged[] = { "/etc/new" };
+	static const char *const want[] = {
+		"{\"path\":\"/etc/gone\",\"change\":\"removed\",\"type\":\"file\",\"staged\":false}",
+		"{\"path\":\"/etc/link\",\"change\":\"changed\",\"type\":\"symlink\",\"staged\":false}",
+		"{\"path\":\"/etc/mod\",\"change\":\"changed\",\"type\":\"file\",\"staged\":false}",
+		"{\"path\":\"/etc/new\",\"change\":\"added\",\"type\":\"file\",\"staged\":true}",
+		"{\"path\":\"/newdir\",\"change\":\"added\",\"type\":\"dir\",\"staged\":false}",
+		"{\"path\":\"/newdir/f\",\"change\":\"added\",\"type\":\"file\",\"staged\":false}",
+		"{\"path\":\"/var\",\"change\":\"changed\",\"type\":\"dir\",\"staged\":false}",
+	};
+	struct json_writer w;
+	const char *at;
+	long count;
+	size_t i;
+
+	umask(022);
+	if (mkdtemp(base) == NULL) {
+		perror("mkdtemp");
+		return 1;
+	}
+	snprintf(img, sizeof(img), "%s/img", base);
+	snprintf(ctr, sizeof(ctr), "%s/ctr", base);
+
+	/* The image. */
+	dir(img, "");
+	dir(img, "/etc");
+	dir(img, "/var");
+	dir(img, "/usr");
+	put(img, "/etc/keep", "k");
+	put(img, "/etc/mod", "m");
+	put(img, "/etc/gone", "g");
+	put(img, "/usr/tool", "t");
+	sym(img, "/etc/link", "keep");
+	sym(img, "/etc/samelink", "keep");
+
+	/* The container, as a snapshot would start: the same inodes. */
+	dir(ctr, "");
+	dir(ctr, "/etc");
+	dir(ctr, "/var");
+	dir(ctr, "/usr");
+	hardlink(img, ctr, "/etc/keep");
+	hardlink(img, ctr, "/etc/mod");
+	hardlink(img, ctr, "/etc/gone");
+	hardlink(img, ctr, "/usr/tool");
+	sym(ctr, "/etc/link", "keep");
+	sym(ctr, "/etc/samelink", "keep");
+
+	/* 1. Nothing written: nothing differs, symlinks compared by target. */
+	count = diff(ctr, img, NULL, 0, &w);
+	if (count != 0) {
+		fprintf(stderr, "  %s\n", w.buf);
+		fail("an unchanged tree reports changes");
+	}
+	jw_free(&w);
+
+	/* 2. What a container would do. */
+	{
+		char p[4300];
+
+		snprintf(p, sizeof(p), "%s/etc/mod", ctr);
+		if (unlink(p) != 0)
+			fail("unlink mod");
+		put(ctr, "/etc/mod", "m2"); /* a rewrite: a new inode */
+		snprintf(p, sizeof(p), "%s/etc/gone", ctr);
+		if (unlink(p) != 0)
+			fail("unlink gone");
+		snprintf(p, sizeof(p), "%s/etc/link", ctr);
+		if (unlink(p) != 0)
+			fail("unlink link");
+		sym(ctr, "/etc/link", "mod"); /* a new target */
+		put(ctr, "/etc/new", "n");
+		dir(ctr, "/newdir");
+		put(ctr, "/newdir/f", "f");
+		snprintf(p, sizeof(p), "%s/var", ctr);
+		if (chmod(p, 0700) != 0) /* a directory's own mode */
+			fail("chmod var");
+	}
+	count = diff(ctr, img, staged, 1, &w);
+	if (count != (long)(sizeof(want) / sizeof(want[0]))) {
+		fprintf(stderr, "  %s\n", w.buf);
+		fail("the changed tree reports the wrong number of entries");
+	}
+	at = w.buf;
+	for (i = 0; i < sizeof(want) / sizeof(want[0]); i++) {
+		const char *hit = strstr(at, want[i]);
+
+		if (hit == NULL) {
+			fprintf(stderr, "  missing, or out of order: %s\n  in %s\n", want[i], w.buf);
+			fail("an expected entry");
+			break;
+		}
+		at = hit + strlen(want[i]);
+	}
+	/* Untouched, beside changed ones: never listed. */
+	if (strstr(w.buf, "/etc/keep") != NULL || strstr(w.buf, "/usr") != NULL ||
+	    strstr(w.buf, "/etc/samelink") != NULL)
+		fail("an untouched path is listed");
+	jw_free(&w);
+
+	/* 3. A root that cannot be read is an error, not an empty list. */
+	{
+		char missing[4300];
+
+		snprintf(missing, sizeof(missing), "%s/nope", base);
+		count = diff(missing, img, NULL, 0, &w);
+		if (count != -1)
+			fail("a missing root is not -1");
+		jw_free(&w);
+	}
+
+	snprintf(cmd, sizeof(cmd), "rm -rf '%s'", base);
+	if (system(cmd) != 0)
+		fprintf(stderr, "  (could not remove %s)\n", base);
+	printf("ROOTFSDIFF RESULT: %s\n", g_failed ? "FAIL" : "PASS");
+	return g_failed ? 1 : 0;
+}

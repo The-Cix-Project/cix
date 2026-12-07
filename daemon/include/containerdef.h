@@ -310,8 +310,24 @@ void containerdef_write_json_volumes(const struct json_value *root, struct json_
  * body, each null when the body declares none (NULL root writes both
  * null). Shared by both writers for the same reason as the volumes: the
  * stored body is the one source, read when written, never mirrored.
+ * It also writes ADR-0421's "rootfs", the effective mode, never null.
  */
 void containerdef_write_json_labels(const struct json_value *root, struct json_writer *w);
+
+/*
+ * ADR-0421: the mode a container's next start uses, "ephemeral" or
+ * "persistent" -- the body's own `rootfs` when it declares one, else
+ * the default. The one place the default is applied: the create's
+ * reseed decision, the container reads and the changes read all ask
+ * this. Release B changes CONTAINERDEF_ROOTFS_DEFAULT and nothing else.
+ * NULL root, or an invalid value (the create refuses one), is the
+ * default.
+ */
+#define CONTAINERDEF_ROOTFS_DEFAULT "persistent"
+const char *containerdef_rootfs_mode(const struct json_value *root);
+
+/* ADR-0421: absent, "ephemeral" or "persistent". */
+int containerdef_rootfs_ok(const struct json_value *v);
 
 
 

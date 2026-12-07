@@ -472,6 +472,29 @@ void containerdef_write_json_labels(const struct json_value *root, struct json_w
 		else
 			jw_null(w);
 	}
+	jw_key(w, "rootfs");
+	jw_str(w, containerdef_rootfs_mode(root));
+}
+
+const char *containerdef_rootfs_mode(const struct json_value *root)
+{
+	const char *v = root != NULL ? json_as_string(json_object_get(root, "rootfs")) : NULL;
+
+	if (v != NULL && strcmp(v, "ephemeral") == 0)
+		return "ephemeral";
+	if (v != NULL && strcmp(v, "persistent") == 0)
+		return "persistent";
+	return CONTAINERDEF_ROOTFS_DEFAULT;
+}
+
+int containerdef_rootfs_ok(const struct json_value *v)
+{
+	const char *s;
+
+	if (v == NULL)
+		return 1;
+	s = json_as_string(v);
+	return s != NULL && (strcmp(s, "ephemeral") == 0 || strcmp(s, "persistent") == 0);
 }
 
 void containerdef_write_json_volumes(const struct json_value *root, struct json_writer *w)

@@ -6320,6 +6320,8 @@ static int cmd_pause(const struct cix_client *c, int json_mode, int argc, char *
 static int cmd_unpause(const struct cix_client *c, int json_mode, int argc, char **argv);
 static int cmd_rm(const struct cix_client *c, int json_mode, int argc, char **argv);
 static int cmd_container_stats(const struct cix_client *c, int json_mode, int argc, char **argv);
+static int cmd_container_rootfs_changes(const struct cix_client *c, int json_mode, int argc,
+                                        char **argv);
 static int cmd_console(const struct cix_client *c, int argc, char **argv);
 static int cmd_files(const struct cix_client *c, int argc, char **argv);
 
@@ -6384,6 +6386,8 @@ static int cmd_container(const struct cix_client *c, int json_mode, int argc, ch
 		return cmd_rm(c, json_mode, argc - 1, argv + 1);
 	if (argc >= 1 && strcmp(argv[0], "stats") == 0)
 		return cmd_container_stats(c, json_mode, argc - 1, argv + 1);
+	if (argc >= 2 && strcmp(argv[0], "rootfs") == 0 && strcmp(argv[1], "changes") == 0)
+		return cmd_container_rootfs_changes(c, json_mode, argc - 2, argv + 2);
 	if (argc >= 1 && strcmp(argv[0], "console") == 0)
 		return cmd_console(c, argc - 1, argv + 1);
 	if (argc >= 1 && strcmp(argv[0], "files") == 0)
@@ -6392,6 +6396,7 @@ static int cmd_container(const struct cix_client *c, int json_mode, int argc, ch
 	        "usage: cixctl container ls [--all] | drift | run ... | start NAME | stop NAME |\n"
 	        "         pause NAME |\n"
 	        "         unpause NAME | rm NAME | inspect NAME | stats NAME |\n"
+	        "         rootfs changes NAME |\n"
 	        "         console NAME [--console=NAME] |\n"
 	        "         files get|put NAME --path=PATH\n"
 	        "       cixctl deployment add --name=NAME --file=PATH\n"
@@ -7647,6 +7652,66 @@ static int cmd_container_stats(const struct cix_client *c, int json_mode, int ar
 		return 1;
 	}
 	return emit(&r, json_mode, fmt_container_stats);
+}
+
+/*
+ * ADR-0421: one line per path, `+` added, `~` changed, `-` removed, then
+ * its type, and `(staged)` for a path cixd itself wrote at the last
+ * create. A summary line first, so an empty answer still says what was
+ * compared.
+ */
+static void fmt_container_rootfs_changes(const struct json_value *v)
+{
+	const struct json_value *changes = json_object_get(v, "changes");
+	const char *container = json_as_string(json_object_get(v, "container"));
+	const char *version = json_as_string(json_object_get(v, "image_version"));
+	const char *mode = json_as_string(json_object_get(v, "rootfs"));
+	size_t i, staged = 0, n = 0;
+
+	if (changes != NULL && changes->type == JSON_ARRAY) {
+		n = changes->u.array.count;
+		for (i = 0; i < n; i++) {
+			const struct json_value *s =
+			        json_object_get(changes->u.array.items[i], "staged");
+
+			if (s != NULL && s->type == JSON_BOOL && s->u.boolean)
+				staged++;
+		}
+	}
+	printf("%s: %zu change(s) from image version %s, %zu staged by cixd, rootfs=%s\n",
+	       container != NULL ? container : "?", n, version != NULL ? version : "?", staged,
+	       mode != NULL ? mode : "?");
+	for (i = 0; i < n; i++) {
+		const struct json_value *e = changes->u.array.items[i];
+		const char *change = json_as_string(json_object_get(e, "change"));
+		const char *type = json_as_string(json_object_get(e, "type"));
+		const char *path = json_as_string(json_object_get(e, "path"));
+		const struct json_value *s = json_object_get(e, "staged");
+		char mark = '?';
+
+		if (change != NULL)
+			mark = strcmp(change, "added") == 0 ? '+' : strcmp(change, "removed") == 0 ? '-' : '~';
+		printf("%c %-7s %s%s\n", mark, type != NULL ? type : "?", path != NULL ? path : "?",
+		       s != NULL && s->type == JSON_BOOL && s->u.boolean ? "  (staged)" : "");
+	}
+}
+
+static int cmd_container_rootfs_changes(const struct cix_client *c, int json_mode, int argc,
+                                        char **argv)
+{
+	struct cix_response r;
+	char path[300];
+
+	if (argc != 1) {
+		fprintf(stderr, "usage: cixctl container rootfs changes NAME\n");
+		return 2;
+	}
+	snprintf(path, sizeof(path), CIX_API_getContainerRootfsChanges, argv[0]);
+	if (cix_client_request(c, "GET", path, NULL, &r) != 0) {
+		fprintf(stderr, "cixctl: could not reach daemon\n");
+		return 1;
+	}
+	return emit(&r, json_mode, fmt_container_rootfs_changes);
 }
 
 static int cmd_console(const struct cix_client *c, int argc, char **argv)
@@ -11118,6 +11183,7 @@ static int cmd_run(const struct cix_client *c, int json_mode, int argc, char **a
 	const char *ldap_login_shell = NULL, *ldap_login_home = NULL; /* ADR-0415 */
 	int ldap_allow_group_count = 0;
 	const char *restart = NULL;
+	const char *rootfs_mode = NULL;
 	long restart_delay = -1;
 	int follow_rolling = 0;
 	long follow_rolling_jitter = -1;
@@ -11260,6 +11326,8 @@ static int cmd_run(const struct cix_client *c, int json_mode, int argc, char **a
 			cap_add[cap_add_count++] = argv[i] + 10;
 		} else if (strncmp(argv[i], "--restart=", 10) == 0) {
 			restart = argv[i] + 10;
+		} else if (strncmp(argv[i], "--rootfs=", 9) == 0) {
+			rootfs_mode = argv[i] + 9; /* ADR-0421; the daemon validates */
 		} else if (strncmp(argv[i], "--restart-delay=", 16) == 0) {
 			restart_delay = atol(argv[i] + 16);
 		} else if (strcmp(argv[i], "--follow-rolling") == 0) {
@@ -11462,6 +11530,7 @@ static int cmd_run(const struct cix_client *c, int json_mode, int argc, char **a
 	        "[--volume=NAME:/path[:ro] ...] [--console=NAME=/path [args] ...] "
 		        "[--interface=NAME ...] [--reserve-devices] "
 		        "[--restart=always|on-failure|unless-stopped] [--restart-delay=N] "
+		        "[--rootfs=ephemeral|persistent] "
 		        "[--follow-rolling] [--follow-rolling-jitter-seconds=N] "
 		        "[--depends-on=NAME ...] "
 		        "--service=NAME=/path [args] ... [--oneshot=NAME=/path [args] ...] "
@@ -11726,6 +11795,10 @@ static int cmd_run(const struct cix_client *c, int json_mode, int argc, char **a
 	if (ldap_login_home != NULL) {
 		jw_key(&w, "ldap_login_home");
 		jw_str(&w, ldap_login_home);
+	}
+	if (rootfs_mode != NULL) {
+		jw_key(&w, "rootfs");
+		jw_str(&w, rootfs_mode);
 	}
 	if (restart != NULL) {
 		jw_key(&w, "restart");

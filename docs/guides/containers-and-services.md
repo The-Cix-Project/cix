@@ -39,6 +39,36 @@ from its image and is re-seeded when the image version it is pinned to
 moves ([ADR-0277](../adr/0277-a-container-rootfs-is-derived-from-its-image.md)).
 Data that must outlive that goes on a [volume](#volumes).
 
+### Ephemeral or persistent rootfs
+
+A container's `rootfs` setting
+([ADR-0421](../adr/0421-a-container-starts-from-its-image-unless-it-declares-otherwise.md))
+decides whether a start keeps what it wrote outside its volumes:
+
+- `"ephemeral"` — every start (a crash restart, boot, an operator's
+  start, a restarting re-apply, a roll) begins from a new snapshot of
+  the image version. cixd stages the container's files, certificates
+  and LDAP account again, as it does at every start.
+- `"persistent"` — the rootfs is kept until the image version changes.
+  This is the default for now; `"ephemeral"` becomes the default in a
+  later release.
+
+Before choosing, see what a container has written:
+
+```
+cixctl container rootfs changes web-1
+web-1: 2 change(s) from image version 3f9c…, 1 staged by cixd, rootfs=persistent
++ file    /etc/nginx/nginx.conf  (staged)
++ dir     /var/cache/app
+```
+
+Lines marked `(staged)` are written again at every start anyway. Anything
+else is what an ephemeral start would lose: put it on a volume (the
+better answer), or declare `"rootfs": "persistent"`. Set it with
+`cixctl container run --rootfs=ephemeral|persistent`, or in a
+deployment; a re-apply that changes only `rootfs` restarts nothing and
+takes effect at the next start.
+
 ---
 
 ## Images
@@ -566,6 +596,7 @@ it no longer exists before creating one with the same name.
 | Services, not a command | [ADR-0260](../adr/0260-a-container-declares-services-not-a-command.md) |
 | Consoles are declared; no exec | [ADR-0261](../adr/0261-reaching-inside-a-container.md) |
 | A container's rootfs is derived from its image | [ADR-0277](../adr/0277-a-container-rootfs-is-derived-from-its-image.md) |
+| A container starts from its image unless it declares otherwise | [ADR-0421](../adr/0421-a-container-starts-from-its-image-unless-it-declares-otherwise.md) |
 | Persistent volumes | [ADR-0183](../adr/0183-persistent-volumes.md) |
 | Deployments and secrets | [ADR-0151](../adr/0151-container-recipes.md) |
 | A deployment waits for its image | [ADR-0270](../adr/0270-a-deployment-waits-for-its-image-rather-than-being-refused.md) |

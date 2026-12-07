@@ -112,6 +112,7 @@
 #include "quotamap.h"
 #include "treesize.h"
 #include "datadir.h"
+#include "rootfsdiff.h"
 #include "registry.h"
 #include "containerpath.h"
 #include "osrelease.h"
@@ -1609,6 +1610,11 @@ static enum park_body_answer backup_ask(const char *target, int *result_fd);
 static enum park_body_answer verify_ask(int *result_fd);
 /* #249: and so does a data-directory report (datadir_ask()). */
 static enum park_body_answer datadir_ask(const char *entry, int *result_fd);
+/* ADR-0421: and a rootfs changes report (rootfs_changes_ask()). */
+static enum park_body_answer rootfs_changes_ask(const char *container, const char *rootfs,
+                                                const char *image_rootfs,
+                                                const char *image_version, const char *mode,
+                                                int *result_fd);
 /* #642: and an uninstall waits for its package job (pkg_delete_ask()). */
 static enum park_body_answer pkg_delete_ask(const char *name, const char *image,
                                             enum pkg_error *out_result);
@@ -15740,6 +15746,8 @@ static const char *container_body_unknown_key(const struct json_value *root)
 		"roll_order",
 		/* ADR-0399: where the container is shown; changes nothing that runs. */
 		"category",
+		/* ADR-0421: whether each start begins from a new snapshot. */
+		"rootfs",
 		"cpu_max", "pids_max", "cpuset_cpus", "disk_quota_bytes", "ldap_client",
 		"ldap_allow_groups", "ldap_deny_groups",
 		/* ADR-0415: the shell and home this container gives a directory user. */
@@ -15831,6 +15839,71 @@ static void chown_staged_parents(const char *tree, const char *path, uid_t id_of
 }
 
 /*
+ * ADR-0421: the paths a create staged into a container's rootfs, recorded
+ * by the one stager below, so GET /v1/containers/{name}/rootfs/changes
+ * can tell what cixd wrote from what the container wrote. A create arms
+ * it for its own rootfs (stage_record_begin()), every write into that
+ * tree is noted, and the list is kept beside the rootfs as
+ * `<rootfs>.staged` once staging is done (stage_record_finish()), the
+ * same place as the seed marker and for the same reason: a fact about
+ * the tree that must not be visible inside it. A write into any other
+ * tree (a build slot) is never noted. A create that fails before the
+ * finish leaves the record armed and unwritten; the next create resets
+ * it, and the file keeps describing the last create that ran.
+ */
+static struct {
+	char tree[PATH_MAX]; /* "" when no create is recording */
+	char *buf;           /* newline-separated paths */
+	size_t len, cap;
+} g_stage_record;
+
+static void stage_record_path(const char *rootfs, char *out, size_t out_size)
+{
+	snprintf(out, out_size, "%s.staged", rootfs);
+}
+
+static void stage_record_begin(const char *tree)
+{
+	snprintf(g_stage_record.tree, sizeof(g_stage_record.tree), "%s", tree);
+	g_stage_record.len = 0;
+}
+
+static void stage_record_note(const char *tree, const char *path)
+{
+	size_t n = strlen(path);
+
+	if (g_stage_record.tree[0] == '\0' || strcmp(tree, g_stage_record.tree) != 0)
+		return;
+	if (g_stage_record.len + n + 1 > g_stage_record.cap) {
+		size_t cap = g_stage_record.cap > 0 ? g_stage_record.cap : 4096;
+		char *nb;
+
+		while (g_stage_record.len + n + 1 > cap)
+			cap *= 2;
+		nb = realloc(g_stage_record.buf, cap);
+		if (nb == NULL)
+			return; /* the mark is lost, never the file: it is only a label */
+		g_stage_record.buf = nb;
+		g_stage_record.cap = cap;
+	}
+	memcpy(g_stage_record.buf + g_stage_record.len, path, n);
+	g_stage_record.len += n;
+	g_stage_record.buf[g_stage_record.len++] = '\n';
+}
+
+static void stage_record_finish(const char *rootfs)
+{
+	char path[PATH_MAX];
+
+	stage_record_path(rootfs, path, sizeof(path));
+	if (persist_atomic_write(path, g_stage_record.len > 0 ? g_stage_record.buf : "",
+	                         g_stage_record.len) != 0)
+		logstore_write("cixd", "warn", "could not record the paths staged into %s: %s", rootfs,
+		                strerror(errno));
+	g_stage_record.tree[0] = '\0';
+}
+
+/*
  * Write one file into a container's rootfs before it starts, owned in the
  * CONTAINER's id space rather than the host's (#265, ADR-0239's family).
  *
@@ -15916,6 +15989,7 @@ static int stage_container_bytes(const char *tree, const char *path, const void 
 		return -1;
 	}
 	close(fd);
+	stage_record_note(tree, path);
 	return 0;
 }
 
@@ -16163,10 +16237,11 @@ static int rootfs_seed_version_write(const char *rootfs, const char *version)
 }
 
 /*
- * 1 when an existing rootfs was seeded from a different image version
- * than `want`, or carries no record of which one it was seeded from,
- * i.e. the caller must discard it and seed again. 0 means keep what is
- * there.
+ * 1 when an existing rootfs must be discarded and seeded again: the
+ * container is ephemeral (ADR-0421, every start), or its rootfs was
+ * seeded from a different image version than `want`, or it carries no
+ * record of which one it was seeded from. 0 means keep what is there.
+ * The one decision of keep or reseed.
  *
  * No record means the marker write after a seed failed, since every
  * seed at this location writes one (ADR-0341). Seeding again costs one
@@ -16174,10 +16249,15 @@ static int rootfs_seed_version_write(const char *rootfs, const char *version)
  * a tree of unknown origin. ADR-0277's "adopt a tree that predates the
  * marker" rule went with the old location: nothing here predates it.
  */
-static int rootfs_needs_reseed(const char *name, const char *rootfs, const char *want)
+static int rootfs_needs_reseed(const char *name, const char *rootfs, const char *want,
+                               int ephemeral)
 {
 	char seeded[IMAGE_VERSION_MAX];
 
+	/* ADR-0421: an ephemeral container starts from its image every time.
+	 * Not logged: it is what the container declared, at every start. */
+	if (ephemeral)
+		return 1;
 	if (rootfs_seed_version_read(rootfs, seeded, sizeof(seeded)) != 0) {
 		logstore_write("cixd", "warn",
 		                "%s: rootfs has no record of the image version it was seeded from -- "
@@ -16798,12 +16878,16 @@ static void rootfs_seed_warn_if_copy(const char *name, const char *image_rootfs)
 static void container_storage_release(const char *name, const char *container_root,
                                       const char *container_base)
 {
-	char rootfs[PATH_MAX], marker[PATH_MAX];
+	char rootfs[PATH_MAX], marker[PATH_MAX], staged[PATH_MAX];
 
 	container_rootfs_dir(name, rootfs, sizeof(rootfs));
 	rootfs_seed_version_path(rootfs, marker, sizeof(marker));
 	if (unlink(marker) != 0 && errno != ENOENT)
 		logstore_write("cixd", "warn", "DELETE %s: could not remove %s: %s", name, marker,
+		                strerror(errno));
+	stage_record_path(rootfs, staged, sizeof(staged)); /* ADR-0421 */
+	if (unlink(staged) != 0 && errno != ENOENT)
+		logstore_write("cixd", "warn", "DELETE %s: could not remove %s: %s", name, staged,
 		                strerror(errno));
 	if (rootfs_discard(name, rootfs, CONTAINER_ROOTFS_DIR) != 0)
 		logstore_write("cixd", "warn", "DELETE %s: could not set aside %s: %s", name, rootfs,
@@ -17514,16 +17598,19 @@ static int container_category_ok(const struct json_value *jcat)
  * only when nothing derived from it is held anywhere but the stored
  * body: roll_group_of() and roll_order_of() parse them at each use, and
  * the container reads write all three through
- * containerdef_write_json_labels(). a, the new body, has a category,
- * roll group and roll order the create would accept.
+ * containerdef_write_json_labels(). ADR-0421's rootfs is read from the
+ * stored body at the next start (containerdef_rootfs_mode()), so storing
+ * it is its whole change too. a, the new body, has a category, roll
+ * group, roll order and rootfs the create would accept.
  */
 static int bodies_equal_but_live(const struct json_value *a, const struct json_value *b)
 {
-	static const char *const live[] = { "roll_group", "category", "roll_order" };
+	static const char *const live[] = { "roll_group", "category", "roll_order", "rootfs" };
 	const struct json_value *objs[2] = { a, b };
 	size_t i, k, o;
 
 	if (a == NULL || b == NULL || a->type != JSON_OBJECT || b->type != JSON_OBJECT ||
+	    !containerdef_rootfs_ok(json_object_get(a, "rootfs")) ||
 	    !container_category_ok(json_object_get(a, "category")) ||
 	    !container_roll_group_ok(json_object_get(a, "roll_group")) ||
 	    !container_roll_order_ok(json_object_get(a, "roll_order")))
@@ -17999,6 +18086,12 @@ static int create_or_check_container(const char *body, size_t body_len,
 	if (!container_category_ok(json_object_get(root, "category"))) {
 		json_free(root);
 		snprintf(err_msg, err_msg_size, "%s", CONTAINER_CATEGORY_RULE);
+		return 400;
+	}
+	/* ADR-0421: read from the body at each start and by every read. */
+	if (!containerdef_rootfs_ok(json_object_get(root, "rootfs"))) {
+		json_free(root);
+		snprintf(err_msg, err_msg_size, "rootfs is \"ephemeral\" or \"persistent\" (ADR-0421)");
 		return 400;
 	}
 
@@ -19127,9 +19220,13 @@ static int create_or_check_container(const char *body, size_t body_len,
 		 * the pin has moved the tree is set aside and seeded again --
 		 * that is what makes follow_rolling actually apply -- so the
 		 * writes it carried are lost by design: anything that must
-		 * outlive an image version belongs on a volume.
+		 * outlive an image version belongs on a volume. ADR-0421: an
+		 * ephemeral container's is set aside at every start.
 		 */
-		if (have && (chowned_copy || rootfs_needs_reseed(name, rootfs_dir, resolved_image_version))) {
+		if (have &&
+		    (chowned_copy ||
+		     rootfs_needs_reseed(name, rootfs_dir, resolved_image_version,
+		                         strcmp(containerdef_rootfs_mode(root), "ephemeral") == 0))) {
 			if (chowned_copy)
 				logstore_write("cixd", "warn",
 				               "container %s: its rootfs is a chowned copy, which ADR-0360 "
@@ -19186,6 +19283,7 @@ static int create_or_check_container(const char *body, size_t body_len,
 		return 500;
 	}
 	stage_dir = rootfs_dir;
+	stage_record_begin(stage_dir); /* ADR-0421 */
 
 	/*
 	 * Written directly into the container's own rootfs, entirely on
@@ -20178,6 +20276,7 @@ static int create_or_check_container(const char *body, size_t body_len,
 		json_free(root);
 		return 500;
 	}
+	stage_record_finish(rootfs_dir); /* ADR-0421: the last write cixd makes into it */
 
 	/*
 	 * Always-on stdout/stderr capture for an ordinary, operator-created
@@ -32959,6 +33058,73 @@ static void op_getContainerStats(const struct api_ctx *ctx)
 }
 
 /*
+ * GET /v1/containers/{name}/rootfs/changes (ADR-0421): what the
+ * container's rootfs holds that the image version it was seeded from
+ * does not. The checks run again when the parked request is served a
+ * second time, which costs a few stats.
+ */
+static void op_getContainerRootfsChanges(const struct api_ctx *ctx)
+{
+	const char *name = ctx->p[0];
+	const struct container_def *def = containerdef_find(name);
+	struct json_value *root;
+	const char *image;
+	char rootfs[PATH_MAX], image_rootfs[PATH_MAX], version[IMAGE_VERSION_MAX];
+	char image_buf[REGISTRY_IMAGE_NAME_MAX], mode[16];
+	struct stat st;
+	int rfd = -1;
+
+	if (def == NULL) {
+		respond_error(ctx->fd, 404, "Not Found", "no such container");
+		return;
+	}
+	root = json_parse(def->body, def->body_len);
+	image = root != NULL ? json_as_string(json_object_get(root, "image")) : NULL;
+	snprintf(image_buf, sizeof(image_buf), "%s", image != NULL ? image : "");
+	snprintf(mode, sizeof(mode), "%s", containerdef_rootfs_mode(root));
+	if (root != NULL)
+		json_free(root);
+
+	container_rootfs_dir(name, rootfs, sizeof(rootfs));
+	if (image_buf[0] == '\0' || stat(rootfs, &st) != 0 || !S_ISDIR(st.st_mode) ||
+	    rootfs_seed_version_read(rootfs, version, sizeof(version)) != 0) {
+		respond_error(ctx->fd, 409, "Conflict",
+		              "this container has no root filesystem to compare yet -- it has never "
+		              "been created, or it waits for its image");
+		return;
+	}
+	image_version_rootfs_path(image_buf, version, image_rootfs, sizeof(image_rootfs));
+	if (stat(image_rootfs, &st) != 0 || !S_ISDIR(st.st_mode)) {
+		char msg[256 + IMAGE_VERSION_MAX];
+
+		snprintf(msg, sizeof(msg),
+		         "the image version this root filesystem was seeded from (%s) is no longer "
+		         "on this host",
+		         version);
+		respond_error(ctx->fd, 409, "Conflict", msg);
+		return;
+	}
+
+	switch (rootfs_changes_ask(name, rootfs, image_rootfs, version, mode, &rfd)) {
+	case PARK_ANSWER_ASK:
+		return; /* parked */
+	case PARK_ANSWER_BUSY:
+		respond_error_hdrs(ctx->fd, 503, "Service Unavailable", "Retry-After: 5\r\n",
+		                   "rootfs changes reports are busy -- try again shortly", 0);
+		return;
+	case PARK_ANSWER_FAILED:
+		respond_error(ctx->fd, 500, "Internal Server Error",
+		              "the rootfs changes report ended without a result (a tree could not be "
+		              "read)");
+		return;
+	case PARK_ANSWER_READY:
+	default:
+		break;
+	}
+	respond_json_from_fd(ctx->fd, rfd, "the rootfs changes report");
+}
+
+/*
  * The console is not a REST operation: it is an HTTP/1.1 Upgrade,
  * handled BEFORE dispatch() by try_console_upgrade() (which owns every
  * request carrying the right headers, and answers 400 itself when they
@@ -37009,6 +37175,7 @@ enum park_kind {
 	PARK_DATADIR,
 	PARK_EVENTSCHECK,
 	PARK_MODESWITCH,
+	PARK_ROOTFS,
 	PARK_KINDS
 };
 
@@ -37051,6 +37218,13 @@ struct park {
 	/* PARK_MODESWITCH (ADR-0398): the switch the child sends; its
 	 * struct modeswitch_result goes to the memfd */
 	struct modeswitch_job *ms_job;
+	/* PARK_ROOTFS (ADR-0421): the two trees the child compares, and what
+	 * the answer names; its JSON goes to the memfd */
+	char rf_container[REGISTRY_NAME_MAX];
+	char rf_rootfs[PATH_MAX];
+	char rf_image_rootfs[PATH_MAX];
+	char rf_image_version[IMAGE_VERSION_MAX];
+	char rf_mode[16];
 };
 
 /*
@@ -37101,6 +37275,7 @@ struct park_queue {
 #define DATADIR_WAIT_MAX 4
 #define EVENTSCHECK_WAIT_MAX 4
 #define MODESWITCH_WAIT_MAX 4
+#define ROOTFS_WAIT_MAX 4
 static struct park_queue g_park_q[PARK_KINDS] = {
 	[PARK_CRED] = { .running_max = 1, .wait_max = CRED_WAIT_MAX },
 	[PARK_LOGREAD] = { .running_max = LOGREAD_RUNNING_MAX, .wait_max = LOGREAD_WAIT_MAX },
@@ -37113,6 +37288,7 @@ static struct park_queue g_park_q[PARK_KINDS] = {
 	[PARK_DATADIR] = { .running_max = 1, .wait_max = DATADIR_WAIT_MAX },
 	[PARK_EVENTSCHECK] = { .running_max = 1, .wait_max = EVENTSCHECK_WAIT_MAX },
 	[PARK_MODESWITCH] = { .running_max = 1, .wait_max = MODESWITCH_WAIT_MAX },
+	[PARK_ROOTFS] = { .running_max = 1, .wait_max = ROOTFS_WAIT_MAX },
 };
 
 static void serve_request(struct conn *cc);
@@ -37125,6 +37301,7 @@ static void bootmgr_done(int exit_status, void *ctx);
 static void verify_done(int exit_status, void *ctx);
 static void datadir_done(int exit_status, void *ctx);
 static void modeswitch_done(int exit_status, void *ctx);
+static void rootfs_changes_done(int exit_status, void *ctx);
 static int events_check_start(struct park *p); /* ADR-0376, with the self-check */
 
 static struct park *park_new(enum park_kind kind, struct conn *cc)
@@ -37200,7 +37377,7 @@ static void park_abandon(struct park *p)
 		/* A verification (#643) only reads, like a log read. An uninstall
 		 * (#642) is not killed: one that finishes is what was asked for. */
 		if ((p->kind == PARK_LOGREAD || p->kind == PARK_VERIFY || p->kind == PARK_DATADIR ||
-		     (p->kind == PARK_BACKUP && p->backup_target[0] == '\0')) &&
+		     p->kind == PARK_ROOTFS || (p->kind == PARK_BACKUP && p->backup_target[0] == '\0')) &&
 		    p->pid > 0)
 			kill(p->pid, SIGKILL);
 		return;
@@ -37542,6 +37719,94 @@ static int datadir_start(struct park *p)
 	return 0;
 }
 
+/*
+ * ADR-0421: the helper child of GET /v1/containers/{name}/rootfs/changes.
+ * Reads the paths the container's last create staged (stage_record_*),
+ * sorted for the walk's lookups, then compares the two trees. Its
+ * answer goes to the memfd; nothing it does reaches the parent's state.
+ */
+static int cmp_cstr(const void *a, const void *b)
+{
+	return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+static int rootfs_changes_work(void *arg)
+{
+	struct park *p = arg;
+	struct json_writer w;
+	char rec[PATH_MAX];
+	char *buf = NULL, **staged = NULL;
+	size_t len = 0, n = 0, cap = 0, i, start = 0;
+	long count;
+	int rc;
+
+	stage_record_path(p->rf_rootfs, rec, sizeof(rec));
+	if (persist_read_file(rec, &buf, &len) == 0 && buf != NULL) {
+		for (i = 0; i <= len; i++) {
+			if (i < len && buf[i] != '\n')
+				continue;
+			if (i > start) {
+				if (n == cap) {
+					size_t ncap = cap > 0 ? cap * 2 : 64;
+					char **ns = realloc(staged, ncap * sizeof(*staged));
+
+					if (ns == NULL)
+						break;
+					staged = ns;
+					cap = ncap;
+				}
+				staged[n++] = buf + start;
+				if (i < len)
+					buf[i] = '\0';
+			}
+			start = i + 1;
+		}
+		if (n > 1)
+			qsort(staged, n, sizeof(*staged), cmp_cstr);
+	}
+
+	jw_init(&w);
+	jw_obj_open(&w);
+	jw_key(&w, "container");
+	jw_str(&w, p->rf_container);
+	jw_key(&w, "image_version");
+	jw_str(&w, p->rf_image_version);
+	jw_key(&w, "rootfs");
+	jw_str(&w, p->rf_mode);
+	jw_key(&w, "changes");
+	jw_arr_open(&w);
+	count = rootfsdiff_write_json(&w, p->rf_rootfs, p->rf_image_rootfs,
+	                              (const char *const *)staged, n);
+	jw_arr_close(&w);
+	jw_key(&w, "count");
+	jw_int(&w, count);
+	jw_obj_close(&w);
+	free(staged);
+	free(buf);
+	if (count < 0) {
+		jw_free(&w);
+		return 1;
+	}
+	rc = cix_write_all(p->memfd, w.buf, w.len);
+	jw_free(&w);
+	return rc == 0 ? 0 : 1;
+}
+
+/* A memfd, as for a data-directory report: nothing bounds the list. */
+static int rootfs_changes_start(struct park *p)
+{
+	p->memfd = memfd_create("cix-rootfs-changes", MFD_CLOEXEC);
+	if (p->memfd < 0)
+		return -1;
+	if (helper_run_pid(rootfs_changes_work, p, rootfs_changes_done, p,
+	                   "a rootfs changes report", &p->pid) != 0) {
+		close(p->memfd);
+		p->memfd = -1;
+		return -1;
+	}
+	return 0;
+}
+
 /* The helper child of a system update (#631): update_stage(), its
  * verdict and its held log lines into the memory file the parent made
  * before the fork. It changes nothing the parent reads; what it writes
@@ -37650,6 +37915,9 @@ static int park_start(struct park *p)
 	case PARK_DATADIR:
 		rc = datadir_start(p);
 		break;
+	case PARK_ROOTFS:
+		rc = rootfs_changes_start(p);
+		break;
 	case PARK_EVENTSCHECK:
 		rc = events_check_start(p);
 		break;
@@ -37712,7 +37980,7 @@ static void park_unavailable(struct conn *cc, enum park_kind kind)
 		cc->cred_state = CRED_UNAVAILABLE;
 	else if (kind == PARK_LOGREAD || kind == PARK_BACKUP || kind == PARK_UPDATE ||
 	         kind == PARK_BOOTMGR || kind == PARK_VERIFY || kind == PARK_PKGDELETE ||
-	         kind == PARK_DATADIR || kind == PARK_EVENTSCHECK)
+	         kind == PARK_DATADIR || kind == PARK_EVENTSCHECK || kind == PARK_ROOTFS)
 		cc->body_state = PARK_BODY_UNAVAILABLE;
 	else
 		cc->kmod_state = KMODJOB_STATE_UNAVAILABLE;
@@ -38111,6 +38379,37 @@ static enum park_body_answer datadir_ask(const char *entry, int *result_fd)
 static void datadir_done(int exit_status, void *ctx)
 {
 	park_body_done(ctx, exit_status, "a data-directory report");
+}
+
+/*
+ * ADR-0421: a rootfs changes report for the request being served. It
+ * walks two whole trees, so it runs in a helper child like a
+ * data-directory report.
+ */
+static enum park_body_answer rootfs_changes_ask(const char *container, const char *rootfs,
+                                                const char *image_rootfs,
+                                                const char *image_version, const char *mode,
+                                                int *result_fd)
+{
+	enum park_body_answer a = park_body_take(result_fd);
+	struct park *p;
+
+	if (a != PARK_ANSWER_ASK)
+		return a;
+	p = park_new(PARK_ROOTFS, request_conn());
+	if (p == NULL)
+		return PARK_ANSWER_BUSY;
+	snprintf(p->rf_container, sizeof(p->rf_container), "%s", container);
+	snprintf(p->rf_rootfs, sizeof(p->rf_rootfs), "%s", rootfs);
+	snprintf(p->rf_image_rootfs, sizeof(p->rf_image_rootfs), "%s", image_rootfs);
+	snprintf(p->rf_image_version, sizeof(p->rf_image_version), "%s", image_version);
+	snprintf(p->rf_mode, sizeof(p->rf_mode), "%s", mode);
+	return park_body_submit(p);
+}
+
+static void rootfs_changes_done(int exit_status, void *ctx)
+{
+	park_body_done(ctx, exit_status, "a rootfs changes report");
 }
 
 /* ADR-0357 (#642): the record waiting on each package job slot's
@@ -38599,7 +38898,7 @@ static const char *const g_park_kind_names[PARK_KINDS] = {
 	[PARK_UPDATE] = "update",           [PARK_BOOTMGR] = "boot manager",
 	[PARK_VERIFY] = "package verify",   [PARK_PKGDELETE] = "uninstall",
 	[PARK_DATADIR] = "data dir report", [PARK_EVENTSCHECK] = "events check",
-	[PARK_MODESWITCH] = "modeswitch",
+	[PARK_MODESWITCH] = "modeswitch",   [PARK_ROOTFS] = "rootfs changes",
 };
 
 #define CLIENT_STALL_SECONDS 10
