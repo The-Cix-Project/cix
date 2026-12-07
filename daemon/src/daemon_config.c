@@ -9,6 +9,7 @@
 
 static char g_state_path[512];
 static int g_port;          /* 0: no persisted override */
+static int g_listening_port; /* not persisted: where the HTTP listener is now (#789) */
 static int g_http_enabled;  /* defaults to 1 */
 static int g_https_enabled;
 /*
@@ -285,17 +286,29 @@ enum daemon_config_error daemon_config_set_management_address(const char *addres
 	return DAEMON_CONFIG_OK;
 }
 
+int daemon_config_listening_port(void)
+{
+	return g_listening_port;
+}
+
+void daemon_config_set_listening_port(int port)
+{
+	g_listening_port = port;
+}
+
 void daemon_config_write_json(struct json_writer *w)
 {
 	jw_obj_open(w);
 	jw_key(w, "port");
-	jw_int(w, g_port);
+	jw_int(w, g_listening_port);
 	jw_key(w, "http_enabled");
 	jw_bool(w, g_http_enabled);
 	jw_key(w, "https_enabled");
 	jw_bool(w, g_https_enabled);
 	jw_key(w, "https_port");
 	jw_int(w, daemon_config_https_port());
+	jw_key(w, "userns_default");
+	jw_bool(w, g_userns_default);
 	jw_obj_close(w);
 }
 

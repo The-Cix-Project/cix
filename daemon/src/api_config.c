@@ -55,7 +55,6 @@
 #include "syslogfwd.h"
 #include "sysctlconfig.h"
 #include "config.h"
-#include "daemon_config.h"
 #include "dns.h"
 #include "json.h"
 #include "jsondiff.h"
@@ -369,79 +368,50 @@ static int cfg_apply_site(const struct json_value *live, const struct json_value
 	                       err, errsz);
 }
 
-static int daemon_set_err(enum daemon_config_error e, const char *field, char *err, size_t errsz)
-{
-	switch (e) {
-	case DAEMON_CONFIG_OK:
-		return 0;
-	case DAEMON_CONFIG_ERR_INVALID_PORT:
-		snprintf(err, errsz, "\"%s\": not a usable port", field);
-		return -1;
-	case DAEMON_CONFIG_ERR_REBIND_FAILED:
-		snprintf(err, errsz, "\"%s\": the daemon could not bind the new listener", field);
-		return -1;
-	case DAEMON_CONFIG_ERR_WOULD_HAVE_NO_LISTENER:
-		snprintf(err, errsz, "\"%s\": this would leave the daemon with no listener at all",
-		         field);
-		return -1;
-	case DAEMON_CONFIG_ERR_HTTPS_NOT_AVAILABLE:
-		snprintf(err, errsz, "\"%s\": there is no host certificate to serve TLS with yet",
-		         field);
-		return -1;
-	default:
-		snprintf(err, errsz, "\"%s\": the daemon configuration could not be persisted",
-		         field);
-		return -1;
-	}
-}
-
 /*
- * The one section whose apply can cut the connection carrying it --
- * changing a port or disabling a listener rebinds immediately, exactly
- * as PUT /v1/system/daemon already does. Enables run before disables
- * so that swapping which listener is in use is not refused halfway
- * through for momentarily having none.
+ * The one section whose apply can cut the connection carrying it: a new
+ * port or a disabled listener takes effect at once, as PUT
+ * /v1/system/daemon-config does, because the change IS that operation
+ * (#789). Only the changed fields are sent, in one request, so the PUT
+ * judges the pair of enables together (never both off) and an unchanged
+ * port is no rebind at all.
  */
 static int cfg_apply_daemon(const struct json_value *live, const struct json_value *sup,
                             const char *state_fields, int dry_run, char *err,
                             size_t errsz)
 {
+	static const char *const fields[] = { "port", "https_port", "http_enabled",
+		                              "https_enabled", "userns_default" };
+	char send[96];
 	long long port, https_port;
-	int http_enabled, https_enabled;
+	int b;
+	size_t i;
 
 	if (require_whole_section(live, sup, state_fields, err, errsz) != 0)
 		return -1;
 	if (need_int(sup, "port", &port, err, errsz) != 0 ||
 	    need_int(sup, "https_port", &https_port, err, errsz) != 0 ||
-	    need_bool(sup, "http_enabled", &http_enabled, err, errsz) != 0 ||
-	    need_bool(sup, "https_enabled", &https_enabled, err, errsz) != 0)
+	    need_bool(sup, "http_enabled", &b, err, errsz) != 0 ||
+	    need_bool(sup, "https_enabled", &b, err, errsz) != 0 ||
+	    need_bool(sup, "userns_default", &b, err, errsz) != 0)
 		return -1;
-	if (port < 0 || port > 65535 || https_port < 0 || https_port > 65535) {
-		snprintf(err, errsz, "a port must be between 0 and 65535");
+	if (port < 1 || port > 65535 || https_port < 1 || https_port > 65535) {
+		snprintf(err, errsz, "a port must be between 1 and 65535");
 		return -1;
 	}
 	if (dry_run)
 		return 0;
-	if (changed(live, sup, "http_enabled") && http_enabled &&
-	    daemon_set_err(daemon_config_set_http_enabled(1), "http_enabled", err, errsz) != 0)
-		return -1;
-	if (changed(live, sup, "https_enabled") && https_enabled &&
-	    daemon_set_err(daemon_config_set_https_enabled(1), "https_enabled", err, errsz) != 0)
-		return -1;
-	if (changed(live, sup, "port") &&
-	    daemon_set_err(daemon_config_set_port((int)port), "port", err, errsz) != 0)
-		return -1;
-	if (changed(live, sup, "https_port") &&
-	    daemon_set_err(daemon_config_set_https_port((int)https_port), "https_port", err,
-	                   errsz) != 0)
-		return -1;
-	if (changed(live, sup, "http_enabled") && !http_enabled &&
-	    daemon_set_err(daemon_config_set_http_enabled(0), "http_enabled", err, errsz) != 0)
-		return -1;
-	if (changed(live, sup, "https_enabled") && !https_enabled &&
-	    daemon_set_err(daemon_config_set_https_enabled(0), "https_enabled", err, errsz) != 0)
-		return -1;
-	return 0;
+	send[0] = '\0';
+	for (i = 0; i < sizeof(fields) / sizeof(fields[0]); i++) {
+		if (!changed(live, sup, fields[i]))
+			continue;
+		if (send[0] != '\0')
+			strcat(send, ",");
+		strcat(send, fields[i]);
+	}
+	if (send[0] == '\0')
+		return 0;
+	return cfg_send_fields("PUT", CIX_API_putDaemonConfig, sup, send, err, errsz);
 }
 
 static int cfg_apply_resolver(const struct json_value *live, const struct json_value *sup,

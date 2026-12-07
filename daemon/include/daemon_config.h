@@ -134,10 +134,26 @@ const char *daemon_config_management_address(void);
  */
 enum daemon_config_error daemon_config_set_management_address(const char *address);
 
-/* Writes {"port", "http_enabled", "https_enabled", "https_port"} into w
- * -- just the listener config. WHERE cixd binds off-box is a separate
- * resource now (GET /system/management-address, ADR-0287); this module
- * no longer contributes any address field to daemon-config. */
+/*
+ * The port the plain-HTTP listener is on now: the persisted override,
+ * or argv's --port=/DEFAULT_PORT when there is none or argv names one
+ * explicitly. Not persisted. main.c sets it when it binds and when it
+ * rebinds, and every reader of "cixd's port" asks this, so the config
+ * document, GET /v1/system/daemon-config and the daemon itself report
+ * one number (#789: the document said 0, the endpoint 80).
+ */
+int daemon_config_listening_port(void);
+void daemon_config_set_listening_port(int port);
+
+/*
+ * The `daemon` section of GET /v1/config: {"port", "http_enabled",
+ * "https_enabled", "https_port", "userns_default"}, in exactly the
+ * fields PUT /v1/system/daemon-config takes, so a document round-trips
+ * through that operation (ADR-0419). `port` is the listening port;
+ * the two enables are the persisted intent (an HTTPS listener with no
+ * certificate yet is still meant to be on). WHERE cixd binds off-box
+ * is a separate resource (GET /system/management-address, ADR-0287).
+ */
 void daemon_config_write_json(struct json_writer *w);
 
 #endif /* DAEMON_CONFIG_H */

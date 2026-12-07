@@ -18061,7 +18061,7 @@ components:
           x-cix-config-kind: object
           x-cix-config-apply: replace
         daemon:
-          description: "The daemon's own settings: bind address, TLS and connection throttle."
+          description: "The daemon's listeners and container default: the fields PUT /v1/system/daemon-config takes, and apply sends the changed ones through it. `port` is the port the HTTP listener is on; the two enables are the saved intent."
           x-cix-config-kind: object
           x-cix-config-apply: replace
         resolver:

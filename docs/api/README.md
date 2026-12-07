@@ -548,11 +548,14 @@ of the caller and refusing what that endpoint refuses: an app password
 writing identities, a protected group, the last group granting
 `identity:write`. Since ADR-0419 stage 1 every other section does the same
 through its own operations (`putSystemSite`, `createDnsRecord`,
-`setPkgPolicy`, `putSystemSysctl`, `createStorageRole` and so on), so an
-apply needs each section's own permission, not only `config:write`, except
-`daemon`, which still applies through its setters until
-`putDaemonConfig` can express every value the section renders
-([ADR-0419](../adr/0419-the-host-configuration-round-trips.md)). An applied
+`setPkgPolicy`, `putSystemSysctl`, `createStorageRole`, `putDaemonConfig` and
+so on), so an apply needs each section's own permission, not only
+`config:write`
+([ADR-0419](../adr/0419-the-host-configuration-round-trips.md)). The
+`daemon` section renders exactly the fields `putDaemonConfig` takes, its
+`port` being the port the HTTP listener is on, and an apply that changes
+one sends the changed fields in one request, so a new port is bound at
+once, as the endpoint does (#789). An applied
 `sysctl` entry is set in the kernel at once as well as saved, as
 `putSystemSysctl` does. Because an
 apply runs other operations itself, it is not an MCP tool; `getConfig` and

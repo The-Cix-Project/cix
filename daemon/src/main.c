@@ -2088,7 +2088,7 @@ static void console_session_teardown(struct console_exec_session *sess)
  * boot -- handle_system_update() rejects the request rather than
  * guessing at an "inactive" slot that doesn't meaningfully exist.
  *
- * g_port joins them for the same reason (Phase 19): spawn_console_shell()
+ * The listening port (daemon_config_listening_port(), #789) is read for the same reason (Phase 19): spawn_console_shell()
  * and its respawn-timer path need the real listening port to hand
  * cixctl a --port= that actually reaches this daemon, and both are
  * called from places that don't otherwise have it in scope.
@@ -2100,7 +2100,6 @@ static const char *g_bind_addr;
  * from argv's --bind= -- g_bind_addr has to remain valid for the rest
  * of the process's life, so this can't be a stack buffer. */
 static char g_bind_addr_buf[INET_ADDRSTRLEN];
-static int g_port;
 
 /*
  * Real freshness tracking for the async cix bootroot assembly
@@ -5867,7 +5866,7 @@ static int rebind_listener_conn(struct conn *c, const char *what, const char *ne
 }
 
 /*
- * The management HTTP listener. Also updates g_bind_addr/g_port, which
+ * The management HTTP listener. Also updates g_bind_addr and the listening port, which
  * are the daemon's own notion of the address it is reachable on --
  * separate from where any single socket is bound, and read all over.
  */
@@ -5877,7 +5876,7 @@ static int rebind_listener(const char *new_bind_addr, int new_port)
 		return -1;
 	snprintf(g_bind_addr_buf, sizeof(g_bind_addr_buf), "%s", new_bind_addr);
 	g_bind_addr = g_bind_addr_buf;
-	g_port = new_port;
+	daemon_config_set_listening_port(new_port);
 	return 0;
 }
 
@@ -8544,7 +8543,7 @@ static void handle_daemon_config_get(int fd)
 	jw_init(&w);
 	jw_obj_open(&w);
 	jw_key(&w, "port");
-	jw_int(&w, g_port);
+	jw_int(&w, daemon_config_listening_port());
 	jw_key(&w, "http_enabled");
 	jw_bool(&w, g_listener_conn.fd >= 0);
 	jw_key(&w, "https_enabled");
@@ -8634,11 +8633,11 @@ static int apply_bind_address(const char *target_addr)
 	 */
 	if (g_listener_conn.fd < 0) {
 		if (daemon_config_http_enabled() &&
-		    start_http_listener(&g_listener_conn, target_addr, g_port) != 0)
+		    start_http_listener(&g_listener_conn, target_addr, daemon_config_listening_port()) != 0)
 			return -1;
 		snprintf(g_bind_addr_buf, sizeof(g_bind_addr_buf), "%s", target_addr);
 		g_bind_addr = g_bind_addr_buf;
-	} else if (rebind_listener(target_addr, g_port) != 0) {
+	} else if (rebind_listener(target_addr, daemon_config_listening_port()) != 0) {
 		return -1;
 	}
 	if (g_https_listener_conn.fd >= 0) {
@@ -8659,7 +8658,7 @@ static int apply_bind_address(const char *target_addr)
 	 */
 	if (!now_loopback && was_loopback)
 		(void)start_listeners(&g_lo_listener_conn, &g_lo_https_listener_conn, DEFAULT_BIND,
-		                       g_port);
+		                       daemon_config_listening_port());
 	return 0;
 }
 
@@ -8868,7 +8867,7 @@ static void handle_daemon_config_put(int fd, const char *body, size_t body_len)
 {
 	struct json_value *root;
 	const struct json_value *jport, *jhttp, *jhttps, *jhttps_port;
-	int new_port = g_port;
+	int new_port = daemon_config_listening_port();
 	int new_https_port = daemon_config_https_port();
 	int have_https_port_req = 0;
 	int want_http = daemon_config_http_enabled();
@@ -8950,7 +8949,7 @@ static void handle_daemon_config_put(int fd, const char *body, size_t body_len)
 				respond_error(fd, 500, "Internal Server Error", "could not start http listener");
 				return;
 			}
-			g_port = new_port;
+			daemon_config_set_listening_port(new_port);
 		} else if (rebind_listener(g_bind_addr, new_port) != 0) {
 			respond_error(fd, 500, "Internal Server Error", "listener rebind failed");
 			return;
@@ -43703,7 +43702,7 @@ static void register_console_shell_pidfd(pid_t pid, int pidfd, const char *tty_p
  * TIOCSCTTY needed. That isolation is what keeps a Ctrl-C typed at this
  * console from ever reaching cixd itself: it lands on this child's
  * own, separate session/process group only. Talks to cixd over real
- * HTTP via g_bind_addr/g_port like any other cixctl invocation --
+ * HTTP via g_bind_addr and the listening port like any other cixctl invocation --
  * this is still a pure REST client, API-First Mandate intact, just
  * running on the same host it's talking to.
  *
@@ -43729,7 +43728,7 @@ static void spawn_console_shell(const char *tty_path)
 	 * this target always exists.
 	 */
 	snprintf(host_arg, sizeof(host_arg), "--host=%s", DEFAULT_BIND);
-	snprintf(port_arg, sizeof(port_arg), "--port=%d", g_port);
+	snprintf(port_arg, sizeof(port_arg), "--port=%d", daemon_config_listening_port());
 
 	pid = fork();
 	if (pid < 0) {
@@ -45332,7 +45331,7 @@ static int cixd_main(int argc, char **argv)
 	g_web_root = web_root;
 	g_slot = slot;
 	g_bind_addr = bind_addr;
-	/* g_port is finalized later, once daemon_config_init() has had a
+	/* The listening port is finalized later, once daemon_config_init() has had a
 	 * chance to apply a persisted port override (Part 0.5) -- nothing
 	 * between here and there reads it. */
 
@@ -45812,7 +45811,7 @@ static int cixd_main(int argc, char **argv)
 	 * parallel test daemons) always wins over it. */
 	if (!port_explicit && daemon_config_port() != 0)
 		port = daemon_config_port();
-	g_port = port;
+	daemon_config_set_listening_port(port);
 	/*
 	 * The watchdog can only ask "is it serving?" once it knows where to
 	 * ask (#247), and the port is only final here -- a persisted
@@ -45823,7 +45822,7 @@ static int cixd_main(int argc, char **argv)
 	/* Loopback, same reasoning as the console shell: the watchdog asks
 	 * "is it serving?", and it must not answer "no" because the
 	 * management address moved. */
-	stallwatch_set_probe(DEFAULT_BIND, g_port);
+	stallwatch_set_probe(DEFAULT_BIND, daemon_config_listening_port());
 	if (boot_subsystem_init(init_mode, "dns", dns_init(DNS_RECORDS_STATE_PATH, DNS_SERVERS_STATE_PATH)) != 0)
 		return 1;
 	if (boot_subsystem_init(init_mode, "ntp", ntp_init(NTP_STATE_PATH, NTP_SERVERS_STATE_PATH)) != 0)

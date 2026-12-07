@@ -38,7 +38,7 @@ extern char **environ;
 static const char *const SECTIONS[] = {
 	"site",          "resolver",        "time",           "backup",
 	"dns_forwarders", "dns_records",    "package_policies", "package_sources",
-	"package_repositories", "storage_quota", "sysctl", "kernel_modules",
+	"package_repositories", "storage_quota", "sysctl", "kernel_modules", "daemon",
 };
 #define N_SECTIONS ((int)(sizeof(SECTIONS) / sizeof(SECTIONS[0])))
 
@@ -143,6 +143,21 @@ static char *subset(const struct json_value *doc, const char *const *drop)
 		if (v == NULL)
 			continue;
 		jw_key(&w, SECTIONS[i]);
+		/* The daemon section carries A's own listening port; B keeps
+		 * its own, as an operator moving a document between two hosts
+		 * on different ports would. Every other field goes as it is. */
+		if (strcmp(SECTIONS[i], "daemon") == 0 && v->type == JSON_OBJECT) {
+			jw_obj_open(&w);
+			for (k = 0; k < v->u.object.count; k++) {
+				jw_key(&w, v->u.object.keys[k]);
+				if (strcmp(v->u.object.keys[k], "port") == 0)
+					jw_int(&w, PORT_B);
+				else
+					jw_value(&w, v->u.object.values[k]);
+			}
+			jw_obj_close(&w);
+			continue;
+		}
 		if (drop == NULL || v->type != JSON_ARRAY) {
 			jw_value(&w, v);
 			continue;
@@ -263,6 +278,11 @@ int main(void)
 	expect(&a, "PUT", "/v1/system/kmod/config/e1000e",
 	       "{\"default_options\":{\"debug\":\"1\"},\"autoload\":true}", 200,
 	       "a module's configuration");
+	/* #789: the daemon section, through putDaemonConfig. No certificate
+	 * exists here, so the HTTPS listener is not up and its port only
+	 * persists; userns_default changes nothing running. */
+	expect(&a, "PUT", "/v1/system/daemon-config", "{\"https_port\":8443,\"userns_default\":false}",
+	       200, "the daemon's https port and userns default");
 
 	memset(&r, 0, sizeof(r));
 	if (cix_client_request(&a, "GET", "/v1/config", NULL, &r) != 0 || r.status != 200 ||
