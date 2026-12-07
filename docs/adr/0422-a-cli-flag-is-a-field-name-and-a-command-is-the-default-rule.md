@@ -32,7 +32,7 @@ A hand-kept spelling is the second source of truth ADR-0418 exists to remove. Th
 
 3. **Any value may come from a file or stdin.** `@PATH` reads the value from the file at PATH, and `-` reads it from stdin, once per command. This is how a recipe's `content` or a container's `services` is given. It replaces `--file=` as a flag, because `--file=` named no field.
 
-4. **A secret is never typed on the command line.** A field the contract marks `format: password` takes `@PATH` or `-` only, and a literal value is a usage error. A command line is kept in shell history and is readable in `/proc` by anyone on the host. The contract marks every secret, and `test_apigen` refuses a request field whose name says it carries a secret (`password`, `passphrase`, `token`, a private key) unless the field is marked.
+4. **A secret is never typed on the command line.** A field the contract marks as a secret takes `@PATH` or `-` only, and a literal value is a usage error. A command line is kept in shell history and is readable in `/proc` by anyone on the host. A secret string is marked `format: password`. A structured secret, which no string format can mark, is marked `x-cix-secret: true`: deployment apply's `secrets` map and a restore's `deployment_secrets` file. `apigen` fails the build on a request field whose name ends in a secret word (`password`, `passphrase`, `token`, `secret`, `secrets`, `private_key`, `key_pem`) unless it is marked. On 2026-12-07 that rule found the two structured secrets, and 12 fields are marked.
 
 5. **A command is the default rule's words.** The words come from ADR-0418's rule in `apigen`. `x-cix-cli` stays only where the rule gives no usable name and an override is already in the contract. A new override needs a reason the rule cannot express, and it is reviewed like any contract change.
 
@@ -67,3 +67,12 @@ A hand-kept spelling is the second source of truth ADR-0418 exists to remove. Th
 - **Mechanical idioms** (`--x`/`--no-x`, a repeated singular flag for an array, `--file=` for `content`). Closer to today's CLI, but every idiom is a second spelling a reader has to know. Not chosen.
 - **Keep today's spellings through per-field hints.** No user-visible change, but about 140 hints would keep a hand-written vocabulary inside the contract. Not chosen.
 - **Secrets as literal flags.** Uniform with decision 1, but a password in shell history and `/proc` is not acceptable for any spelling rule.
+
+## Implementation note (2026-12-07, stage 1)
+
+Stage 1 (0.2.57-773) emits the typed flags and the executor, and nothing runs through it yet. Two findings from the generated rows:
+
+- **Six operations have a body that is not a set of typed fields:** an open map (`sysctl set`, `container sysctls`, `container update`), a `oneOf` (`container network add`), or the section document (`config apply`, `config diff`). `apigen` marks them `body_by_hand`, and they keep a hand-written body under decision 7. The executor refuses them rather than sending `{}`.
+- **A secret can sit inside an object flag.** A flag whose JSON value is a schema holding a secret field is marked secret too. None exists today beyond `secrets` itself, and the rule keeps one from arriving as literal JSON.
+
+An array flag also takes JSON (`[...]`), for an item a comma list cannot carry. A value read from a file keeps its bytes, except that a secret, an integer, a number or a boolean drops one trailing newline.

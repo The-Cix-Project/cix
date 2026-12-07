@@ -606,7 +606,7 @@ $(BUILD)/test_daemon: test/test_daemon.c test/test_image_fixture.c test/test_dri
 $(BUILD)/daemon_child: test/daemon_child.c | $(BUILD)
 	$(CC) $(CFLAGS) $< -o $@
 
-$(BUILD)/cixctl: cli/src/main.c client/src/console.c client/src/shellwords.c $(CLIENT_SRCS) $(BUILD)/generated/cix_api.h $(BUILD)/generated/cli_ops.h $(BUILD)/version.h | $(BUILD)
+$(BUILD)/cixctl: cli/src/main.c cli/src/opexec.h client/src/console.c client/src/shellwords.c $(CLIENT_SRCS) $(BUILD)/generated/cix_api.h $(BUILD)/generated/cli_ops.h $(BUILD)/version.h | $(BUILD)
 	$(CC) $(CLIENT_CFLAGS) -I$(BUILD) cli/src/main.c client/src/console.c client/src/shellwords.c $(CLIENT_SRCS) -o $@
 
 $(BUILD)/test_cli: test/test_cli.c test/test_image_fixture.c test/test_drift.c $(CLIENT_SRCS) | $(BUILD)

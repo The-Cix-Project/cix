@@ -21062,6 +21062,8 @@ static int cmd_hostauth_group(const struct cix_client *c, int json_mode, int arg
 	return 2;
 }
 
+#include "opexec.h"
+
 static int dispatch_command(const struct cix_client *client, int json_mode, const char *cmd,
                              int argc, char **argv)
 {
@@ -22244,6 +22246,8 @@ int main(int argc, char **argv)
 	 * values complete from the box only in the interactive shell, where
 	 * the cache lives (ADR-0418 decision 6).
 	 */
+	if (strcmp(cmd, "__request") == 0)
+		return opexec_show(argc - i, argv + i);
 	if (strcmp(cmd, "__complete") == 0) {
 		const char *matches[128];
 		const char *partial = "";

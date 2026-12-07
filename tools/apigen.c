@@ -688,6 +688,10 @@ struct schema_field {
 	char max_length[APIGEN_NUMLIT_MAX];
 	char default_lit[APIGEN_NUMLIT_MAX];
 	int read_only;
+	/* ADR-0422: a secret -- `format: password`, or `x-cix-secret: true`
+	 * for a structured value no string format can mark. cixctl takes
+	 * it only from @PATH or stdin, never as a literal. */
+	int secret;
 	/*
 	 * `x-cix-ui` -- the control the contract ASKS for, where the one
 	 * derived from type and format is genuinely wrong (ADR-0338).
@@ -1377,9 +1381,15 @@ static int schema_body_line(struct schema_reader *r, const char *spec, int linen
 				snprintf(fl->type, sizeof(fl->type), "object");
 			return 1;
 		}
-		if (strcmp(key, "format") == 0)
+		if (strcmp(key, "format") == 0) {
 			snprintf(fl->format, sizeof(fl->format), "%s", v);
-		else if (strcmp(key, "pattern") == 0)
+			if (strcmp(v, "password") == 0)
+				fl->secret = 1;
+		} else if (strcmp(key, "x-cix-secret") == 0) {
+			if (strcmp(v, "true") != 0)
+				die_at(spec, lineno, "x-cix-secret is only ever true (ADR-0422)");
+			fl->secret = 1;
+		} else if (strcmp(key, "pattern") == 0)
 			snprintf(fl->pattern, sizeof(fl->pattern), "%s", v);
 		else if (strcmp(key, "enum") == 0)
 			snprintf(fl->enum_list, sizeof(fl->enum_list), "%s", v);
@@ -2156,6 +2166,137 @@ static int cli_list_op(const char *coll, size_t n)
 	return -1;
 }
 
+static char cli_type_code(const char *t)
+{
+	if (strcmp(t, "integer") == 0)
+		return 'i';
+	if (strcmp(t, "number") == 0)
+		return 'n';
+	if (strcmp(t, "boolean") == 0)
+		return 'b';
+	if (strcmp(t, "array") == 0)
+		return 'a';
+	if (strcmp(t, "object") == 0)
+		return 'o';
+	return 's';
+}
+
+/*
+ * ADR-0422: an operation's flags, as `clif_<operationId>[]`. A query
+ * parameter is a string. A body property takes its schema's type; an
+ * array's items are its scalar item type, or an object when they name
+ * a schema. The array ends with a NULL-named entry, so none is empty.
+ */
+/*
+ * Whether an operation's body is not a set of typed fields -- an open
+ * map, a oneOf, a section document -- so cixctl writes it by hand
+ * (ADR-0422 decision 7) and its fields are not flags.
+ */
+/* Whether schema `comp`, or one it names, holds a secret field: a flag
+ * whose JSON value is that schema carries the secret too. */
+static int cli_schema_has_secret(const char *comp, int depth)
+{
+	const struct comp_schema *s = comp[0] != '\0' ? comp_schema_find(comp) : NULL;
+	int f;
+
+	if (s == NULL || depth > 8)
+		return 0;
+	for (f = 0; f < s->n_field; f++)
+		if (s->field[f].secret || cli_schema_has_secret(s->field[f].of, depth + 1))
+			return 1;
+	return 0;
+}
+
+static int cli_body_by_hand(const struct api_op *op)
+{
+	const struct comp_schema *s =
+	    op->req_schema[0] != '\0' ? comp_schema_find(op->req_schema) : NULL;
+	int f;
+
+	if (!op->has_body)
+		return 0;
+	if (s == NULL || s->n_field == 0)
+		return 1;
+	for (f = 0; f < s->n_field; f++)
+		if (!s->field[f].read_only && s->field[f].type[0] == '\0')
+			return 1;
+	return 0;
+}
+
+static void cli_emit_flags(FILE *o, const struct api_op *op)
+{
+	const struct comp_schema *s =
+	    op->req_schema[0] != '\0' && !cli_body_by_hand(op) ? comp_schema_find(op->req_schema)
+	                                                        : NULL;
+	int q, f, n = op->n_query;
+
+	for (f = 0; s != NULL && f < s->n_field; f++)
+		n += !s->field[f].read_only;
+	/* opexec.h reads at most OPEXEC_FLAGS_MAX of them. */
+	if (n > 64) {
+		fprintf(stderr, "apigen: %s has %d flags; cixctl's executor reads 64\n", op->op_id,
+		        n);
+		exit(1);
+	}
+	fprintf(o, "static const struct cli_op_flag clif_%s[] = {\n", op->op_id);
+	for (q = 0; q < op->n_query; q++)
+		fprintf(o, "\t{ \"%s\", 'q', 's', 0, 0, 0, 0, \"\" },\n", op->query[q]);
+	for (f = 0; s != NULL && f < s->n_field; f++) {
+		const struct schema_field *fl = &s->field[f];
+		char type = cli_type_code(fl->type[0] != '\0' ? fl->type : "string");
+		char items = 0;
+		char en[APIGEN_ENUM_MAX];
+		int r, req = 0;
+
+		if (fl->read_only)
+			continue;
+		if (!fl->secret) {
+			static const char *const words[] = { "password", "passphrase", "token",
+				                             "secret", "secrets", "private_key",
+				                             "key_pem", NULL };
+			size_t nl = strlen(fl->name);
+			int w;
+
+			for (w = 0; words[w] != NULL; w++) {
+				size_t wl = strlen(words[w]);
+
+				if (nl >= wl && strcmp(fl->name + nl - wl, words[w]) == 0 &&
+				    (nl == wl || fl->name[nl - wl - 1] == '_')) {
+					fprintf(stderr,
+					        "apigen: %s: request field \"%s\" is named like a secret "
+					        "and is not marked -- give it format: password, or "
+					        "x-cix-secret: true for a structured value (ADR-0422)\n",
+					        op->op_id, fl->name);
+					exit(1);
+				}
+			}
+		}
+		if (type == 'a')
+			items = fl->items[0] != '\0' ? cli_type_code(fl->items) : 'o';
+		for (r = 0; r < s->n_required; r++)
+			if (strcmp(s->required[r], fl->name) == 0)
+				req = 1;
+		en[0] = '\0';
+		if (fl->enum_list[0] != '\0') {
+			char items_v[APIGEN_ENUM_ITEMS_MAX][APIGEN_ENUM_ITEM_MAX];
+			char tmp[APIGEN_ENUM_MAX];
+			size_t el = 0;
+			int n, e;
+
+			snprintf(tmp, sizeof(tmp), "%s", fl->enum_list);
+			n = parse_enum_list(tmp, items_v, APIGEN_ENUM_ITEMS_MAX);
+			for (e = 0; e < n && n <= APIGEN_ENUM_ITEMS_MAX; e++)
+				el += (size_t)snprintf(en + el, sizeof(en) - el, "%s%s", e ? "|" : "",
+				                       items_v[e]);
+		}
+		fprintf(o, "\t{ \"%s\", 'b', '%c', %s%c%s, %d, %d, %d, \"%s\" },\n", fl->name, type,
+		        items ? "'" : "", items ? items : '0', items ? "'" : "", req,
+		        fl->secret || cli_schema_has_secret(fl->of, 0),
+		        fl->nullable, en);
+	}
+	fprintf(o, "\t{ NULL, 0, 0, 0, 0, 0, 0, NULL },\n};\n\n");
+}
+
 static void emit_cli_ops(const char *out_path, const char *spec)
 {
 	FILE *o = fopen(out_path, "w");
@@ -2180,6 +2321,22 @@ static void emit_cli_ops(const char *out_path, const char *spec)
 	        "\tconst char *kind; /* listing operationId, \"\" when none */\n"
 	        "\tconst char *kind_path; /* its path, earlier params as %%s */\n"
 	        "};\n\n"
+	        "/*\n"
+	        " * ADR-0422: a flag is a field name. One per query parameter and\n"
+	        " * per top-level request-body property, in that order. type and\n"
+	        " * items: 's' string, 'i' integer, 'n' number, 'b' boolean,\n"
+	        " * 'a' array, 'o' object; items is 0 unless type is 'a'.\n"
+	        " */\n"
+	        "struct cli_op_flag {\n"
+	        "\tconst char *name; /* the field's own name, _ not - */\n"
+	        "\tchar in;          /* 'q' query, 'b' body */\n"
+	        "\tchar type;\n"
+	        "\tchar items;\n"
+	        "\tunsigned char required;\n"
+	        "\tunsigned char secret; /* ADR-0422: never a literal */\n"
+	        "\tunsigned char nullable; /* `null` is a value */\n"
+	        "\tconst char *enum_list; /* \"a|b|c\", \"\" when none */\n"
+	        "};\n\n"
 	        "struct cli_op {\n"
 	        "\tconst char *op_id;\n"
 	        "\tconst char *method;\n"
@@ -2187,9 +2344,16 @@ static void emit_cli_ops(const char *out_path, const char *spec)
 	        "\tconst char *words; /* space-separated */\n"
 	        "\tstruct cli_op_param params[4];\n"
 	        "\tint n_params;\n"
-	        "};\n\n"
-	        "static const struct cli_op CLI_OPS[] = {\n",
+	        "\tconst struct cli_op_flag *flags;\n"
+	        "\tint n_flags;\n"
+	        "\tunsigned char has_body;\n"
+	        "\tunsigned char body_by_hand; /* not typed fields: a hand-written body */\n"
+	        "};\n\n",
 	        spec);
+	for (i = 0; i < g_op_count; i++)
+		if (strstr(g_ops[i].expose, "cli") != NULL)
+			cli_emit_flags(o, &g_ops[i]);
+	fprintf(o, "static const struct cli_op CLI_OPS[] = {\n");
 	for (i = 0; i < g_op_count; i++) {
 		const struct api_op *op = &g_ops[i];
 		const char *p = op->path;
@@ -2317,7 +2481,9 @@ static void emit_cli_ops(const char *out_path, const char *spec)
 			}
 			fprintf(o, "\" },");
 		}
-		fprintf(o, " }, %d },\n", np);
+		fprintf(o, " }, %d, clif_%s, (int)(sizeof(clif_%s) / sizeof(clif_%s[0])) - 1, %d, %d },\n",
+		        np, op->op_id, op->op_id, op->op_id, op->has_body ? 1 : 0,
+		        cli_body_by_hand(op));
 	}
 	fprintf(o, "};\n\n#define CLI_OPS_COUNT ((int)(sizeof(CLI_OPS) / sizeof(CLI_OPS[0])))\n\n"
 	           "#endif /* CIX_GENERATED_CLI_OPS_H */\n");

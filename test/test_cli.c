@@ -260,6 +260,95 @@ int main(void)
 		}
 	}
 
+	/*
+	 * ADR-0422: the generated executor, through `cixctl __request`, which
+	 * prints what a generated command would send and sends nothing. Each
+	 * case is the argv after `__request`, the exit code, and text the
+	 * output must hold. Offline: no daemon is asked.
+	 */
+	{
+		char secret_path[] = "/tmp/cix_test_opexec_XXXXXX";
+		char doc_path[] = "/tmp/cix_test_opexec_XXXXXX";
+		char secret_arg[64], doc_arg[64];
+		int sfd = mkstemp(secret_path), dfd = mkstemp(doc_path);
+		struct {
+			const char *args[8];
+			int rc;
+			const char *want;
+		} cases[] = {
+			/* types: integer, boolean, and body order is the schema's */
+			{ { "daemon-config", "set", "--http-enabled=false", "--port=8080" }, 0,
+			  "PUT /v1/system/daemon-config\n{\"port\":8080,\"http_enabled\":false}\n" },
+			{ { "daemon-config", "set", "--port=eighty" }, 2, "\"eighty\" is not an integer" },
+			{ { "daemon-config", "set", "--http-enabled=maybe" }, 2,
+			  "\"maybe\" is not true or false" },
+			/* null for a nullable field */
+			{ { "wireless", "set", "--country=null" }, 0, "{\"country\":null}" },
+			/* enum */
+			{ { "kernel-policy", "set", "--channel=weekly" }, 2,
+			  "is not one of pinned|longterm|stable|mainline" },
+			/* a required field, an unknown flag, a flag twice */
+			{ { "wireless", "set" }, 2, "wireless set needs --country" },
+			{ { "wireless", "set", "--country=GB", "--bogus=1" }, 2, "does not take --bogus" },
+			{ { "wireless", "set", "--country=GB", "--country=FR" }, 2, "given twice" },
+			/* arrays: a comma list of integers, a bad item, JSON */
+			{ { "ldap", "user", "add", "--name=a", "--primarygroup=5", "--secondary-groups=7,8" },
+			  0, "\"secondary_groups\":[7,8]" },
+			{ { "ldap", "user", "add", "--name=a", "--primarygroup=5", "--secondary-groups=7,x" },
+			  2, "\"x\" is not an integer" },
+			{ { "ldap", "user", "add", "--name=a", "--primarygroup=5",
+			    "--secondary-groups=[1,2]" },
+			  0, "\"secondary_groups\":[1,2]" },
+			/* a secret is never a literal; from a file it loses its newline */
+			{ { "ldap", "user", "add", "--name=a", "--primarygroup=5", "--password=hunter2" }, 2,
+			  "--password is a secret" },
+			{ { "ldap", "user", "add", "--name=a", "--primarygroup=5", secret_arg }, 0,
+			  "\"password\":\"s3cret\"}" },
+			/* a document from a file keeps every byte */
+			{ { "pkg", "recipe", "add", "--name=x", doc_arg }, 0,
+			  "\"content\":\"line1\\nline2\\n\"" },
+			/* a path parameter, and query parameters encoded */
+			{ { "container", "show", "web-1" }, 0, "GET /v1/containers/web-1\n" },
+			{ { "logs", "show", "--container=vpn-1", "--regex=dial tone" }, 0,
+			  "GET /v1/system/logs?container=vpn-1&regex=dial%20tone\n" },
+			/* a body that is not a set of fields is refused, never sent as {} */
+			{ { "container", "sysctls", "web-1" }, 2, "is not a set of fields" },
+		};
+		size_t k;
+
+		snprintf(secret_arg, sizeof(secret_arg), "--password=@%s", secret_path);
+		snprintf(doc_arg, sizeof(doc_arg), "--content=@%s", doc_path);
+		if (sfd < 0 || dfd < 0 || write(sfd, "s3cret\n", 7) != 7 ||
+		    write(dfd, "line1\nline2\n", 12) != 12) {
+			fprintf(stderr, "FAIL: ADR-0422 could not write the @PATH fixtures\n");
+			ok = 0;
+		}
+		for (k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
+			char *argv[12] = { "cixctl", "__request" };
+			int a;
+
+			for (a = 0; cases[k].args[a] != NULL; a++)
+				argv[2 + a] = (char *)cases[k].args[a];
+			argv[2 + a] = NULL;
+			if (run_cli(argv, out, sizeof(out), &rc) != 0 || rc != cases[k].rc ||
+			    strstr(out, cases[k].want) == NULL) {
+				fprintf(stderr, "FAIL: ADR-0422 __request %s %s ... expected rc %d and "
+				                "\"%s\", got rc %d: %.300s\n",
+				        cases[k].args[0], cases[k].args[1], cases[k].rc, cases[k].want, rc,
+				        out);
+				ok = 0;
+			}
+		}
+		if (sfd >= 0) {
+			close(sfd);
+			unlink(secret_path);
+		}
+		if (dfd >= 0) {
+			close(dfd);
+			unlink(doc_path);
+		}
+	}
+
 	/* 2. run c1, exits quickly with code 5 */
 	{
 		char *argv[] = { "cixctl",  PORT_ARG,

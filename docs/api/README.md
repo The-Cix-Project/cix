@@ -803,6 +803,14 @@ a generated `type: string` would otherwise be a plain text input showing the pas
 other way: that field is a generated app password in a *response*, shown once so an operator can copy it,
 and obscuring it would defeat the only reason it is returned.
 
+**A structured secret is marked `x-cix-secret: true`** ([ADR-0422](../adr/0422-a-cli-flag-is-a-field-name-and-a-command-is-the-default-rule.md)):
+deployment apply's `secrets` map and a restore's `deployment_secrets` file, which no string format can
+mark. Both marks mean the same to cixctl: the value is given as `@PATH` or `-` (stdin), never typed on the
+command line. `apigen` fails the build on a request field whose name ends in a secret word (`password`,
+`passphrase`, `token`, `secret`, `secrets`, `private_key`, `key_pem`) and carries neither mark, and an
+object field whose schema holds a secret field counts as a secret too. Twelve request fields are marked
+(measured 2026-12-07).
+
 ### An integer that is a moment is marked `format: unix-seconds`
 
 Thirty-eight response properties carry it -- every `*_at`, `*_until` and `*_unixtime`, plus `created`,

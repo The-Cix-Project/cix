@@ -10048,6 +10048,7 @@ paths:
                 secrets:
                   title: Secrets
                   type: object
+                  x-cix-secret: true
                   additionalProperties:
                     type: string
                   description: >
@@ -19436,6 +19437,7 @@ components:
           description: Raw content of container_defs.json (every persisted container's exact create request, verbatim -- ADR-0025).
         deployment_secrets:
           type: string
+          x-cix-secret: true
           description: >
             Raw content of deployment-secrets.json, the secrets each deployment was applied
             with (ADR-0392). The same values are already inside container_defs; a restore

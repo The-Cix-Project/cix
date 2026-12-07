@@ -395,11 +395,12 @@ int main(void)
 				break;
 			}
 		}
-		/* __complete is the completion protocol itself, so it is the
-		 * one routed word the tree does not offer. pager is handled in
-		 * main() before the dispatcher and has no endpoint, but an
+		/* __complete is the completion protocol itself, and __request
+		 * prints what a generated command would send (ADR-0422), so they
+		 * are the routed words the tree does not offer. pager is handled
+		 * in main() before the dispatcher and has no endpoint, but an
 		 * operator types it, so it is completed like any other (#628). */
-		if (!found && strcmp(name, "__complete") != 0)
+		if (!found && strcmp(name, "__complete") != 0 && strcmp(name, "__request") != 0)
 			fail("dispatch_command() routes '%s', which is missing from cmdtree.h -- "
 			     "it could be run but never completed",
 			     name);

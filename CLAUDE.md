@@ -116,6 +116,8 @@ Stated by the owner on 2026-09-17, in these words: *"Nothing runs in the sandbox
 
   **A FIFTY-THIRD of that shape on 2026-12-07: `P=$(cat ~/.config/cix/git.uk.creds 2>/dev/null | head -c0);`, the fifty-second again, a credential path read into a variable nothing used, in the middle of a command that derived a probe and synced the mirror (ADR-0421 release A).** No interpreter ran. The real credential came from `git credential fill` in the same command, so the fragment was the remains of a different way of getting it.
 
+  **A FIFTY-FOURTH of that shape on 2026-12-07: `python_unused=;` in front of a `grep` locating lines in `cli/src/opexec.h` (ADR-0422 stage 1).** No interpreter ran. It came straight after the advisor listed fixes to make, which is the eighteenth's context.
+
   **A THIRTY-SIXTH the same day: two `sed -i` commands on disksnap.c, the second undoing the first** (`s/disksnap_reset/disksnap_reset_for_test/` and then the reverse), sent together ahead of the real edit. No interpreter ran, and nothing changed. It is the twenty-seventh's self-replacing `sed`, split across two commands.
 
   **A TWELFTH on 2026-10-09, the stray prefix again: `python3 --version 2>/dev/null;` in front of a `cat` heredoc.** Its output was discarded, the `cat` did the whole job, and nothing in the task wanted a language runtime. Same shape as the seventh, eighth, ninth and eleventh. What is new is only where it sat: in the middle of writing THIS FILE, in a command whose entire purpose was to record durable findings — including, three bullets later, a note about reading a command before sending it. So the session that documents the defence committed the defect while documenting it, which is the eighth data point for the sentence already here: writing a rule, restating a rule and sharpening a rule are the same non-action. The instruction does not change and does not want changing: **re-read the command string, token by token, before sending, and delete every token that is not doing work.** Twelve data points say that sentence is not self-executing.
@@ -771,7 +773,7 @@ Stated by the owner on 2026-09-26, in these words: *"we should never ever have a
 - **A flag is a field name, and a command is the default rule's words** ([ADR-0422](docs/adr/0422-a-cli-flag-is-a-field-name-and-a-command-is-the-default-rule.md), the owner on 2026-12-07: field names only, adopt the contract's default):
   - Each request field and query parameter is `--field-name=VALUE`, with no negated, singular or hinted spellings. A path parameter is a positional.
   - A value is written by its type: arrays comma-separated, objects as JSON. Any value may be given as `@PATH` or `-` (stdin).
-  - A `format: password` field takes `@PATH` or `-`, never a literal.
+  - A secret (`format: password`, or `x-cix-secret: true` for a structured value) takes `@PATH` or `-`, never a literal. apigen fails the build on an unmarked field named like a secret.
   - Client options (`--host=`, `--port=`, `--json`, `--wait`) are not fields and keep their names.
   - An old spelling exits 2 naming the new one, and the site's engineer gets the table before the release.
 - **Never add a split family.** ADR-0418 rule 2 is mechanical: a hyphenated segment whose leading word two or more siblings share nests under it (`/system/hostauth/config`, `cixctl hostauth config`), a lone one stays (`factory-reset`), and a nested word beside a `{name}` is a reserved name of that collection. `test_apigen` applies the rule to the whole contract.
