@@ -7326,3 +7326,17 @@ Sixth and final new-resource phase for ADR-0141's multi-disk storage placement w
 `is_active_storage_singleton_placement()` picked up its fourth and final check -- the currently configured backup-config disk -- exactly as ADR-0141's own safety-check section specified from the very beginning, alongside the three storage-placement kinds, not tacked on as an afterthought once this phase actually arrived.
 
 Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build targets). Full regression sweep (36 test binaries) -- zero failures (one confirmed pre-existing timing flake, `test_syslogfwd`, reproduced clean on immediate retry). New `test/test_backup_config.c` proves the full validation chain a snapshot attempt can hit without ever formatting a real disk: no disk configured, wrong role, role-correct-but-unmounted, plus the partial-update PUT semantics (one field set, the others provably untouched) and the 409 safety check, all exercised live against this dev sandbox's own real host hardware via non-destructive role assignment. Real headless-browser session (Chromium via `puppeteer-core`) confirmed the new Backup page section renders and the full save/snapshot-now round trip works through the dashboard's own UI, surfacing the real underlying failure reason rather than a generic error.
+
+## Part 395: cixctl's generated executor and the secret mark (ADR-0422 stage 1, 0.2.57-773)
+
+**What shipped.**
+- `apigen` emits every CLI operation's flags from the contract: name, place, type, enum, nullability, and whether it is a secret. `cli/src/opexec.h` is the one executor that turns those words and flags into a request.
+- A secret is a field with `format: password` or `x-cix-secret: true`, and takes only `@PATH` or `-`. `apigen` fails the build on an unmarked request field named like a secret; 12 fields carry the mark.
+- `cixctl __request WORDS ARGS` prints the request a command would send and sends nothing.
+- ADR-0418's `CLI_RENAMED` table is gone, by the owner's choice: an old spelling is an unknown command.
+
+**How it was verified.**
+- Compile probe 910 passed; `test_cli` checks 17 `__request` cases (types, enums, secrets, `@PATH`, stdin, arrays, query values, hand-built bodies).
+- 773 switched in place at 10:19 UTC on 2026-12-07.
+  - A self-diff of the exported config document finds 37 sections, 0 changed.
+  - All containers are running, no package version is marked bad, and vpn-1 and vpn-2 have dial tone.
