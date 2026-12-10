@@ -7367,3 +7367,20 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
   - `daemon-config show`, `rolling-config show`, `time show` and `pkg-build-config show` answer against the box.
   - A self-diff of the exported config document finds 37 sections, 0 changed.
   - All containers are running, no package version is marked bad, and vpn-1 and vpn-2 have dial tone.
+
+## Part 398: a category-only re-apply is stored again; ntp and syslog are generated (0.2.57-776)
+
+**What shipped.**
+- #792: `deployment apply` of a change only to `category`, `roll_group`, `roll_order` or `rootfs` is stored with no restart and no create check. #775's check had refused a category change to a running access point, whose radio mapping resolves to nothing while the container itself holds the interface. A real change to such a container is still refused (#793, open).
+- `ntp` and `syslog` run through the generated executor (ADR-0422 stage 2), and `image policy` and `container files` take `show|set`.
+- `test_clitree` refuses a generated family's row in the CLI reference (9a) and holds `CLI_OP_PRESENT` to the generated operations both ways (9b).
+- apigen holds a summary in 4096 bytes and refuses a longer one; 256 had cut 37 summaries in `cixctl help` and every MCP tool description.
+
+**How it was verified.**
+- Compile probe 915 (the gate change alone) and 916 (all three, f63da02c) passed, `test_cli`'s live ntp and syslog cases included.
+- 776 switched in place at 15:19 UTC on 2026-12-10.
+  - `ntp show`, `syslog target ls` and `image policy show base` answer against the box; `ntp config show` exits 2.
+  - A self-diff of the exported config document finds 37 sections, 0 changed.
+  - No package version is marked bad. Every container is running except chatcheck, which an operator stopped.
+  - vpn-1 and vpn-2 are running and did not restart (no log line since before the switch); their dial-tone lines have aged out of the log store.
+  - The ar-1 re-apply itself is the owner's to run (ar-1 2.0.1).
