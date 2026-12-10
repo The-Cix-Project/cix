@@ -25008,8 +25008,15 @@ static void deployment_replace(int fd, const char *name, struct container_def *d
 	 * restart then refused and retried (ADR-0346) -- an outage until a
 	 * corrected deployment arrived. Now it is this request's error and
 	 * the container is untouched.
+	 *
+	 * Not for a change only of live fields (ADR-0399): it is stored and
+	 * nothing is stopped or created, and bodies_equal_but_live() checks
+	 * those fields itself. Asking the create there refused a category
+	 * change to a running access point, whose radio mapping resolves to
+	 * nothing while the container itself holds the interface (#792).
 	 */
-	if (proot != NULL && jsondiff_equal(proot, oroot) != 1) {
+	if (proot != NULL && jsondiff_equal(proot, oroot) != 1 &&
+	    !bodies_equal_but_live(proot, oroot)) {
 		char why[512], msg[640];
 		int st = container_body_check(w.buf, w.len, why, sizeof(why));
 
