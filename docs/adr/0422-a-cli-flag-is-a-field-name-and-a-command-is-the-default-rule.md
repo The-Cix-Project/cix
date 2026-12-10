@@ -95,4 +95,4 @@ Moving them found two rule gaps, both fixed in `apigen`:
 
 ## Implementation note (2026-12-07, stage 2 third batch)
 
-0.2.57-776 tightens the gates before more families move: `test_clitree` refuses a generated family's row in the CLI reference (9a) and holds `CLI_OP_PRESENT` to the generated operations both ways (9b). 0.2.57-777 moves `ntp` and `syslog`. Reading their help found that apigen held a summary in 256 bytes and cut 37 of them, in `cixctl help` and in every MCP tool description; a summary is now refused when too long, never cut.
+0.2.57-776 tightens the gates before more families move: `test_clitree` refuses a generated family's row in the CLI reference (9a) and holds `CLI_OP_PRESENT` to the generated operations both ways (9b). The same release moves `ntp` and `syslog`. Reading their help found that apigen held a summary in 256 bytes and cut 37 of them, in `cixctl help` and in every MCP tool description; a summary is now refused when too long, never cut.

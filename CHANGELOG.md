@@ -6,11 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
-### A category-only re-apply is no longer asked the create's checks (#792, 0.2.57-777)
+### A category-only re-apply is no longer asked the create's checks (#792, 0.2.57-776)
 
 - **`deployment apply` of a change only to `category`, `roll_group`, `roll_order` or `rootfs` stores the definition again, whatever the world looks like.** #775's create check ran before ADR-0399's shortcut, so such a change to a running access point was refused: its radio mapping resolves to nothing while the container itself holds the interface. Nothing is stopped or created by that change, and the shortcut checks the four fields itself, so the create is no longer asked. A re-apply of such a container that does change a real field is still refused for the same reason; that is #793, open.
 
-### ntp and syslog are generated from the contract (ADR-0422 stage 2, 0.2.57-777)
+### ntp and syslog are generated from the contract (ADR-0422 stage 2, 0.2.57-776)
 
 - **Two more families move whole:** `ntp show|set --upstream=`, `ntp status show`, `ntp sync`, `ntp server ls|add|rm`, and `syslog target ls|add|rm`. Their hand parsers, usage entries, completion nodes and cli-reference rows go. The old spellings (`ntp config set --server=`, `ntp status`, `ntp server register|unregister`, `syslog target register|unregister`) exit 2. Up to three upstream addresses: the daemon refuses a fourth (`NTP_MAX_UPSTREAM`) and the contract says so (`maxItems: 3`), so cixctl's two copies of daemon limits (`CLI_NTP_MAX_UPSTREAM`, `CLI_RESOLV_MAX_NAMESERVERS`) are removed.
 - **apigen no longer cuts summaries.** A summary is an MCP tool's description and a generated command's help, and it was held in 256 bytes: 37 of them were cut mid-word, in every MCP client and in `cixctl help`. The buffer is 4096 bytes (the longest summary is 2679), and apigen refuses a longer one instead of cutting it.
