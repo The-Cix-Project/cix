@@ -7384,3 +7384,17 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
   - No package version is marked bad. Every container is running except chatcheck, which an operator stopped.
   - vpn-1 and vpn-2 are running and did not restart (no log line since before the switch); their dial-tone lines have aged out of the log store.
   - The ar-1 re-apply itself is the owner's to run (ar-1 2.0.1).
+
+## Part 399: a re-apply can change a container's image (0.2.57-777)
+
+**What shipped.**
+- #794: `deployment apply` of a definition naming another image restarts the container on that image's current version. The re-apply had carried the old body's `image_version` into the new one, so every image change was refused with "image rootfs does not exist". An image with no runnable version is a 409 naming it, and the container keeps its image.
+- Alongside, in cix-recipes (36a7a835): the `tuwunel` image 1.0.1 carries `ca-certificates`, rolling, so a Matrix server reaches public push gateways.
+
+**How it was verified.**
+- Compile probe 917 (bc7c2630) passed, including `test_deployment`'s new case: a re-apply onto an empty image is 409 and the pid is unchanged; once the image is runnable, the re-apply is 202 and the container runs on that image at its current version.
+- 777 switched in place at 14:34 UTC on 2026-12-11; the handover carried all 39 containers.
+  - A self-diff of the exported config document finds 37 sections, 0 changed.
+  - No package version is marked bad. Every container is running except chatcheck, which an operator stopped.
+  - vpn-1 and vpn-2 kept their pids across the switch.
+- The `tuwunel` image applied on the box: chat rolled to `ef788e3c054b` and the roll was confirmed. The owner then applied chat 1.0.6.
