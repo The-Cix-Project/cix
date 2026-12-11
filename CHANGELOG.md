@@ -6,6 +6,10 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A re-apply can change a container's image (#794, 0.2.57-777)
+
+- **`deployment apply` of a definition naming another image restarts the container on that image's current version.** The re-apply carried the old body's `image_version`, a version of the old image, into the new body, so the create looked for it under the new image and refused every image change with "image rootfs does not exist". A new image is now pinned at its current version, as a create pins one. An image with no version a container can run is a 409 naming it, and the container keeps its image; ADR-0270's wait is for a deployment with no container, never a running one.
+
 ### A category-only re-apply is no longer asked the create's checks (#792, 0.2.57-776)
 
 - **`deployment apply` of a change only to `category`, `roll_group`, `roll_order` or `rootfs` stores the definition again, whatever the world looks like.** #775's create check ran before ADR-0399's shortcut, so such a change to a running access point was refused: its radio mapping resolves to nothing while the container itself holds the interface. Nothing is stopped or created by that change, and the shortcut checks the four fields itself, so the create is no longer asked. A re-apply of such a container that does change a real field is still refused for the same reason; that is #793, open.

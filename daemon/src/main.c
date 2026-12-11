@@ -24937,10 +24937,44 @@ static void deployment_replace(int fd, const char *name, struct container_def *d
 		jw_key(&w, nroot->u.object.keys[i]);
 		jw_value(&w, nroot->u.object.values[i]);
 	}
-	if (json_object_get(nroot, "image_version") == NULL &&
-	    json_object_get(oroot, "image_version") != NULL) {
-		jw_key(&w, "image_version");
-		jw_value(&w, json_object_get(oroot, "image_version"));
+	/*
+	 * The pin is a version OF the old image (handle_container_create()
+	 * splices it). Carried across a change of image it names a version
+	 * the new image does not have, and the create refused every such
+	 * re-apply with "image rootfs does not exist" (#794). A new image is
+	 * pinned at its current version, as a create pins one; one with no
+	 * version a container can run is refused here, and the container
+	 * keeps its image. The wait of ADR-0270 is for a deployment with no
+	 * container, never a running one.
+	 */
+	if (json_object_get(nroot, "image_version") == NULL) {
+		const char *nimg = json_as_string(json_object_get(nroot, "image"));
+		const char *oimg = json_as_string(json_object_get(oroot, "image"));
+		char current[IMAGE_VERSION_MAX];
+
+		if (nimg == NULL || (oimg != NULL && strcmp(nimg, oimg) == 0)) {
+			if (json_object_get(oroot, "image_version") != NULL) {
+				jw_key(&w, "image_version");
+				jw_value(&w, json_object_get(oroot, "image_version"));
+			}
+		} else if (deployment_image_can_run(nimg) &&
+		           image_current_version(nimg, current, sizeof(current)) == IMAGE_OK) {
+			jw_key(&w, "image_version");
+			jw_str(&w, current);
+		} else {
+			char msg[384];
+
+			snprintf(msg, sizeof(msg),
+			         "image %s has no version a container can run -- install its packages "
+			         "(or let its build finish), then apply again; nothing was changed, and "
+			         "the container keeps running its current image",
+			         nimg);
+			json_free(nroot);
+			json_free(oroot);
+			jw_free(&w);
+			respond_error(fd, 409, "Conflict", msg);
+			return;
+		}
 	}
 	if (json_object_get(nroot, "userns") == NULL && json_object_get(oroot, "userns") != NULL) {
 		jw_key(&w, "userns");

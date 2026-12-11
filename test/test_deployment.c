@@ -593,6 +593,99 @@ int main(void)
 				        pid_before, pid_now);
 			cix_response_free(&r);
 
+			/*
+			 * #794: a re-apply that changes the image. The old body's
+			 * image_version (a version of the OLD image) used to be
+			 * carried across, so the create looked for it under the
+			 * new image and refused every such change with "image
+			 * rootfs does not exist". An image with nothing runnable
+			 * is refused by name and the container is untouched; once
+			 * the image can run, the re-apply restarts the container
+			 * on that image's current version.
+			 */
+			{
+				static const char altimage[] =
+				    "{\"name\":\"labeltest\",\"content\":\"{\\\"name\\\":\\\"labeltest\\\","
+				    "\\\"image\\\":\\\"alt\\\",\\\"services\\\":[{\\\"name\\\":\\\"main\\\","
+				    "\\\"on_exit\\\":\\\"fail-container\\\",\\\"cmd\\\":[\\\"/bin/true\\\","
+				    "\\\"600\\\",\\\"0\\\"],\\\"ready\\\":{\\\"command\\\":[\\\"/bin/true\\\","
+				    "\\\"0\\\",\\\"0\\\"],\\\"timeout_seconds\\\":300}}],\\\"restart\\\":"
+				    "\\\"on-failure\\\",\\\"category\\\":\\\"net/edge\\\",\\\"roll_group\\\":"
+				    "\\\"pair\\\"}\"}";
+				char alt_dir[PATH_MAX], alt_version[128] = "", alt_rootfs[PATH_MAX];
+				int k, moved = 0;
+
+				memset(&r, 0, sizeof(r));
+				CHECK(cix_client_request(&client, "POST", "/v1/images", "{\"name\":\"alt\"}",
+				                         &r) == 0 &&
+				          r.status == 201,
+				      "#794: create image alt, empty");
+				cix_response_free(&r);
+				memset(&r, 0, sizeof(r));
+				CHECK(cix_client_request(&client, "POST", "/v1/deployments", altimage, &r) ==
+				              0 &&
+				          r.status == 204,
+				      "#794: store labeltest on image alt");
+				cix_response_free(&r);
+				memset(&r, 0, sizeof(r));
+				CHECK(cix_client_request(&client, "POST", "/v1/deployments/labeltest/apply",
+				                         "{}", &r) == 0 &&
+				          r.status == 409 && r.body != NULL &&
+				          strstr(r.body, "image alt has no version") != NULL,
+				      "#794: re-applying onto an image with nothing runnable is 409, naming it");
+				if (r.status != 409)
+					fprintf(stderr, "  re-apply said: status=%d body=%s\n", r.status,
+					        r.body != NULL ? r.body : "(null)");
+				cix_response_free(&r);
+				memset(&r, 0, sizeof(r));
+				CHECK(cix_client_request(&client, "GET", "/v1/containers/labeltest", NULL,
+				                         &r) == 0 &&
+				          r.json != NULL &&
+				          (long)json_as_number(json_object_get(r.json, "pid")) == pid_before &&
+				          json_str_field(r.json, "image") != NULL &&
+				          strcmp(json_str_field(r.json, "image"), "base") == 0,
+				      "#794: and the container still runs on base, never stopped");
+				cix_response_free(&r);
+
+				snprintf(alt_dir, sizeof(alt_dir), "%s/rebuildable/images/alt", g_data_dir);
+				if (test_image_fixture_read_current_version(alt_dir, alt_version,
+				                                            sizeof(alt_version)) != 0) {
+					fprintf(stderr, "FAIL: could not read image alt's current version\n");
+					g_failures++;
+				} else {
+					snprintf(alt_rootfs, sizeof(alt_rootfs), "%s/%s/rootfs", alt_dir,
+					         alt_version);
+					CHECK(test_image_fixture_build(alt_rootfs, "build/daemon_child",
+					                               "true") == 0,
+					      "#794: make image alt runnable");
+				}
+				memset(&r, 0, sizeof(r));
+				CHECK(cix_client_request(&client, "POST", "/v1/deployments/labeltest/apply",
+				                         "{}", &r) == 0 &&
+				          r.status == 202,
+				      "#794: once alt can run, the re-apply restarts the container (202)");
+				if (r.status != 202)
+					fprintf(stderr, "  re-apply said: status=%d body=%s\n", r.status,
+					        r.body != NULL ? r.body : "(null)");
+				cix_response_free(&r);
+				for (k = 0; k < 180 && !moved; k++) { /* 90 s: the restart is jittered within 60 s */
+					memset(&r, 0, sizeof(r));
+					if (cix_client_request(&client, "GET", "/v1/containers/labeltest", NULL,
+					                       &r) == 0 &&
+					    r.json != NULL && json_str_field(r.json, "image") != NULL &&
+					    strcmp(json_str_field(r.json, "image"), "alt") == 0 &&
+					    json_str_field(r.json, "status") != NULL &&
+					    strcmp(json_str_field(r.json, "status"), "running") == 0 &&
+					    json_str_field(r.json, "image_version") != NULL &&
+					    strcmp(json_str_field(r.json, "image_version"), alt_version) == 0)
+						moved = 1;
+					cix_response_free(&r);
+					if (!moved)
+						usleep(500000);
+				}
+				CHECK(moved, "#794: labeltest runs on alt, at alt's current version");
+			}
+
 			memset(&r, 0, sizeof(r));
 			CHECK(cix_client_request(&client, "POST", "/v1/deployments", goodready, &r) == 0 &&
 			          r.status == 204,
