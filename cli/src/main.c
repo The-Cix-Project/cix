@@ -2494,10 +2494,12 @@ static int cmd_disks_scrub(const struct cix_client *c, int json_mode, int argc, 
 		goto usage;
 	jw_init(&w);
 	for (i = 1; i < argc; i++) {
-		if (strcmp(argv[i], "--readonly=true") == 0 || strcmp(argv[i], "--readonly=false") == 0) {
+		const char *v = strncmp(argv[i], "--readonly=", 11) == 0 ? argv[i] + 11 : NULL;
+
+		if (body == NULL && v != NULL && (strcmp(v, "true") == 0 || strcmp(v, "false") == 0)) {
 			jw_obj_open(&w);
 			jw_key(&w, "readonly");
-			jw_bool(&w, strcmp(argv[i], "--readonly=true") == 0);
+			jw_bool(&w, strcmp(v, "true") == 0);
 			jw_obj_close(&w);
 			w.buf[w.len] = '\0';
 			body = w.buf;

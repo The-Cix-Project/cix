@@ -190,6 +190,8 @@ Default base URL: `http://127.0.0.1/v1` (port 80, loopback-only by default; see 
 | GET | `/storage/{name}/format` | Status of the most recent (or running) format+mount job for this disk |
 | POST | `/storage/{name}/format` | Destructive: mkfs (ext4 or btrfs) + mount an already role-assigned disk |
 | POST | `/storage/{name}/unmount` | Detach an already-mounted, non-OS disk from the running system, without touching its content |
+| POST | `/storage/{name}/scrub` | Start a btrfs scrub of the device in the background, or continue a paused or interrupted one (ADR-0424) |
+| POST | `/storage/{name}/scrub/cancel` | Cancel the device's running or paused scrub, and every other scrub on the same filesystem |
 | POST | `/storage/{name}/partitions/table` | Destructive: writes a fresh, empty GPT partition table to a whole disk |
 | POST | `/storage/{name}/partitions` | Append one new partition to a disk's existing table |
 | DELETE | `/storage/{name}/partitions/{partition_name}` | Remove one partition |
