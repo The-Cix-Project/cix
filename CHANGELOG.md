@@ -6,6 +6,14 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### The version is 0.3.0, the release restarts, and Cix is beta (ADR-0423, 0.3.0-1)
+
+- **This release is `0.3.0-1`.** The 0.2 line ended at `0.2.57-777`. The release now counts within a version (`0.3.0-1`, then `0.3.0-2`) and restarts at 1 only when the owner moves the version, as every other package's release already does. ADR-0423 amends ADR-0312's version line and what the release counts. One string everywhere and no `v` prefix stay as they were.
+- **Ordering:** `0.3.0-1` sorts above `0.2.57-777` on the version, before the release is read. Rolling, the cache, bad-version marks and cix-root's rolling entries take it as the newest cix with nothing special.
+- **Cix is beta:** feature-complete for its core, in production on real hardware, upgrading itself in place. Its contract (REST paths, commands, flags) may still break at a release. Every break is named in that release's entry here, with no alias. 1.0 is when the contract stops breaking.
+- **Docs:** the README, CLAUDE.md's versioning section, the Makefile's version comment and `test_versioning`'s messages describe the 0.3 line. The gate already accepted any `0.N.N-N`, so it is unchanged in what it checks.
+- **No code changed.** This release carries the version and status only.
+
 ### A re-apply can change a container's image (#794, 0.2.57-777)
 
 - **`deployment apply` of a definition naming another image restarts the container on that image's current version.** The re-apply carried the old body's `image_version`, a version of the old image, into the new body, so the create looked for it under the new image and refused every image change with "image rootfs does not exist". A new image is now pinned at its current version, as a create pins one. An image with no version a container can run is a 409 naming it, and the container keeps its image; ADR-0270's wait is for a deployment with no container, never a running one.

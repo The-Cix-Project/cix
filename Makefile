@@ -546,14 +546,15 @@ $(BUILD):
 # build-system layer (Makefile shelling out to git here is the one place
 # that happens; the actual C compilation stays TCC-only per CLAUDE.md).
 #
-# THE VERSION SCHEME (ADR-0312): a release is `<version>-<release>`,
-# the version is 0.2.x and the release is the counter. `0.2.57-358`,
-# then `0.2.57-359`. ONE STRING EVERYWHERE -- the git tag, CIX_VERSION,
-# CIX_BUILD_VERSION, the recipe identity (`version "0.2.57"` +
-# `release 358`) and the artifact name are all spelled identically,
+# THE VERSION SCHEME (ADR-0312, amended by ADR-0423): a release is
+# `<version>-<release>`, the version is 0.3.0, and the release counts
+# within it. `0.3.0-1`, then `0.3.0-2`; it restarts at 1 only when the
+# owner moves the version. ONE STRING EVERYWHERE -- the git tag,
+# CIX_VERSION, CIX_BUILD_VERSION, the recipe identity (`version "0.3.0"`
+# + `release 1`) and the artifact name are all spelled identically,
 # with NO `v` prefix. The recipe passes `CIX_VERSION=${version}-${release}`
-# for exactly that reason: `${version}` alone would report 0.2.57 for
-# every release in the 0.2.57 line and make two builds indistinguishable.
+# for exactly that reason: `${version}` alone would report 0.3.0 for
+# every release in the 0.3.0 line and make two builds indistinguishable.
 #
 # Cix is pre-1.0 and the leading 0 says so. The scheme this replaced
 # (`v2.57.358`) claimed two major generations of stable interface that
@@ -568,7 +569,7 @@ $(BUILD):
 # "unknown" (user-reported: `cixctl boot` on a freshly-deployed box gave
 # no way to tell WHICH build was running beyond its timestamp). The recipe
 # already knows the exact tag it fetched (its own pkg_version), so it
-# passes it explicitly (`make CIX_VERSION=0.2.57-358 ...`, the cix recipe);
+# passes it explicitly (`make CIX_VERSION=0.3.0-1 ...`, the cix recipe);
 # git describe stays the dev-tree default, "unknown" the last resort.
 ifeq ($(strip $(CIX_VERSION)),)
 VERSION_CMD = git -C $(CURDIR) describe --tags --always --dirty 2>/dev/null || echo unknown

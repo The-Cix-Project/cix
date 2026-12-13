@@ -12,11 +12,13 @@ Cix OS is a rolling-release hardware and workload orchestration platform, compil
 
 ## Versioning
 
-A release is **`<version>-<release>`**: the version is `0.2.x`, and the release is the counter. `0.2.57-358`, then `0.2.57-359`.
+**Cix is beta.** It is feature-complete for its core, runs a real site on bare metal, and upgrades itself in place. Its contract (REST paths, commands, flags) may still break at a release. Every break is named in that release's [`CHANGELOG.md`](CHANGELOG.md) entry, and the old spelling is not aliased. 1.0 is when the contract stops breaking.
 
-The git tag, the build version `cixctl boot` reports, the os-release `BUILD_ID`, the recipe identity (`version "0.2.57"` + `release 358`) and the artifact name are **one string, spelled identically, with no `v` prefix** — `0.2.57-358`.
+A release is **`<version>-<release>`**: the version is `0.3.0`, and the release counts within it. `0.3.0-1`, then `0.3.0-2`. The release restarts at 1 only when the owner moves the version, which is never routine.
 
-The leading `0` is not modesty, it is accurate: Cix has not shipped a stable interface, so it has not shipped a 1.0. Rolling-release means there are no curated milestones to number — `git tag --sort=v:refname` is the list of releases, and [`CHANGELOG.md`](CHANGELOG.md) says what each one changed. The reasoning, and what the previous scheme cost, is in [ADR-0312](docs/adr/0312-the-version-is-0-2-x-and-the-release-is-the-counter.md).
+The git tag, the build version `cixctl boot` reports, the os-release `BUILD_ID`, the recipe identity (`version "0.3.0"` + `release 1`) and the artifact name are **one string, spelled identically, with no `v` prefix**: `0.3.0-1`.
+
+The leading `0` is not modesty, it is accurate: Cix has not shipped a stable interface, so it has not shipped a 1.0. Rolling-release means there are no curated milestones to number. `git tag --sort=v:refname` is the list of releases, and [`CHANGELOG.md`](CHANGELOG.md) says what each one changed. The scheme is [ADR-0312](docs/adr/0312-the-version-is-0-2-x-and-the-release-is-the-counter.md), amended by [ADR-0423](docs/adr/0423-the-version-is-0-3-x-the-release-restarts-and-cix-is-beta.md) for the 0.3 line and the beta status. The 0.2 line ran from `0.2.57-358` to `0.2.57-777`.
 
 ## The Name
 

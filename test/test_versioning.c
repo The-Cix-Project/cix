@@ -1,6 +1,6 @@
 /*
  * test_versioning -- a Cix release is <version>-<release>, the version
- * is 0.2.x, and the release is the counter (ADR-0312).
+ * is 0.3.0, and the release counts within it (ADR-0312, ADR-0423).
  *
  * The scheme this replaced was never written down anywhere, which is
  * exactly how it drifted: `v2.57.358` had a major of 2 and a minor of
@@ -19,7 +19,7 @@
  *
  * TWO THINGS ARE CHECKED, and the second is the load-bearing one.
  *
- *   1. The build version has the right SHAPE: `0.2.57-358`, no `v`
+ *   1. The build version has the right SHAPE: `0.3.0-1`, no `v`
  *      prefix, leading component 0.
  *
  *   2. No `cix@v2.57.*` recipe is left in the corpus. This is not
@@ -61,7 +61,7 @@ static int digits(const char **p)
 }
 
 /*
- * `0.2.57-358`, optionally followed by what `git describe` appends in
+ * `0.3.0-1`, optionally followed by what `git describe` appends in
  * a working tree that is ahead of the tag or dirty (`-2-gabc1234`,
  * `-dirty`). The suffix is tolerated deliberately: a dev tree between
  * releases is a normal state and failing there would make the gate
@@ -75,7 +75,7 @@ static void check_shape(const char *v)
 	if (v[0] == 'v' || v[0] == 'V') {
 		fail("build version starts with a 'v' -- ADR-0312 is one string everywhere,\n"
 		     "  and the tag, CIX_BUILD_VERSION, the recipe identity and the artifact\n"
-		     "  name are all spelled the same way: 0.2.57-358, no prefix");
+		     "  name are all spelled the same way: 0.3.0-1, no prefix");
 		return;
 	}
 	if (v[0] != '0' || v[1] != '.') {
@@ -104,7 +104,7 @@ static void check_shape(const char *v)
 
 malformed:
 	fail("build version is not <major>.<minor>.<patch>-<release> (ADR-0312).\n"
-	     "  The release is the counter: 0.2.57-358, then 0.2.57-359. It is a\n"
+	     "  The release counts within the version: 0.3.0-1, then 0.3.0-2. It is a\n"
 	     "  real CPDL `release` field, the same one all 477 recipes carry --\n"
 	     "  not a fourth dotted component");
 }
@@ -155,7 +155,7 @@ static void check_retired_line(void)
 
 	if (found != 0) {
 		fail("a cix recipe outside the 0.x line is published (ADR-0312).\n"
-		     "  pkg_version_compare() ranks it ABOVE every 0.2.x release, so the\n"
+		     "  pkg_version_compare() ranks it ABOVE every 0.x release, so the\n"
 		     "  highest cix recipe would be the retired one -- and that is what\n"
 		     "  plain `pkg install cix`, dependency resolution, hostbuild and every\n"
 		     "  update check resolve to. Delete it from the corpus and `pkg recipe rm` it");

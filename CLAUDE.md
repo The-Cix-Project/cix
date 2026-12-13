@@ -295,22 +295,25 @@ Every change to the web dashboard follows [docs/guides/web-ux-guidelines.md](doc
 
 ## Versioning (no exceptions)
 
-**A release is `<version>-<release>`. The version is `0.2.x`. The release is the counter.** `0.2.57-358`, then `0.2.57-359`, then `0.2.57-360`. See [ADR-0312](docs/adr/0312-the-version-is-0-2-x-and-the-release-is-the-counter.md).
+**A release is `<version>-<release>`. The version is `0.3.0`. The release counts within the version and restarts at 1 when the version moves.** `0.3.0-1`, then `0.3.0-2`, then `0.3.0-3`. See [ADR-0312](docs/adr/0312-the-version-is-0-2-x-and-the-release-is-the-counter.md), amended by [ADR-0423](docs/adr/0423-the-version-is-0-3-x-the-release-restarts-and-cix-is-beta.md).
 
-Stated by the owner on 2026-09-26: *"I think it's 0.2.57 release 358, right? But if this is the case, I want this plastered on CLAUDE.md and our readme files and our build files so that we don't mix things up, and we want consistency moving forwards, I want to stop exaggerating with versioning."*
+Stated by the owner on 2026-09-26: *"I think it's 0.2.57 release 358, right? But if this is the case, I want this plastered on CLAUDE.md and our readme files and our build files so that we don't mix things up, and we want consistency moving forwards, I want to stop exaggerating with versioning."* And on 2026-12-13, ending the 0.2 line at `0.2.57-777`: *"next release will be 0.3.0-1"*, then *"yes, go ahead with 0.3.0-1 and beta"*.
+
+- **The version moves only when the owner says so.** Every release changes the release number and nothing else. Never move the version on my own initiative, and never use it as a counter again.
+- **Cix is beta** (ADR-0423): feature-complete for its core, in production on real hardware, and its contract may still break at a release. Every break is named in that release's CHANGELOG entry, with no alias. 1.0 is when the contract stops breaking, and that is the owner's call.
 
 - **ONE STRING, EVERYWHERE, with no `v` prefix.** The git tag, `CIX_VERSION`, `CIX_BUILD_VERSION`, `cixctl boot`, the os-release `BUILD_ID`, the recipe identity and the artifact name are all spelled identically:
 
   | Where | Value |
   |---|---|
-  | git tag | `0.2.57-358` |
-  | recipe | `version "0.2.57"` + `release 358` |
+  | git tag | `0.3.0-1` |
+  | recipe | `version "0.3.0"` + `release 1` |
   | `make` | `CIX_VERSION=${version}-${release}` |
-  | artifact | `cix-0.2.57-358-x86_64.cixpkg` |
+  | artifact | `cix-0.3.0-1-x86_64.cixpkg` |
 
-  The recipe passes `${version}-${release}` and not `${version}`, because the latter reports `0.2.57` for every release in the line and makes two builds indistinguishable in `cixctl boot`.
+  The recipe passes `${version}-${release}` and not `${version}`, because the latter reports `0.3.0` for every release in the line and makes two builds indistinguishable in `cixctl boot`.
 
-- **cix is an ordinary package in this respect.** All CPDL recipes carry `version` + `release` (477 when this was written; 1476 package files on 2026-10-22, and still every one); the old scheme was the odd one out, cramming everything into `version` and pinning `release` at 1 forever.
+- **cix is an ordinary package in this respect.** All CPDL recipes carry `version` + `release` (477 when this was written; 1476 package files on 2026-10-22, and still every one). Since ADR-0423 its release also restarts with its version, as every other package's does; under ADR-0312 alone it was a counter only because the version never moved.
 
 - **The leading 0 is a claim, and it is true.** Cix has not shipped a stable interface, so it has not shipped a 1.0. The scheme this replaced (`v2.57.358`) asserted two major generations of one. Raising the major is a deliberate act — it changes this section, the README, the Makefile block and `test_versioning` together, and it needs a reason beyond "it has been a while".
 
@@ -868,7 +871,7 @@ Stated by the owner on 2026-09-26, in these words: *"we should never ever have a
 - **A rejected release stays off.** A bad mark carries the `cixd` its root held. A `cix-root` version still holding that `cixd` is not deployed by a root-only roll, and a scheduled roll does not stage it, whatever else moved. It clears when `cixd` moves or the roll is run by hand. So an operator's rollback is `boot-next` and nothing more.
 - **Only a built kernel waiting for its reboot holds a root-only roll.** A kernel that is only published holds nothing, since discovery publishes kernels hourly.
 - **Release B (0.2.57-694) removes the cix hostbuild:** `pkg hostbuild cix` is a 400; the bridge keeps only `kernel-modules`; the roll's reasons are the kernel and the root. The installer ISO compares its tools with the release the assembled root records beside it (`<image>.cixd`), never with `cix-root`. B shipped as 696 after two recipe mistakes the compile probe cannot see (#695): 694 gated `cix-boot.efi` at its old flat path, and 695's main package staged nothing, which cixd refuses (#486). The main package now carries the licence. Never install a release into `cix-root` by hand.
-- **The compile probe is the release recipe, renamed** (#695). Draft `cix@0.2.57-N` first, then derive `probe-cix-compile@0.2.57-M` from that draft by renaming only the package (`cix` → `probe-cix-compile`), its outputs (`cixctl`, `cixd`, `cix-installer-tools` → `probe-cix-compile-<same>`) and the release, and pointing the source at the commit. So the release's own build, install and check phases, every `${dest}` path and `require` included, run before the release is published. Before #695 the probe was a separate recipe, and 694 and 695 each passed it and then failed in phases only the release had. Never hand-edit the probe's phases apart from the release's.
+- **The compile probe is the release recipe, renamed** (#695). Draft `cix@0.3.0-N` first, then derive `probe-cix-compile@0.3.0-M` from that draft by renaming only the package (`cix` → `probe-cix-compile`), its outputs (`cixctl`, `cixd`, `cix-installer-tools` → `probe-cix-compile-<same>`) and the release, and pointing the source at the commit. So the release's own build, install and check phases, every `${dest}` path and `require` included, run before the release is published. Before #695 the probe was a separate recipe, and 694 and 695 each passed it and then failed in phases only the release had. Never hand-edit the probe's phases apart from the release's.
 
 ## The installer ISO's tools come from the iso-builder image
 
