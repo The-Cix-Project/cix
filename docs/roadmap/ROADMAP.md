@@ -7413,7 +7413,7 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
   - No package version is marked bad. Every container is running except chatcheck, which an operator stopped.
   - vpn-1 and vpn-2 kept their pids across the switch.
 
-## Part 401 — 0.3.0-2: a btrfs device's error counters on its storage record (#797)
+## Part 401: a btrfs device's error counters on its storage record (0.3.0-2, #797)
 
 **What shipped.**
 - `GET /v1/storage` gives every mounted btrfs device `btrfs_errors`: the write, read, flush, corruption and generation counts the kernel keeps for it. They are read with `BTRFS_IOC_GET_DEV_STATS`, flags 0, in the disk snapshot's helper child (ADR-0377). The record is `null` for any other device.
