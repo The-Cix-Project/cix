@@ -7398,3 +7398,17 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
   - No package version is marked bad. Every container is running except chatcheck, which an operator stopped.
   - vpn-1 and vpn-2 kept their pids across the switch.
 - The `tuwunel` image applied on the box: chat rolled to `ef788e3c054b` and the roll was confirmed. The owner then applied chat 1.0.6.
+
+## Part 400: the 0.3 line, and Cix is beta (0.3.0-1)
+
+**What shipped.**
+- ADR-0423, the owner's decision of 2026-12-13. The version is `0.3.0`, the release counts within it and restarts at 1 when the owner moves the version, and Cix is beta. Beta here means feature-complete for its core and in production, while the contract may still break at a release, each break named in the CHANGELOG. The 0.2 line ended at `0.2.57-777`.
+- The README, CLAUDE.md, the Makefile's version comment and `test_versioning`'s messages describe the 0.3 line. No code changed.
+
+**How it was verified.**
+- Compile probe `0.3.0-1` (55a35a2f) passed the full suite, `test_versioning` included, with the build reporting `0.3.0-1`. The tag's archive was measured by tarball probe 1065 before `cix@0.3.0-1` was published.
+- `0.3.0-1` switched in place at 19:18 UTC on 2026-12-13, from slot b to slot a, and `cixctl boot` reports `0.3.0-1`. This is the first release to sort by the version rather than the release counter.
+  - The handover took over 40 containers from cixd 0.2.57-777.
+  - A self-diff of the exported config document finds 37 sections, 0 changed.
+  - No package version is marked bad. Every container is running except chatcheck, which an operator stopped.
+  - vpn-1 and vpn-2 kept their pids across the switch.
