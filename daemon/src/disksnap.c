@@ -25,6 +25,10 @@ struct snap_entry {
 	long long probed_at;
 	int btrfs_errors_known; /* #797 */
 	unsigned long long btrfs_errors[5];
+	unsigned long long btrfs_devid; /* ADR-0424 */
+	int scrub_live;
+	unsigned long long scrub_position;
+	struct disk_scrub_counts scrub_counts;
 };
 
 static struct snap_entry g_snap[DISKSNAP_MAX];
@@ -138,7 +142,10 @@ static int entry_same(const struct snap_entry *a, const struct snap_entry *b)
 	       strcmp(a->fs_type, b->fs_type) == 0 && strcmp(a->fs_uuid, b->fs_uuid) == 0 &&
 	       strcmp(a->part_label, b->part_label) == 0 && a->used_bytes == b->used_bytes &&
 	       a->free_bytes == b->free_bytes && a->btrfs_errors_known == b->btrfs_errors_known &&
-	       memcmp(a->btrfs_errors, b->btrfs_errors, sizeof(a->btrfs_errors)) == 0;
+	       memcmp(a->btrfs_errors, b->btrfs_errors, sizeof(a->btrfs_errors)) == 0 &&
+	       a->btrfs_devid == b->btrfs_devid && a->scrub_live == b->scrub_live &&
+	       a->scrub_position == b->scrub_position &&
+	       memcmp(&a->scrub_counts, &b->scrub_counts, sizeof(a->scrub_counts)) == 0;
 }
 
 int disksnap_install(const struct discovered_disk *res, int n,
@@ -175,6 +182,10 @@ int disksnap_install(const struct discovered_disk *res, int n,
 		x->probed_at = d->probed_at;
 		x->btrfs_errors_known = d->btrfs_errors_known;
 		memcpy(x->btrfs_errors, d->btrfs_errors, sizeof(x->btrfs_errors));
+		x->btrfs_devid = d->btrfs_devid;
+		x->scrub_live = d->scrub_live;
+		x->scrub_position = d->scrub_position;
+		x->scrub_counts = d->scrub_counts;
 		if (old == NULL || !entry_same(old, x))
 			changed = 1;
 	}
@@ -208,6 +219,10 @@ void disksnap_fill(struct discovered_disk *e)
 	e->free_bytes = 0;
 	e->btrfs_errors_known = 0;
 	memset(e->btrfs_errors, 0, sizeof(e->btrfs_errors));
+	e->btrfs_devid = 0;
+	e->scrub_live = 0;
+	e->scrub_position = 0;
+	memset(&e->scrub_counts, 0, sizeof(e->scrub_counts));
 	if (x == NULL || x->size_bytes != e->size_bytes || x->start_sector != e->start_sector)
 		return;
 	e->probed_at = x->probed_at;
@@ -228,6 +243,11 @@ void disksnap_fill(struct discovered_disk *e)
 	if (x->btrfs_errors_known && e->mounted) {
 		e->btrfs_errors_known = 1;
 		memcpy(e->btrfs_errors, x->btrfs_errors, sizeof(e->btrfs_errors));
+		/* ADR-0424: read with the counters, so it describes the same mount. */
+		e->btrfs_devid = x->btrfs_devid;
+		e->scrub_live = x->scrub_live;
+		e->scrub_position = x->scrub_position;
+		e->scrub_counts = x->scrub_counts;
 	}
 }
 

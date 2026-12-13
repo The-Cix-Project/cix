@@ -521,6 +521,13 @@ static const char USAGE_TEXT[] =
 	        "  storage quota [--mode=simple|full]  -- the quota accounting a btrfs cixd\n"
 	        "               formats gets (simple by default), and the mode each mounted\n"
 	        "               btrfs has; a filesystem keeps its mode for life (ADR-0359)\n"
+	        "  storage scrub NAME [--readonly=true|false]  -- a btrfs scrub of the device,\n"
+	        "               in the background: every block it holds read and checked, and\n"
+	        "               repaired from a good copy unless read-only; a filesystem holding\n"
+	        "               an adopted volume is scrubbed read-only only. A paused or\n"
+	        "               interrupted scrub continues; progress is in storage ls (ADR-0424)\n"
+	        "  storage scrub cancel NAME  -- stops the scrub, and every other on the same\n"
+	        "               filesystem\n"
 	        "  storage unmount NAME  -- a real, synchronous umount2(2) of an already-mounted,\n"
 	        "               non-OS disk (issue #34); data on the disk is untouched, only its\n"
 	        "               attachment to the running system is removed; refused (409) if\n"
@@ -1598,6 +1605,32 @@ static void fmt_device_list(const struct json_value *v)
 	}
 }
 
+/* ADR-0424: one StorageScrub, on one line. */
+static void fmt_storage_scrub(const struct json_value *v)
+{
+	const char *state = json_str_field(v, "state");
+	const char *reason = json_str_field(v, "reason");
+	const struct json_value *ro = json_object_get(v, "readonly");
+	double scrubbed = json_as_number(json_object_get(v, "data_bytes_scrubbed")) +
+	                  json_as_number(json_object_get(v, "tree_bytes_scrubbed"));
+
+	printf("%s%s at %.1fGiB, %.1fGiB read; errors: csum=%lld read=%lld verify=%lld super=%lld "
+	       "corrected=%lld uncorrectable=%lld",
+	       state != NULL ? state : "?",
+	       ro != NULL && ro->type == JSON_BOOL && ro->u.boolean ? " (read-only)" : "",
+	       json_as_number(json_object_get(v, "position_bytes")) / (1024.0 * 1024.0 * 1024.0),
+	       scrubbed / (1024.0 * 1024.0 * 1024.0),
+	       (long long)json_as_number(json_object_get(v, "csum_errors")),
+	       (long long)json_as_number(json_object_get(v, "read_errors")),
+	       (long long)json_as_number(json_object_get(v, "verify_errors")),
+	       (long long)json_as_number(json_object_get(v, "super_errors")),
+	       (long long)json_as_number(json_object_get(v, "corrected_errors")),
+	       (long long)json_as_number(json_object_get(v, "uncorrectable_errors")));
+	if (reason != NULL && reason[0] != '\0')
+		printf("; %s", reason);
+	printf("\n");
+}
+
 static void fmt_disk_line(const struct json_value *v)
 {
 	const char *name = json_str_field(v, "name");
@@ -1697,6 +1730,15 @@ static void fmt_disk_line(const struct json_value *v)
 			       (long long)json_as_number(json_object_get(be, "flush")),
 			       (long long)json_as_number(json_object_get(be, "corruption")),
 			       (long long)json_as_number(json_object_get(be, "generation")));
+	}
+	/* ADR-0424: its latest scrub, when it has one. */
+	{
+		const struct json_value *sc = json_object_get(v, "scrub");
+
+		if (sc != NULL && sc->type == JSON_OBJECT) {
+			printf("             scrub: ");
+			fmt_storage_scrub(sc);
+		}
 	}
 }
 
@@ -2427,6 +2469,59 @@ static int cmd_disks_unmount(const struct cix_client *c, int json_mode, int argc
 }
 
 /*
+ * ADR-0424: `storage scrub NAME [--readonly=true|false]` starts or
+ * continues a btrfs scrub; `storage scrub cancel NAME` stops it. Its
+ * progress is in `storage ls`. A disk is a kernel name, so none is
+ * called `cancel` (ADR-0418).
+ */
+static int cmd_disks_scrub(const struct cix_client *c, int json_mode, int argc, char **argv)
+{
+	char path[256];
+	struct json_writer w;
+	struct cix_response r;
+	const char *body = NULL;
+	int i;
+
+	if (argc == 2 && strcmp(argv[0], "cancel") == 0) {
+		snprintf(path, sizeof(path), CIX_API_cancelStorageScrub, argv[1]);
+		if (cix_client_request(c, CIX_API_cancelStorageScrub_METHOD, path, NULL, &r) != 0) {
+			fprintf(stderr, "cixctl: could not reach daemon\n");
+			return 1;
+		}
+		return emit(&r, json_mode, fmt_storage_scrub);
+	}
+	if (argc < 1 || argc > 2 || strcmp(argv[0], "cancel") == 0)
+		goto usage;
+	jw_init(&w);
+	for (i = 1; i < argc; i++) {
+		if (strcmp(argv[i], "--readonly=true") == 0 || strcmp(argv[i], "--readonly=false") == 0) {
+			jw_obj_open(&w);
+			jw_key(&w, "readonly");
+			jw_bool(&w, strcmp(argv[i], "--readonly=true") == 0);
+			jw_obj_close(&w);
+			w.buf[w.len] = '\0';
+			body = w.buf;
+		} else {
+			jw_free(&w);
+			goto usage;
+		}
+	}
+	snprintf(path, sizeof(path), CIX_API_startStorageScrub, argv[0]);
+	if (cix_client_request(c, CIX_API_startStorageScrub_METHOD, path, body, &r) != 0) {
+		jw_free(&w);
+		fprintf(stderr, "cixctl: could not reach daemon\n");
+		return 1;
+	}
+	jw_free(&w);
+	return emit(&r, json_mode, fmt_storage_scrub);
+usage:
+	fprintf(stderr, "usage: cixctl storage scrub NAME [--readonly=true|false]\n"
+	                "       cixctl storage scrub cancel NAME\n"
+	                "  a btrfs scrub of the device (ADR-0424); its progress is in storage ls\n");
+	return 2;
+}
+
+/*
  * Partition-level disk management (ROADMAP.md task #844). Same
  * double-confirmation posture as "disks format" for the destructive
  * partition-table-create -- adding or removing one partition is not
@@ -2736,6 +2831,8 @@ static int cmd_disks(const struct cix_client *c, int json_mode, int argc, char *
 		return cmd_disks_format(c, json_mode, argc - 1, argv + 1);
 	if (strcmp(sub, "quota") == 0)
 		return cmd_storage_quota(c, json_mode, argc - 1, argv + 1);
+	if (strcmp(sub, "scrub") == 0)
+		return cmd_disks_scrub(c, json_mode, argc - 1, argv + 1);
 	if (strcmp(sub, "unmount") == 0)
 		return cmd_disks_unmount(c, json_mode, argc - 1, argv + 1);
 	if (strcmp(sub, "free-space") == 0)
@@ -2755,6 +2852,8 @@ static int cmd_disks(const struct cix_client *c, int json_mode, int argc, char *
 	                "       cixctl storage format NAME [--fs-type=ext4|btrfs]\n"
 	                "       cixctl storage format status NAME\n"
 	                "       cixctl storage quota [--mode=simple|full]\n"
+	                "       cixctl storage scrub NAME [--readonly=true|false]\n"
+	                "       cixctl storage scrub cancel NAME\n"
 	                "       cixctl storage unmount NAME\n"
 	                "       cixctl storage free-space NAME\n"
 	                "       cixctl storage partition table NAME\n"

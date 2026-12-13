@@ -406,6 +406,17 @@ static const struct cli_node n_storage_format_subs[] = {
 	{ NULL, NULL, NULL },
 };
 
+/* ADR-0424 */
+static const char *const n_storage_scrub_flags[] = {
+	"--readonly=",
+	NULL
+};
+
+static const struct cli_node n_storage_scrub_subs[] = {
+	{ "cancel", NULL, NULL },
+	{ NULL, NULL, NULL },
+};
+
 /*
  * One `storage` command. The disk/partition subcommands and the
  * placement ones (where the log store and rebuildable data live) were
@@ -421,6 +432,7 @@ static const struct cli_node n_storage_subs[] = {
 	{ "partition", NULL, n_storage_partition_subs },
 	{ "quota", n_storage_quota_flags, NULL },
 	{ "role", NULL, n_storage_role_subs },
+	{ "scrub", n_storage_scrub_flags, n_storage_scrub_subs },
 	{ "logs", NULL, n_storage_logs_subs },
 	{ "rebuildable", NULL, n_storage_rebuildable_subs },
 	{ "data", NULL, n_storage_data_subs },

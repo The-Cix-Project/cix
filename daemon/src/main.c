@@ -54,6 +54,7 @@
 #include "subid.h"
 #include "serverhealth.h"
 #include "volume.h"
+#include "scrub.h"
 #include "volumebackup.h"
 #include "cpreserve.h"
 #include "pkgpolicy.h"
@@ -367,6 +368,7 @@ char KMODPOLICY_STATE_PATH[PATH_MAX]; /* ADR-0348 */
 char MODESWITCH_STATE_PATH[PATH_MAX]; /* ADR-0398 release B */
 char ROUTES_STATE_PATH[PATH_MAX];     /* ADR-0387 */
 char DISKROLE_STATE_PATH[PATH_MAX];
+char SCRUB_STATE_PATH[PATH_MAX]; /* ADR-0424: every scrub, by filesystem UUID and device id */
 /* ADR-0141 Phase 2: which disk (if any) is the active placement for
  * state-storage/rebuildable-storage/log-storage -- g_base_dir-relative,
  * never STATE_DIR-relative, same bootstrap-circularity reasoning as
@@ -666,6 +668,7 @@ static void init_base_dir_paths(void)
 	 * migrate_bootstrap_files_into_state_dir() moves a box's existing
 	 * copies once. */
 	snprintf(DISKROLE_STATE_PATH, sizeof(DISKROLE_STATE_PATH), "%s/diskroles.json", STATE_DIR);
+	snprintf(SCRUB_STATE_PATH, sizeof(SCRUB_STATE_PATH), "%s/scrub.json", STATE_DIR);
 	snprintf(STORAGE_PLACEMENT_PATH, sizeof(STORAGE_PLACEMENT_PATH), "%s/storage_placement.json",
 	         STATE_DIR);
 	snprintf(SWAP_DIR, sizeof(SWAP_DIR), "%s/swap", g_base_dir);
@@ -1679,6 +1682,7 @@ struct conn {
 	void *helper_ctx;
 	const char *helper_what; /* for the log line when it fails -- a literal, never freed */
 	int helper_exit_is_result; /* helper_run_result(): its exit status is an answer, not a failure */
+	int helper_long; /* ADR-0424: a long-lived child, not counted in g_helpers_live */
 	enum storage_kind storage_migrate_kind; /* CONN_STORAGE_MIGRATE only */
 	char restart_name[REGISTRY_NAME_MAX];   /* CONN_RESTART_TIMER only */
 	/* CONN_SERVERHEALTH_PROBE only -- which registered server this
@@ -11760,6 +11764,9 @@ static long g_roll_owed_until;
 
 static int handover_quiescent(void);
 static int handover_quiescent_why(char *why, size_t why_size);
+static void scrub_pause_for_switch(void); /* ADR-0424 */
+static void scrub_switch_over(void);
+static int scrub_refuses(int fd, const char *name);
 static void handover_exec(const char *target);
 
 /*
@@ -12005,6 +12012,9 @@ static void hostroll_switch_tick(void)
 	snprintf(slot, sizeof(slot), "%s", g_hostroll.slot);
 	snprintf(target, sizeof(target), "%s", g_hostroll.root_target);
 	root_only = g_hostroll.root_only;
+	/* ADR-0424: every running scrub pauses, and the next cixd continues
+	 * it; a switch never waits for one to end. */
+	scrub_pause_for_switch();
 	if (!handover_quiescent_why(why, sizeof(why))) {
 		if ((long)time(NULL) < g_hostroll.switch_by)
 			return;
@@ -12025,6 +12035,7 @@ static void hostroll_switch_tick(void)
 			snprintf(g_rootroll_deferred, sizeof(g_rootroll_deferred), "%s", target);
 			g_rootroll_deferred_until = (long)time(NULL) + HOSTROLL_SWITCH_WAIT_SECONDS;
 			memset(&g_hostroll, 0, sizeof(g_hostroll));
+			scrub_switch_over(); /* ADR-0424: this cixd stays, so it continues them */
 			return;
 		}
 		hostroll_say("warn", 1,
@@ -12045,6 +12056,7 @@ static void hostroll_switch_tick(void)
 		 * reboot into it is resolved like any other.
 		 */
 		if (root_only) {
+			scrub_switch_over(); /* ADR-0424: this cixd stays, so it continues them */
 			rootslot_mark_bad(target, rootslot_cixd(slot));
 			hostroll_say("error", 0,
 			             "root: the in-place switch to slot %s did not happen, so cix-root "
@@ -34212,8 +34224,12 @@ static void op_switchDeviceMode(const struct api_ctx *ctx)
 	jw_free(&w);
 }
 
+/* ADR-0424 decision 7: these three would take a scrubbed device's mount
+ * away, so each asks scrub_refuses() first. */
 static void op_deleteStorageRole(const struct api_ctx *ctx)
 {
+	if (scrub_refuses(ctx->fd, ctx->p[0]))
+		return;
 	handle_diskrole_delete(ctx->fd, ctx->p[0]);
 }
 
@@ -34224,11 +34240,15 @@ static void op_getStorageFormatStatus(const struct api_ctx *ctx)
 
 static void op_formatStorage(const struct api_ctx *ctx)
 {
+	if (scrub_refuses(ctx->fd, ctx->p[0]))
+		return;
 	handle_disk_format_post(ctx->fd, ctx->p[0], ctx->req->body, ctx->req->body_len);
 }
 
 static void op_unmountStorage(const struct api_ctx *ctx)
 {
+	if (scrub_refuses(ctx->fd, ctx->p[0]))
+		return;
 	handle_disk_unmount_post(ctx->fd, ctx->p[0], ctx->req->body, ctx->req->body_len);
 }
 
@@ -35644,7 +35664,8 @@ static int helper_attach(struct conn *hc, pid_t pid, void (*done)(int, void *), 
 		errno = saved;
 		return -1;
 	}
-	g_helpers_live++; /* ADR-0375: a handover waits until none is running */
+	if (!hc->helper_long)
+		g_helpers_live++; /* ADR-0375: a handover waits until none is running */
 	return 0;
 }
 
@@ -35656,7 +35677,8 @@ static int helper_attach(struct conn *hc, pid_t pid, void (*done)(int, void *), 
  * nothing is logged for it: the answer is the caller's to report.
  */
 static int helper_spawn(int (*work)(void *), void *work_arg, void (*done)(int, void *),
-                        void *ctx, const char *what, pid_t *out_pid, int is_result)
+                        void *ctx, const char *what, pid_t *out_pid, int is_result,
+                        int is_long)
 {
 	struct conn *hc;
 	pid_t pid, parent;
@@ -35685,6 +35707,7 @@ static int helper_spawn(int (*work)(void *), void *work_arg, void (*done)(int, v
 		return -1;
 	}
 	hc->helper_exit_is_result = is_result;
+	hc->helper_long = is_long;
 
 	parent = getpid();
 	pid = fork();
@@ -35764,13 +35787,13 @@ static int helper_spawn(int (*work)(void *), void *work_arg, void (*done)(int, v
 static int helper_run_pid(int (*work)(void *), void *work_arg, void (*done)(int, void *),
                           void *ctx, const char *what, pid_t *out_pid)
 {
-	return helper_spawn(work, work_arg, done, ctx, what, out_pid, 0);
+	return helper_spawn(work, work_arg, done, ctx, what, out_pid, 0, 0);
 }
 
 static int helper_run(int (*work)(void *), void *work_arg, void (*done)(int, void *), void *ctx,
                       const char *what)
 {
-	return helper_spawn(work, work_arg, done, ctx, what, NULL, 0);
+	return helper_spawn(work, work_arg, done, ctx, what, NULL, 0, 0);
 }
 
 /*
@@ -35782,7 +35805,21 @@ static int helper_run(int (*work)(void *), void *work_arg, void (*done)(int, voi
 static int helper_run_result(int (*work)(void *), void *work_arg, void (*done)(int, void *),
                              void *ctx, const char *what)
 {
-	return helper_spawn(work, work_arg, done, ctx, what, NULL, 1);
+	return helper_spawn(work, work_arg, done, ctx, what, NULL, 1, 0);
+}
+
+/*
+ * ADR-0424: a child that waits for something outside itself for as long
+ * as it takes -- a scrub call, which lasts hours. It is forked, watched
+ * and reaped exactly as a helper is, and its exit is an answer, but it is
+ * not counted in g_helpers_live, so it never holds a handover by
+ * existing. Whoever starts one must end it before a handover's exec and
+ * name it in handover_quiescent_why(): scrub_workers_live() does.
+ */
+static int helper_run_long(int (*work)(void *), void *work_arg, void (*done)(int, void *),
+                           void *ctx, const char *what)
+{
+	return helper_spawn(work, work_arg, done, ctx, what, NULL, 1, 1);
 }
 
 /*
@@ -35887,6 +35924,7 @@ static void handle_helper_event(struct conn *hc)
 	void *ctx = hc->helper_ctx;
 	const char *what = hc->helper_what;
 	int is_result = hc->helper_exit_is_result;
+	int is_long = hc->helper_long;
 	int status = 0;
 	int exit_status;
 
@@ -35897,7 +35935,8 @@ static void handle_helper_event(struct conn *hc)
 		exit_status = -1;
 	close(hc->fd);
 	free(hc);
-	g_helpers_live--;
+	if (!is_long)
+		g_helpers_live--;
 
 	if (exit_status != 0 && !(is_result && exit_status >= 0))
 		logstore_write("cixd", "warn", "helper for %s exited %d",
@@ -40995,6 +41034,628 @@ static void disksnap_tick(void)
 		disksnap_start();
 }
 
+/* ---------- ADR-0424: a btrfs device's scrub ----------
+ *
+ * The state and its decisions are scrub.c. Here: the worker, which makes
+ * the one blocking scrub call in a long-lived child (helper_run_long(),
+ * never counted as a helper); the cancel, a helper that returns once the
+ * kernel has stopped the scrubs; the requests; the minute's write of the
+ * position; and the pause a switch asks for. cixd is the only writer of
+ * SCRUB_STATE_PATH. A running scrub's progress is read by the disk
+ * snapshot's probe (disk.c), never here.
+ */
+
+#define SCRUB_PERSIST_SECONDS 60
+#define SCRUB_CANCEL_RETRY_MS 2000
+
+struct scrub_job {
+	char mount_path[PATH_MAX];
+	unsigned long long devid;
+	unsigned long long start;
+	int readonly;
+	int memfd; /* the worker's struct scrub_result */
+};
+
+/* One job per table slot, set before the fork: the child reads its copy. */
+static struct scrub_job g_scrub_jobs[SCRUB_MAX];
+/* One cancel per filesystem in flight, by its mount path. */
+static char g_scrub_cancel_paths[SCRUB_MAX][PATH_MAX];
+static int g_scrub_cancel_busy[SCRUB_MAX];
+/* When each entry's cancel was last sent, for scrub_cancel_retry(). */
+static long long g_scrub_cancel_sent_ms[SCRUB_MAX];
+/* A switch asked for the pauses and has not ended: a pause that lands
+ * waits for the next cixd instead of resuming here. */
+static int g_scrub_switch_pending;
+static long long g_scrub_last_persist_ms;
+
+static void scrub_persist(void)
+{
+	size_t len = 0;
+	char *text = scrub_state_json(&len);
+
+	if (text == NULL)
+		return;
+	if (persist_atomic_write(SCRUB_STATE_PATH, text, len) != 0)
+		logstore_write("cixd", "warn", "scrub: could not write %s (%s)", SCRUB_STATE_PATH,
+		               strerror(errno));
+	free(text);
+	g_scrub_last_persist_ms = monotonic_ms();
+}
+
+/* Every change of a scrub's state is a change to the storage read. */
+static void scrub_changed(void)
+{
+	scrub_persist();
+	events_announce(EV_listStorage);
+}
+
+/* The adopted volume on this filesystem, or NULL (ADR-0390). */
+static const char *scrub_adopted_volume(const char *fs_uuid)
+{
+	static struct volume vols[VOLUME_MAX];
+	int n = volume_list(vols, VOLUME_MAX), i;
+
+	for (i = 0; i < n; i++) {
+		if (vols[i].adopted && strcmp(vols[i].disk_uuid, fs_uuid) == 0)
+			return vols[i].name;
+	}
+	return NULL;
+}
+
+/* The snapshot's record of the device an entry names, mounted, or NULL. */
+static const struct discovered_disk *scrub_device_of(const struct scrub_entry *e)
+{
+	static struct discovered_disk disks[DISK_ENUM_MAX];
+	int n = disk_enumerate(disks, DISK_ENUM_MAX, CONTAINERS_DIR), i;
+
+	for (i = 0; i < n; i++) {
+		if (disks[i].mounted && disks[i].btrfs_devid == e->devid &&
+		    strcmp(disks[i].fs_uuid, e->fs_uuid) == 0)
+			return &disks[i];
+	}
+	return NULL;
+}
+
+/* The entry for a device's scrub, or NULL. */
+static struct scrub_entry *scrub_of_device(const struct discovered_disk *d)
+{
+	return scrub_find(d->fs_uuid, d->btrfs_devid);
+}
+
+static int scrub_worker_work(void *arg)
+{
+	const struct scrub_job *j = arg;
+	struct scrub_result r;
+
+	/*
+	 * This child lives for hours and never execs, so it would hold a
+	 * copy of every fd cixd had open at the fork: client sockets (which
+	 * then never close for their peer), container pidfds, consoles.
+	 * It keeps stdio and its memfd, moved to fd 3, and nothing else.
+	 */
+	if (j->memfd != 3 && dup2(j->memfd, 3) != 3)
+		return 1;
+	if (syscall(SYS_close_range, 4U, ~0U, 0U) != 0)
+		return 1;
+	scrub_call(j->mount_path, j->devid, j->start, j->readonly, &r);
+	if (pwrite(3, &r, sizeof(r), 0) != (ssize_t)sizeof(r))
+		return 1;
+	return 0;
+}
+
+static void scrub_begin(struct scrub_entry *e, const struct discovered_disk *d);
+
+static void scrub_done(int exit_status, void *ctx)
+{
+	int i = (int)(intptr_t)ctx;
+	struct scrub_entry *e = scrub_at(i);
+	struct scrub_job *j = &g_scrub_jobs[i];
+	struct scrub_result r;
+	char devpath[PATH_MAX];
+	struct stat st;
+	enum scrub_state next;
+	int have = exit_status == 0 && pread(j->memfd, &r, sizeof(r), 0) == (ssize_t)sizeof(r);
+	int present;
+
+	close(j->memfd);
+	j->memfd = -1;
+	if (e == NULL)
+		return;
+	e->worker_live = 0;
+	snprintf(devpath, sizeof(devpath), "/dev/%s", e->device);
+	present = stat(devpath, &st) == 0 && S_ISBLK(st.st_mode);
+	if (!have) {
+		next = SCRUB_STATE_FAILED;
+		snprintf(e->reason, sizeof(e->reason),
+		         "the scrub worker ended without an answer (exit %d)", exit_status);
+	} else {
+		e->live = r.counts;
+		if (r.position >= e->start_position)
+			e->live_position = r.position;
+		next = scrub_end_state(e->state, r.rc, r.err, present);
+		if (next == SCRUB_STATE_FINISHED || next == SCRUB_STATE_PAUSED)
+			e->reason[0] = '\0';
+		else if (next == SCRUB_STATE_CANCELLED)
+			snprintf(e->reason, sizeof(e->reason), "cancelled");
+		else if (next == SCRUB_STATE_INTERRUPTED)
+			snprintf(e->reason, sizeof(e->reason),
+			         "its device left the host while it was scrubbed (%s); start it again to "
+			         "continue from where it reached",
+			         strerror(r.err));
+		else
+			snprintf(e->reason, sizeof(e->reason), "the scrub call failed: %s",
+			         strerror(r.err));
+	}
+	scrub_fold_live(e);
+	e->state = next;
+	if (next != SCRUB_STATE_PAUSED)
+		e->finished_at = (long long)time(NULL);
+	logstore_write("cixd", next == SCRUB_STATE_FAILED || next == SCRUB_STATE_INTERRUPTED ? "warn"
+	                                                                                       : "info",
+	               "scrub of %s (btrfs %s device %llu): %s at %llu bytes; %llu checksum and %llu "
+	               "read errors, %llu corrected, %llu uncorrectable%s%s (ADR-0424)",
+	               e->device, e->fs_uuid, e->devid, scrub_state_name(next), e->start_position,
+	               e->done.csum_errors, e->done.read_errors, e->done.corrected_errors,
+	               e->done.uncorrectable_errors, e->reason[0] != '\0' ? ": " : "", e->reason);
+	scrub_changed();
+	/* A pause with no switch waiting for it: the switch did not happen,
+	 * so this process continues the scrub. */
+	if (next == SCRUB_STATE_PAUSED && !g_scrub_switch_pending) {
+		const struct discovered_disk *d = scrub_device_of(e);
+
+		if (d != NULL)
+			scrub_begin(e, d);
+	}
+}
+
+/* Start a call for e on d from e->start_position. */
+static void scrub_begin(struct scrub_entry *e, const struct discovered_disk *d)
+{
+	int i = scrub_index_of(e);
+	struct scrub_job *j = &g_scrub_jobs[i];
+
+	snprintf(j->mount_path, sizeof(j->mount_path), "%s", d->mount_path);
+	j->devid = e->devid;
+	j->start = e->start_position;
+	j->readonly = e->readonly;
+	j->memfd = memfd_create("cix-scrub", MFD_CLOEXEC);
+	snprintf(e->device, sizeof(e->device), "%s", d->name);
+	if (j->memfd < 0 || helper_run_long(scrub_worker_work, j, scrub_done, (void *)(intptr_t)i,
+	                                    "a btrfs scrub") != 0) {
+		int saved = errno;
+
+		if (j->memfd >= 0)
+			close(j->memfd);
+		j->memfd = -1;
+		e->state = SCRUB_STATE_FAILED;
+		e->finished_at = (long long)time(NULL);
+		snprintf(e->reason, sizeof(e->reason), "the scrub worker could not start: %s",
+		         strerror(saved));
+		logstore_write("cixd", "error", "scrub of %s: %s (ADR-0424)", d->name, e->reason);
+		scrub_changed();
+		return;
+	}
+	e->worker_live = 1;
+	e->call_started_at = (long long)time(NULL);
+	e->state = SCRUB_STATE_RUNNING;
+	e->finished_at = 0;
+	e->reason[0] = '\0';
+	e->live_position = e->start_position;
+	memset(&e->live, 0, sizeof(e->live));
+	logstore_write("cixd", "info", "scrub of %s (btrfs %s device %llu) %s at %llu bytes, %s (ADR-0424)",
+	               d->name, e->fs_uuid, e->devid, e->start_position > 0 ? "continues" : "starts",
+	               e->start_position, e->readonly ? "read-only" : "repairing");
+	scrub_changed();
+}
+
+static int scrub_cancel_work(void *arg)
+{
+	return scrub_cancel_call((const char *)arg) == 0 ? 0 : 1;
+}
+
+static void scrub_cancel_done(int exit_status, void *ctx)
+{
+	int k = (int)(intptr_t)ctx;
+
+	g_scrub_cancel_busy[k] = 0;
+	if (exit_status != 0)
+		logstore_write("cixd", "warn",
+		               "scrub: the cancel on %s failed (exit %d); it is sent again "
+		               "(ADR-0424)",
+		               g_scrub_cancel_paths[k], exit_status);
+}
+
+/*
+ * Ask the kernel to stop every scrub on the filesystem e is on, after
+ * every running entry of it has been given intent (pausing or
+ * cancelling): one cancel stops them all (ADR-0424 decision 4). The
+ * call ends in scrub_done() for each.
+ */
+/* Send one cancel for the filesystem mounted at path, unless one is in
+ * flight for it already. */
+static void scrub_cancel_send(const char *path)
+{
+	int k;
+
+	for (k = 0; k < SCRUB_MAX; k++) {
+		if (g_scrub_cancel_busy[k] && strcmp(g_scrub_cancel_paths[k], path) == 0)
+			return; /* one already in flight stops these too */
+	}
+	for (k = 0; k < SCRUB_MAX && g_scrub_cancel_busy[k]; k++)
+		;
+	if (k == SCRUB_MAX)
+		return; /* the tick sends it again */
+	snprintf(g_scrub_cancel_paths[k], sizeof(g_scrub_cancel_paths[k]), "%s", path);
+	if (helper_run(scrub_cancel_work, g_scrub_cancel_paths[k], scrub_cancel_done,
+	               (void *)(intptr_t)k, "a btrfs scrub cancel") == 0)
+		g_scrub_cancel_busy[k] = 1;
+	else
+		logstore_write("cixd", "error",
+		               "scrub: the cancel on %s could not start: %s; it is sent again "
+		               "(ADR-0424)",
+		               path, strerror(errno));
+}
+
+static void scrub_cancel_fs(const struct scrub_entry *e, const struct discovered_disk *d,
+                            enum scrub_state intent)
+{
+	long long now = monotonic_ms();
+	int i;
+
+	for (i = 0; i < SCRUB_MAX; i++) {
+		struct scrub_entry *o = scrub_at(i);
+
+		if (o != NULL && o->worker_live && strcmp(o->fs_uuid, e->fs_uuid) == 0 &&
+		    (o->state == SCRUB_STATE_RUNNING ||
+		     (intent == SCRUB_STATE_CANCELLING && o->state == SCRUB_STATE_PAUSING))) {
+			o->state = intent;
+			g_scrub_cancel_sent_ms[i] = now;
+		}
+	}
+	scrub_cancel_send(d->mount_path);
+}
+
+/*
+ * A cancel can land before the worker has reached its scrub call: the
+ * kernel answers ENOTCONN, nothing is cancelled, and the call that then
+ * starts would run for hours under a pausing or cancelling entry. So
+ * while an entry has an intent and a worker, its cancel is sent again
+ * every SCRUB_CANCEL_RETRY_MS until the call returns (#689: the timer
+ * waits, never a helper).
+ */
+static void scrub_cancel_retry(long long now)
+{
+	int i;
+
+	for (i = 0; i < SCRUB_MAX; i++) {
+		struct scrub_entry *e = scrub_at(i);
+		const struct discovered_disk *d;
+
+		if (e == NULL || !e->worker_live ||
+		    (e->state != SCRUB_STATE_PAUSING && e->state != SCRUB_STATE_CANCELLING) ||
+		    now - g_scrub_cancel_sent_ms[i] < SCRUB_CANCEL_RETRY_MS)
+			continue;
+		g_scrub_cancel_sent_ms[i] = now;
+		d = scrub_device_of(e);
+		if (d != NULL)
+			scrub_cancel_send(d->mount_path);
+	}
+}
+
+/*
+ * A switch is waiting (ADR-0424 decision 5): pause every running scrub.
+ * Called on each pass of hostroll_switch_tick(); acts only on a scrub
+ * still running, so a scrub started during the wait is paused too.
+ */
+static void scrub_pause_for_switch(void)
+{
+	int i, changed = 0;
+
+	g_scrub_switch_pending = 1;
+	for (i = 0; i < SCRUB_MAX; i++) {
+		struct scrub_entry *e = scrub_at(i);
+		const struct discovered_disk *d;
+
+		if (e == NULL || !e->worker_live || e->state != SCRUB_STATE_RUNNING)
+			continue;
+		d = scrub_device_of(e);
+		if (d == NULL)
+			continue; /* the call ends by itself with its device */
+		logstore_write("cixd", "info", "scrub of %s pauses for the in-place switch (ADR-0424)",
+		               e->device);
+		scrub_cancel_fs(e, d, SCRUB_STATE_PAUSING);
+		changed = 1;
+	}
+	if (changed)
+		scrub_changed();
+}
+
+/* The switch ended without an exec: continue what it paused. */
+static void scrub_switch_over(void)
+{
+	int i;
+
+	if (!g_scrub_switch_pending)
+		return;
+	g_scrub_switch_pending = 0;
+	for (i = 0; i < SCRUB_MAX; i++) {
+		struct scrub_entry *e = scrub_at(i);
+		const struct discovered_disk *d;
+
+		if (e == NULL || e->state != SCRUB_STATE_PAUSED || e->worker_live)
+			continue;
+		d = scrub_device_of(e);
+		if (d != NULL)
+			scrub_begin(e, d);
+	}
+}
+
+/*
+ * At start, before the loop serves (ADR-0424 decision 5): load the state,
+ * then continue what was running, pausing or paused. A scrub found
+ * running or pausing was cut off by a reboot, so the last position
+ * written is where it continues. One that was being cancelled is
+ * cancelled.
+ */
+static void scrub_startup_load(void)
+{
+	char *buf = NULL;
+	size_t len = 0;
+
+	scrub_reset();
+	if (persist_read_file(SCRUB_STATE_PATH, &buf, &len) != 0)
+		return; /* none yet */
+	if (scrub_state_load(buf, len) != 0)
+		logstore_write("cixd", "warn",
+		               "scrub: %s could not be read; no scrub state was kept (ADR-0424)",
+		               SCRUB_STATE_PATH);
+	free(buf);
+}
+
+static void scrub_startup_resume(void)
+{
+	int i, changed = 0;
+
+	for (i = 0; i < SCRUB_MAX; i++) {
+		struct scrub_entry *e = scrub_at(i);
+		const struct discovered_disk *d;
+
+		if (e == NULL)
+			continue;
+		if (e->state == SCRUB_STATE_CANCELLING) {
+			scrub_fold_live(e);
+			e->state = SCRUB_STATE_CANCELLED;
+			e->finished_at = (long long)time(NULL);
+			snprintf(e->reason, sizeof(e->reason), "cancelled");
+			changed = 1;
+			continue;
+		}
+		if (e->state != SCRUB_STATE_RUNNING && e->state != SCRUB_STATE_PAUSING &&
+		    e->state != SCRUB_STATE_PAUSED)
+			continue;
+		if (e->state != SCRUB_STATE_PAUSED)
+			scrub_fold_live(e);
+		d = scrub_device_of(e);
+		if (d == NULL) {
+			e->state = SCRUB_STATE_INTERRUPTED;
+			e->finished_at = (long long)time(NULL);
+			snprintf(e->reason, sizeof(e->reason),
+			         "its device was not mounted when cixd started; start it again to "
+			         "continue from where it reached");
+			changed = 1;
+			continue;
+		}
+		scrub_begin(e, d);
+	}
+	if (changed)
+		scrub_changed();
+}
+
+/* Every pass: the minute's write of each running scrub's position, from
+ * the snapshot, so a reboot loses at most that much (decision 3). */
+static void scrub_tick(void)
+{
+	long long now = monotonic_ms();
+	int i, moved = 0;
+
+	/* A switch that ended without an exec, by any path: what it paused
+	 * continues here. Never while stopping: a reboot's next boot does. */
+	if (g_scrub_switch_pending && g_hostroll.step != HOSTROLL_SWITCH && !g_stop)
+		scrub_switch_over();
+	scrub_cancel_retry(now);
+	if (scrub_workers_live() == 0 || now - g_scrub_last_persist_ms < SCRUB_PERSIST_SECONDS * 1000LL)
+		return;
+	for (i = 0; i < SCRUB_MAX; i++) {
+		struct scrub_entry *e = scrub_at(i);
+		const struct discovered_disk *d;
+
+		if (e == NULL || !e->worker_live)
+			continue;
+		d = scrub_device_of(e);
+		if (d == NULL || !scrub_snapshot_is_current(e, d))
+			continue;
+		e->live_position = d->scrub_position;
+		e->live = d->scrub_counts;
+		moved = 1;
+	}
+	if (moved)
+		scrub_persist();
+	else
+		g_scrub_last_persist_ms = monotonic_ms();
+}
+
+/*
+ * ADR-0424 decision 7: a scrub holds its mount, so what would remove it
+ * waits for the scrub to end or be cancelled. Answers the 409 and
+ * returns 1 when it refuses.
+ */
+static int scrub_refuses(int fd, const char *name)
+{
+	static struct discovered_disk disks[DISK_ENUM_MAX];
+	int n = disk_enumerate(disks, DISK_ENUM_MAX, CONTAINERS_DIR), i;
+	char msg[256];
+
+	for (i = 0; i < n; i++) {
+		const struct scrub_entry *e;
+
+		if (strcmp(disks[i].name, name) != 0)
+			continue;
+		e = scrub_of_device(&disks[i]);
+		if (e == NULL || !e->worker_live)
+			return 0;
+		snprintf(msg, sizeof(msg),
+		         "%s is being scrubbed -- POST /v1/storage/%s/scrub/cancel first (ADR-0424)", name,
+		         name);
+		respond_error(fd, 409, "Conflict", msg);
+		return 1;
+	}
+	return 0;
+}
+
+static void respond_scrub(int fd, int status, const char *reason,
+                          const struct discovered_disk *d)
+{
+	struct json_writer w;
+
+	jw_init(&w);
+	scrub_write_json(&w, d);
+	respond_json(fd, status, reason, &w);
+	jw_free(&w);
+}
+
+/* The device a scrub request names, checked; NULL after answering. */
+static const struct discovered_disk *scrub_request_device(int fd, const char *name)
+{
+	static struct discovered_disk disks[DISK_ENUM_MAX];
+	int n = disk_enumerate(disks, DISK_ENUM_MAX, CONTAINERS_DIR), i;
+
+	for (i = 0; i < n; i++) {
+		if (strcmp(disks[i].name, name) != 0)
+			continue;
+		if (!disks[i].identity_known) {
+			respond_error_hdrs(fd, 409, "Conflict", "Retry-After: 2\r\n",
+			                   "the device's filesystem is not known yet -- try again shortly "
+			                   "(ADR-0377)",
+			                   0);
+			return NULL;
+		}
+		if (!disks[i].mounted || strcmp(disks[i].fs_type, "btrfs") != 0 ||
+		    disks[i].btrfs_devid == 0) {
+			respond_error(fd, 409, "Conflict",
+			              "only a mounted btrfs filesystem can be scrubbed (ADR-0424)");
+			return NULL;
+		}
+		return &disks[i];
+	}
+	respond_error(fd, 404, "Not Found", "no such storage device");
+	return NULL;
+}
+
+static void op_startStorageScrub(const struct api_ctx *ctx)
+{
+	const struct discovered_disk *d = scrub_request_device(ctx->fd, ctx->p[0]);
+	struct json_value *root = NULL;
+	const struct json_value *jro = NULL;
+	struct scrub_entry *e;
+	const char *adopted;
+	enum scrub_mode mode;
+	int continuing;
+	char msg[384];
+
+	if (d == NULL)
+		return;
+	if (ctx->req->body_len > 0) {
+		root = json_parse(ctx->req->body, ctx->req->body_len);
+		if (root == NULL || root->type != JSON_OBJECT) {
+			json_free(root);
+			respond_error(ctx->fd, 400, "Bad Request", "the body must be a JSON object");
+			return;
+		}
+		jro = json_object_get(root, "readonly");
+		if (jro != NULL && jro->type != JSON_BOOL) {
+			json_free(root);
+			respond_error(ctx->fd, 400, "Bad Request", "readonly must be a boolean");
+			return;
+		}
+	}
+	e = scrub_of_device(d);
+	if (e != NULL && (e->worker_live || scrub_state_in_call(e->state))) {
+		json_free(root);
+		respond_error(ctx->fd, 409, "Conflict", "this device is already being scrubbed");
+		return;
+	}
+	adopted = scrub_adopted_volume(d->fs_uuid);
+	/* A paused or interrupted scrub continues in its own mode unless the
+	 * request names one: "continue" never turns a read-only scrub into a
+	 * repairing one. */
+	continuing = e != NULL && (e->state == SCRUB_STATE_PAUSED || e->state == SCRUB_STATE_INTERRUPTED);
+	if (jro != NULL)
+		mode = scrub_mode_verdict(1, jro->u.boolean, adopted != NULL);
+	else if (continuing)
+		mode = scrub_mode_verdict(1, e->readonly, adopted != NULL);
+	else
+		mode = scrub_mode_verdict(0, 0, adopted != NULL);
+	json_free(root);
+	if (mode == SCRUB_MODE_REFUSE) {
+		snprintf(msg, sizeof(msg),
+		         "this filesystem holds the adopted volume %s, which Cix never changes, so it "
+		         "is scrubbed read-only only (ADR-0390, ADR-0424)",
+		         adopted);
+		respond_error(ctx->fd, 409, "Conflict", msg);
+		return;
+	}
+	e = scrub_claim(d->fs_uuid, d->btrfs_devid);
+	if (e == NULL) {
+		respond_error(ctx->fd, 409, "Conflict",
+		              "every scrub slot holds a scrub that is running or paused");
+		return;
+	}
+	/* A paused or interrupted scrub continues from where it reached;
+	 * any other starts over (ADR-0424 decision 1). */
+	if (!continuing) {
+		e->start_position = 0;
+		e->live_position = 0;
+		memset(&e->done, 0, sizeof(e->done));
+		memset(&e->live, 0, sizeof(e->live));
+		e->started_at = (long long)time(NULL);
+	}
+	if (e->started_at == 0)
+		e->started_at = (long long)time(NULL);
+	e->readonly = mode == SCRUB_MODE_READONLY;
+	scrub_begin(e, d);
+	respond_scrub(ctx->fd, e->state == SCRUB_STATE_RUNNING ? 202 : 500,
+	              e->state == SCRUB_STATE_RUNNING ? "Accepted" : "Internal Server Error", d);
+}
+
+static void op_cancelStorageScrub(const struct api_ctx *ctx)
+{
+	const struct discovered_disk *d = scrub_request_device(ctx->fd, ctx->p[0]);
+	struct scrub_entry *e;
+
+	if (d == NULL)
+		return;
+	e = scrub_of_device(d);
+	if (e != NULL && e->state == SCRUB_STATE_PAUSED && !e->worker_live) {
+		e->state = SCRUB_STATE_CANCELLED;
+		e->finished_at = (long long)time(NULL);
+		snprintf(e->reason, sizeof(e->reason), "cancelled");
+		scrub_changed();
+		respond_scrub(ctx->fd, 200, "OK", d);
+		return;
+	}
+	if (e == NULL || !e->worker_live || !scrub_state_in_call(e->state)) {
+		respond_error(ctx->fd, 409, "Conflict", "this device is not being scrubbed");
+		return;
+	}
+	/* Already cancelling: scrub_cancel_retry() is sending it, so asking
+	 * again is the same answer, never a refusal. */
+	if (e->state != SCRUB_STATE_CANCELLING) {
+		scrub_cancel_fs(e, d, SCRUB_STATE_CANCELLING);
+		scrub_changed();
+	}
+	respond_scrub(ctx->fd, 202, "Accepted", d);
+}
+
 /* ---------- ADR-0381 release 1b: which firmware each device lacks ----------
  *
  * One helper child reads every device's driver modules and their
@@ -44440,6 +45101,15 @@ static int handover_quiescent_why(char *why, size_t why_size)
 	    g_iso_publish_state == ISO_PUB_RUNNING ||
 	    g_artifact_export_state == ARTIFACT_EXPORT_BUILDING || g_kernel_releases_fetching)
 		return 0;
+	/* ADR-0424: a scrub worker runs cixd's binary, so it ends before the
+	 * exec. hostroll_switch_tick() has asked each to pause; this holds
+	 * the seconds until their calls return. */
+	if (scrub_workers_live() != 0) {
+		if (why != NULL && why_size > 0)
+			snprintf(why, why_size, "%d btrfs scrub(s) still pausing (ADR-0424)",
+			         scrub_workers_live());
+		return 0;
+	}
 	n = registry_list_names(names, REGISTRY_MAX_CONTAINERS);
 	for (i = 0; i < n; i++) {
 		const struct registry_entry *e = registry_find(names[i]);
@@ -46631,9 +47301,14 @@ static int cixd_main(int argc, char **argv)
 	 * against. About half a second, once. Then the rolling check. */
 	/* ADR-0377: the disk snapshot first, so the baseline reads what every
 	 * later read will. */
+	/* ADR-0424: the scrub state is part of the storage read, so it is
+	 * loaded before the baseline reads it, and continued after. */
+	scrub_startup_load();
+	disk_set_scrub_writer(scrub_write_json);
 	disksnap_build_now();
 	events_baseline();
 	start_events_check_timer();
+	scrub_startup_resume();
 
 	while (!g_stop) {
 		struct cix_epoll_event events[MAX_EVENTS];
@@ -46852,6 +47527,7 @@ static int cixd_main(int argc, char **argv)
 		hostroll_switch_tick();
 		handover_old_slot_tick();
 		disksnap_tick(); /* ADR-0377 */
+		scrub_tick();    /* ADR-0424 */
 		fwscan_tick();   /* ADR-0381 */
 		modeswitch_tick(); /* ADR-0398: a switch past its deadline has failed */
 		reprobe_tick();  /* ADR-0381 release 3 */

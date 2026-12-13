@@ -782,6 +782,42 @@ static const char *const g_cachewalk_calls[] = {
 	NULL,
 };
 
+/*
+ * A FOURTEENTH COUNTED SET (ADR-0424): a btrfs scrub. BTRFS_IOC_SCRUB
+ * blocks until the whole device is read, which is hours, and the cancel
+ * waits for the kernel to stop every scrub on the filesystem (measured
+ * in kernel 7.3.5's source by probe-scrubsrc@1-1). The scrub call runs
+ * only in scrub_worker_work(), a long-lived child (helper_run_long()),
+ * the cancel only in scrub_cancel_work(), a helper child, and the
+ * progress read only in the disk snapshot's probe.
+ */
+static const struct call_budget g_scrub_budgets[] = {
+	{ "scrub.c", "ioctl(fd, CIX_BTRFS_IOC_SCRUB, ", 1,
+	  "the one scrub call, in scrub_call(), which only scrub_worker_work() calls" },
+	{ "scrub.c", "CIX_BTRFS_IOC_SCRUB_CANCEL", 2,
+	  "scrub_call()'s cancel of a scrub no cixd process knows of, and scrub_cancel_call()" },
+	{ "disk.c", "CIX_BTRFS_IOC_SCRUB_CANCEL", 1, "its _Static_assert" },
+	{ "disk.c", "CIX_BTRFS_IOC_SCRUB_PROGRESS", 2,
+	  "its _Static_assert, and the one ioctl in fill_btrfs_errors(), the snapshot's probe" },
+	{ "scrub.c", "scrub_call(", 1, "the definition, not a call" },
+	{ "main.c", "scrub_call(", 1, "scrub_worker_work(), which runs only in the scrub worker" },
+	{ "scrub.c", "scrub_cancel_call(", 1, "the definition, not a call" },
+	{ "main.c", "scrub_cancel_call(", 1,
+	  "scrub_cancel_work(), which runs only in a helper child" },
+	{ "main.c", "helper_run_long(", 2,
+	  "the definition, and scrub_begin(): the scrub worker is the one long-lived child" },
+};
+
+static const char *const g_scrub_calls[] = {
+	"ioctl(fd, CIX_BTRFS_IOC_SCRUB, ",
+	"CIX_BTRFS_IOC_SCRUB_CANCEL",
+	"CIX_BTRFS_IOC_SCRUB_PROGRESS",
+	"scrub_call(",
+	"scrub_cancel_call(",
+	"helper_run_long(",
+	NULL,
+};
+
 struct call_set {
 	const char *what;
 	const struct call_budget *budgets;
@@ -865,6 +901,12 @@ static const struct call_set g_call_sets[] = {
 	  "the last walk (pkg_cache_write_json_status(), cache_view_has()), ask for a new one with "
 	  "pkg_announce_cache(), and ask whether one version is cached with "
 	  "pkg_artifact_cache_has(), which is one stat (ADR-0377)." },
+	{ "btrfs scrub", g_scrub_budgets, (int)(sizeof(g_scrub_budgets) / sizeof(g_scrub_budgets[0])),
+	  g_scrub_calls,
+	  "A btrfs scrub call blocks for as long as the device takes to read, and a cancel until "
+	  "the kernel has stopped every scrub on the filesystem, and cixd has one event loop. "
+	  "Start a scrub through scrub_begin(), which makes the call in the scrub worker, and "
+	  "cancel through scrub_cancel_fs(), which runs it in a helper child (ADR-0424)." },
 };
 
 #define CALL_SET_COUNT ((int)(sizeof(g_call_sets) / sizeof(g_call_sets[0])))

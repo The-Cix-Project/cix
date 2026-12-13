@@ -120,6 +120,26 @@ int main(void)
 	check(disksnap_install(res, 2, &at_fork) == 1, "a moved counter is a change, so it is announced");
 	check(disksnap_install(res, 2, &at_fork) == 0, "the same counters again change nothing");
 
+	/* ADR-0424: a running scrub's progress travels with the counters. */
+	res[0].btrfs_devid = 3;
+	res[0].scrub_live = 1;
+	res[0].scrub_position = 4096;
+	res[0].scrub_counts.csum_errors = 2;
+	disksnap_counters_capture(&at_fork);
+	check(disksnap_install(res, 2, &at_fork) == 1, "a scrub starting is a change");
+	e = live("sda", 1000, 1);
+	disksnap_fill(&e);
+	check(e.btrfs_devid == 3 && e.scrub_live && e.scrub_position == 4096 &&
+	          e.scrub_counts.csum_errors == 2,
+	      "a fill copies the device id and the running scrub's progress");
+	res[0].scrub_position = 8192;
+	disksnap_counters_capture(&at_fork);
+	check(disksnap_install(res, 2, &at_fork) == 1, "a scrub's moved position is a change");
+	e = live("sda", 1000, 0);
+	e.scrub_live = 1;
+	disksnap_fill(&e);
+	check(!e.scrub_live && e.btrfs_devid == 0, "a device no longer mounted has no scrub progress");
+
 	/* A different device under the same name. */
 	e = live("sda1", 999, 0);
 	disksnap_fill(&e);

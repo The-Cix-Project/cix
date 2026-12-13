@@ -32,6 +32,15 @@ _Static_assert(CIX_BTRFS_IOC_DEV_INFO == _IOWR(0x94, 30, struct cix_btrfs_ioctl_
 _Static_assert(CIX_BTRFS_IOC_GET_DEV_STATS ==
                    _IOWR(0x94, 52, struct cix_btrfs_ioctl_get_dev_stats),
                "BTRFS_IOC_GET_DEV_STATS number");
+/* ADR-0424 */
+_Static_assert(sizeof(struct cix_btrfs_scrub_progress) == 120, "btrfs scrub_progress size");
+_Static_assert(sizeof(struct cix_btrfs_ioctl_scrub_args) == 1024, "btrfs scrub_args size");
+_Static_assert(CIX_BTRFS_IOC_SCRUB == _IOWR(0x94, 27, struct cix_btrfs_ioctl_scrub_args),
+               "BTRFS_IOC_SCRUB number");
+_Static_assert(CIX_BTRFS_IOC_SCRUB_CANCEL == _IO(0x94, 28), "BTRFS_IOC_SCRUB_CANCEL number");
+_Static_assert(CIX_BTRFS_IOC_SCRUB_PROGRESS ==
+                   _IOWR(0x94, 29, struct cix_btrfs_ioctl_scrub_args),
+               "BTRFS_IOC_SCRUB_PROGRESS number");
 
 #define SYS_BLOCK_DIR "/sys/class/block"
 
@@ -189,6 +198,19 @@ static int fill_capacity(struct discovered_disk *e)
 	return 0;
 }
 
+void disk_scrub_counts_from(struct disk_scrub_counts *out, const struct cix_btrfs_scrub_progress *p)
+{
+	out->data_bytes = p->data_bytes_scrubbed;
+	out->tree_bytes = p->tree_bytes_scrubbed;
+	out->read_errors = p->read_errors;
+	out->csum_errors = p->csum_errors;
+	out->verify_errors = p->verify_errors;
+	out->super_errors = p->super_errors;
+	out->uncorrectable_errors = p->uncorrectable_errors;
+	out->corrected_errors = p->corrected_errors;
+	out->unverified_errors = p->unverified_errors;
+}
+
 /*
  * #797: this device's btrfs error counters, for a mounted btrfs device
  * only, in the probe (ADR-0377: called only from disk_enumerate_probe(),
@@ -237,6 +259,21 @@ static int fill_btrfs_errors(struct discovered_disk *e)
 		for (k = 0; k < CIX_BTRFS_DEV_STAT_VALUES_MAX; k++)
 			e->btrfs_errors[k] = ds.values[k];
 		rc = 0;
+		/* ADR-0424: the device id a scrub names, and a running scrub's
+		 * progress. ENOTCONN is "none running"; any other failure is the
+		 * same, since the next probe looks again. */
+		e->btrfs_devid = id;
+		{
+			static struct cix_btrfs_ioctl_scrub_args sa;
+
+			memset(&sa, 0, sizeof(sa));
+			sa.devid = id;
+			if (ioctl(fd, CIX_BTRFS_IOC_SCRUB_PROGRESS, &sa) == 0) {
+				e->scrub_live = 1;
+				e->scrub_position = sa.progress.last_physical;
+				disk_scrub_counts_from(&e->scrub_counts, &sa.progress);
+			}
+		}
 	}
 out:
 	close(fd);
@@ -486,6 +523,14 @@ static disk_identity_fn g_identity_source;
 void disk_set_identity_source(disk_identity_fn fn)
 {
 	g_identity_source = fn;
+}
+
+/* ADR-0424: cixd's scrub state, once registered. */
+static disk_scrub_writer_fn g_scrub_writer;
+
+void disk_set_scrub_writer(disk_scrub_writer_fn fn)
+{
+	g_scrub_writer = fn;
 }
 
 static void fill_common(struct discovered_disk *e, const char *d_name, const char *size_str,
@@ -890,6 +935,12 @@ void disk_write_json_one(const struct discovered_disk *d, struct json_writer *w)
 		jw_int(w, (long long)d->btrfs_errors[CIX_BTRFS_DEV_STAT_GENERATION_ERRS]);
 		jw_obj_close(w);
 	}
+	/* ADR-0424: this device's scrub, or null. */
+	jw_key(w, "scrub");
+	if (g_scrub_writer != NULL)
+		g_scrub_writer(w, d);
+	else
+		jw_null(w);
 	jw_key(w, "is_partition");
 	jw_bool(w, d->is_partition);
 	jw_key(w, "parent_disk");

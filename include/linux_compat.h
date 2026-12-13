@@ -102,6 +102,11 @@ static inline int cix_mount_setattr(int dfd, const char *path, unsigned int flag
 #ifndef SYS_pidfd_open
 #define SYS_pidfd_open 434
 #endif
+/* close_range(2), Linux 5.9; the number is the same on every
+ * architecture that has it (asm-generic). ADR-0424's scrub worker. */
+#ifndef SYS_close_range
+#define SYS_close_range 436
+#endif
 
 #ifndef SYS_bpf
 #define SYS_bpf 321
@@ -470,6 +475,49 @@ struct cix_btrfs_ioctl_get_dev_stats {
 #define CIX_BTRFS_IOC_DEV_INFO 0xd000941e
 /* _IOWR(0x94, 52, struct cix_btrfs_ioctl_get_dev_stats) -- sizeof() 1032 */
 #define CIX_BTRFS_IOC_GET_DEV_STATS 0xc4089434
+
+/*
+ * ADR-0424: a btrfs device's scrub. The layouts are 7.3.5's
+ * include/uapi/linux/btrfs.h (probe-scrubsrc@1-1); scrub.c asserts the
+ * sizes and numbers. Every call's counts start at zero, and
+ * last_physical is where the call reached, which a later call takes as
+ * its start to continue.
+ */
+struct cix_btrfs_scrub_progress {
+	uint64_t data_extents_scrubbed;
+	uint64_t tree_extents_scrubbed;
+	uint64_t data_bytes_scrubbed;
+	uint64_t tree_bytes_scrubbed;
+	uint64_t read_errors;
+	uint64_t csum_errors;
+	uint64_t verify_errors;
+	uint64_t no_csum;
+	uint64_t csum_discards;
+	uint64_t super_errors;
+	uint64_t malloc_errors;
+	uint64_t uncorrectable_errors;
+	uint64_t corrected_errors;
+	uint64_t last_physical;
+	uint64_t unverified_errors;
+};
+
+#define CIX_BTRFS_SCRUB_READONLY 1
+
+struct cix_btrfs_ioctl_scrub_args {
+	uint64_t devid;
+	uint64_t start;
+	uint64_t end;
+	uint64_t flags;
+	struct cix_btrfs_scrub_progress progress;
+	uint64_t unused[(1024 - 32 - sizeof(struct cix_btrfs_scrub_progress)) / 8];
+};
+
+/* _IOWR(0x94, 27, struct cix_btrfs_ioctl_scrub_args) -- sizeof() 1024 */
+#define CIX_BTRFS_IOC_SCRUB 0xc400941b
+/* _IO(0x94, 28): cancels every scrub on the filesystem */
+#define CIX_BTRFS_IOC_SCRUB_CANCEL 0x941c
+/* _IOWR(0x94, 29, struct cix_btrfs_ioctl_scrub_args) -- sizeof() 1024 */
+#define CIX_BTRFS_IOC_SCRUB_PROGRESS 0xc400941d
 
 /*
  * Reading a qgroup back (issue #369). Setting one needs a single

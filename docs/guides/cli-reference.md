@@ -264,6 +264,8 @@ See [`storage.md`](storage.md) for how disks, roles and filesystems fit together
 | `storage partition rm DISK_NAME PARTITION_NAME` | Remove one partition; refused (409) while it has a role |
 | `storage format NAME [--fs-type=ext4\|btrfs]` | Destructive: `mkfs` and mount a role-assigned, non-OS disk (btrfs by default). Refused (409) against an active placement |
 | `storage format status NAME` | State, mount path and error of the most recent format |
+| `storage scrub NAME [--readonly=true\|false]` | A btrfs scrub of the device in the background (ADR-0424): every block read and checked, repaired from a good copy unless read-only. A filesystem holding an adopted volume is scrubbed read-only only. A paused or interrupted scrub continues; progress is on `storage ls` |
+| `storage scrub cancel NAME` | Stops the scrub, and every other on the same filesystem |
 | `storage unmount NAME` | `umount2(2)` a mounted non-OS disk (#34); data untouched. Refused (409) if it is an active placement or holds a volume |
 | `storage role create --disk=NAME --role=volume-storage\|backup\|rebuildable-storage\|log-storage\|swap` | Assign a role to a disk or partition (never the OS disk) |
 | `storage role ls` / `storage role rm NAME` | List roles (with whether each disk is present) / remove one; refused (409) while the disk is an active placement |

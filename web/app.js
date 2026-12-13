@@ -7785,6 +7785,39 @@ function diskBtrfsErrorsText(d) {
 }
 
 /*
+ * ADR-0424: a device's scrub in one sentence -- its state, how far it
+ * has read, and the errors found, as GET /v1/storage reports them (the
+ * running call's part up to 30 s old).
+ */
+const SCRUB_STATE_TEXT = {
+	running: "running",
+	pausing: "pausing for an in-place switch",
+	paused: "paused for an in-place switch; the next cixd continues it",
+	cancelling: "cancelling",
+	finished: "finished",
+	cancelled: "cancelled",
+	interrupted: "interrupted",
+	failed: "failed",
+};
+const SCRUB_ERROR_NAMES = ["csum", "read", "verify", "super", "uncorrectable"];
+
+function diskScrubText(sc) {
+	const gib = (b) => (b / (1024 * 1024 * 1024)).toFixed(1) + " GiB";
+	const parts = [(SCRUB_STATE_TEXT[sc.state] || sc.state) + (sc.readonly ? ", read-only" : "")];
+	const bad = SCRUB_ERROR_NAMES.filter((k) => sc[k + "_errors"] > 0);
+
+	parts.push(gib(sc.data_bytes_scrubbed + sc.tree_bytes_scrubbed) + " read, at " + gib(sc.position_bytes));
+	parts.push(bad.length === 0 ? "no errors" : bad.map((k) => k + " " + sc[k + "_errors"]).join(", "));
+	if (sc.corrected_errors > 0)
+		parts.push(sc.corrected_errors + " corrected");
+	if (sc.finished_at)
+		parts.push("ended " + new Date(sc.finished_at * 1000).toLocaleString());
+	if (sc.reason)
+		parts.push(sc.reason);
+	return parts.join(" — ");
+}
+
+/*
  * The rows' payload minus the fields that move by themselves, so the
  * signature answers "has anything STRUCTURAL changed" -- a disk added
  * or removed, a role assigned, a filesystem appearing, a mount.
@@ -8006,6 +8039,7 @@ function diskRow(d) {
 		removeRoleBtn.type = "button";
 		removeRoleBtn.className = "button-small";
 		removeRoleBtn.textContent = "Remove role";
+		diskScrubHolds(removeRoleBtn, diskActionEligibility(d));
 		gateAction(removeRoleBtn, "deleteStorageRole");
 		removeRoleBtn.addEventListener("click", () => removeDiskRole(d.name));
 		actionCell.appendChild(removeRoleBtn);
@@ -8016,6 +8050,7 @@ function diskRow(d) {
 		formatBtn.type = "button";
 		formatBtn.className = "button-danger button-small";
 		formatBtn.textContent = "Format…";
+		diskScrubHolds(formatBtn, diskActionEligibility(d));
 		gateAction(formatBtn, "formatStorage");
 		formatBtn.addEventListener("click", () => formatDisk(d.name, fsSelect.value));
 
@@ -8101,6 +8136,8 @@ function renderDiskDetail(name) {
 		if (errors !== null)
 			fields.appendChild(fieldBlock("Btrfs errors", errors));
 	}
+	if (d.scrub)
+		fields.appendChild(fieldBlock("Scrub", diskScrubText(d.scrub)));
 	{
 		/* Which volumes live on this device -- the same derivation the
 		 * tree uses, shown here so the page answers it too. */
@@ -8216,6 +8253,9 @@ function diskActionEligibility(d) {
 		grow: false,
 		del: false,
 		delDisabled: false,
+		scrub: false,
+		scrubCancel: false,
+		scrubbing: false,
 	};
 
 	if (!d)
@@ -8267,6 +8307,18 @@ function diskActionEligibility(d) {
 	 */
 	e.del = !!d.is_partition;
 	e.delDisabled = !!d.mounted;
+	/*
+	 * ADR-0424: a mounted btrfs device can be scrubbed, and a scrub in
+	 * flight or paused can be cancelled. While one runs, the daemon
+	 * refuses what would take its mount away, so those are offered
+	 * disabled with the reason, never hidden.
+	 */
+	const sc = d.scrub;
+	const live = !!sc && ["running", "pausing", "cancelling"].includes(sc.state);
+
+	e.scrubbing = live;
+	e.scrub = !!d.mounted && d.fs_type === "btrfs" && !live;
+	e.scrubCancel = !!sc && (sc.state === "running" || sc.state === "pausing" || sc.state === "paused");
 	return e;
 }
 
@@ -8337,6 +8389,7 @@ function renderDiskRoleTab(d, role) {
 
 		removeBtn.type = "button";
 		removeBtn.textContent = "Remove role";
+		diskScrubHolds(removeBtn, e);
 		gateAction(removeBtn, "deleteStorageRole");
 		removeBtn.addEventListener("click", () => removeDiskRole(d.name));
 		actions.appendChild(removeBtn);
@@ -8348,6 +8401,7 @@ function renderDiskRoleTab(d, role) {
 		formatBtn.type = "button";
 		formatBtn.className = "button-danger";
 		formatBtn.textContent = "Format…";
+		diskScrubHolds(formatBtn, e);
 		gateAction(formatBtn, "formatStorage");
 		formatBtn.addEventListener("click", () => formatDisk(d.name, fsSelect.value));
 		actions.appendChild(fsSelect);
@@ -8358,9 +8412,28 @@ function renderDiskRoleTab(d, role) {
 
 		unmountBtn.type = "button";
 		unmountBtn.textContent = "Unmount";
+		diskScrubHolds(unmountBtn, e);
 		gateAction(unmountBtn, "unmountStorage");
 		unmountBtn.addEventListener("click", () => unmountDisk(d.name));
 		actions.appendChild(unmountBtn);
+	}
+	if (e.scrub) {
+		const scrubBtn = document.createElement("button");
+
+		scrubBtn.type = "button";
+		scrubBtn.textContent = diskScrubStartLabel(d);
+		gateAction(scrubBtn, "startStorageScrub");
+		scrubBtn.addEventListener("click", () => scrubDisk(d.name));
+		actions.appendChild(scrubBtn);
+	}
+	if (e.scrubCancel) {
+		const cancelBtn = document.createElement("button");
+
+		cancelBtn.type = "button";
+		cancelBtn.textContent = "Cancel scrub";
+		gateAction(cancelBtn, "cancelStorageScrub");
+		cancelBtn.addEventListener("click", () => cancelDiskScrub(d.name));
+		actions.appendChild(cancelBtn);
 	}
 	if (e.grow) {
 		const growBtn = document.createElement("button");
@@ -8739,6 +8812,45 @@ async function deletePartition(diskName, partitionName) {
 		renderTree();
 	} catch (e) {
 		showStatus("Failed to delete partition: " + e.message, true);
+	}
+}
+
+/* ADR-0424: what a running scrub refuses, disabled with the reason. */
+function diskScrubHolds(btn, e) {
+	if (e.scrubbing) {
+		btn.disabled = true;
+		btn.title = "This device is being scrubbed. Cancel the scrub first.";
+	}
+}
+
+/* A paused or interrupted scrub continues; any other starts over. */
+function diskScrubStartLabel(d) {
+	const sc = d.scrub;
+
+	return sc && (sc.state === "paused" || sc.state === "interrupted") ? "Continue scrub" : "Scrub";
+}
+
+async function scrubDisk(name) {
+	try {
+		await apiRequest("POST", CIX_API.startStorageScrub(name), {});
+		clearStatus();
+		await refreshDisks();
+		if (currentDiskDetailName !== null)
+			renderDiskDetail(currentDiskDetailName);
+	} catch (e) {
+		showStatus("Failed to start the scrub: " + e.message, true);
+	}
+}
+
+async function cancelDiskScrub(name) {
+	try {
+		await apiRequest("POST", CIX_API.cancelStorageScrub(name));
+		clearStatus();
+		await refreshDisks();
+		if (currentDiskDetailName !== null)
+			renderDiskDetail(currentDiskDetailName);
+	} catch (e) {
+		showStatus("Failed to cancel the scrub: " + e.message, true);
 	}
 }
 
@@ -16138,14 +16250,24 @@ function contextMenuItemsFor(category, name) {
 			             action: () => { location.hash = "storage/" + encodeURIComponent(name); } });
 		if (e.assignRole)
 			items.push({ label: "Assign a role\u2026", danger: false, op: "createStorageRole", action: () => openAssignRole(name) });
+		const held = e.scrubbing ? "This device is being scrubbed. Cancel the scrub first." : "";
+
 		if (e.removeRole)
-			items.push({ label: "Remove role", danger: false, op: "deleteStorageRole", action: () => removeDiskRole(name) });
+			items.push({ label: "Remove role", danger: false, op: "deleteStorageRole", disabled: e.scrubbing,
+			             title: held, action: () => removeDiskRole(name) });
 		if (e.format) {
-			items.push({ label: "Format as btrfs", danger: true, op: "formatStorage", action: () => formatDisk(name, "btrfs") });
-			items.push({ label: "Format as ext4", danger: true, op: "formatStorage", action: () => formatDisk(name, "ext4") });
+			items.push({ label: "Format as btrfs", danger: true, op: "formatStorage", disabled: e.scrubbing,
+			             title: held, action: () => formatDisk(name, "btrfs") });
+			items.push({ label: "Format as ext4", danger: true, op: "formatStorage", disabled: e.scrubbing,
+			             title: held, action: () => formatDisk(name, "ext4") });
 		}
 		if (e.unmount)
-			items.push({ label: "Unmount", danger: false, op: "unmountStorage", action: () => unmountDisk(name) });
+			items.push({ label: "Unmount", danger: false, op: "unmountStorage", disabled: e.scrubbing,
+			             title: held, action: () => unmountDisk(name) });
+		if (e.scrub)
+			items.push({ label: diskScrubStartLabel(d), danger: false, op: "startStorageScrub", action: () => scrubDisk(name) });
+		if (e.scrubCancel)
+			items.push({ label: "Cancel scrub", danger: false, op: "cancelStorageScrub", action: () => cancelDiskScrub(name) });
 		if (e.grow)
 			items.push({ label: "Grow\u2026", danger: false, op: "resizeStoragePartition", action: () => growPartition(d) });
 		if (e.del)

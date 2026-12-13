@@ -6,13 +6,23 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A btrfs device can be scrubbed, and a scrub pauses for an in-place switch (#797, ADR-0424, 0.3.0-3)
+
+- **`POST /v1/storage/{name}/scrub`** starts a scrub of a mounted btrfs device in the background (202), or continues a paused or interrupted one from where it reached; an optional `readonly` repairs nothing. **`POST /v1/storage/{name}/scrub/cancel`** stops it, and every other scrub on the same filesystem, since the kernel cancels them together. Both need `storage:write` and are MCP tools.
+- **`scrub`** on every `GET /v1/storage` record (`StorageScrub`, or null): state, position, and the totals of every call, the running one included as the disk snapshot last read it. The snapshot's probe reads the progress (`BTRFS_IOC_SCRUB_PROGRESS`) with the error counters, so cixd makes no scrub ioctl on its loop.
+- **A scrub is a long-lived worker, never a helper** (`helper_run_long()`): it makes the one blocking `BTRFS_IOC_SCRUB` call and hands its result back in a memfd. cixd is the only writer of `STATE_DIR/scrub.json`, kept by filesystem UUID and device id, and writes the position once a minute while a scrub runs.
+- **An in-place switch pauses every running scrub** (the owner's choice: pause and resume) and holds its exec until the workers have returned, which takes seconds. The next cixd continues each scrub. A switch that does not happen continues them in the same cixd, and a reboot continues them from the last position written.
+- **An adopted volume's filesystem is scrubbed read-only only** (ADR-0390); a repair there is a 409. **While a device is scrubbed**, unmounting it, formatting it and removing its role answer 409.
+- **cixctl** `storage scrub NAME [--readonly=true|false]` and `storage scrub cancel NAME`, and a `scrub:` line in `storage ls`. **The dashboard** shows a Scrub row on the disk's page, offers Scrub (or Continue scrub) and Cancel scrub there and in the tree's menu, and disables Unmount, Format and Remove role with the reason while a scrub runs. `diskActionEligibility()` decides all of them.
+- **Gates:** `test_scrub` (new, in SELFTESTS) covers the mode and end-state decisions, the fold, the state file's round trip and the record; `test_blocking_waits` budgets every scrub ioctl and call site; `test_disksnap` covers the progress fields.
+
 ### A btrfs device's error counters are on its storage record (#797, 0.3.0-2)
 
 - **`btrfs_errors`** on every `GET /v1/storage` record: `write`, `read`, `flush`, `corruption` and `generation`, the counters the kernel keeps for the device in its btrfs filesystem (`BTRFS_IOC_GET_DEV_STATS`, flags 0, so reading never resets them). `null` when the device is not a mounted btrfs filesystem or the counters could not be read. A new required field, so a client that validates the record strictly sees one more key.
 - **Read only in the disk snapshot's helper child** (ADR-0377), by the same probe as `used_bytes`, so at most 30 s old. The device is matched to its btrfs device id by device number, never by name. A counter that moves changes the snapshot, so the storage read is announced. `test_blocking_waits` counts the read's call sites, and `disk.c` asserts the three ioctl structs' sizes and numbers.
 - **cixctl** `storage ls` prints a `btrfs errors:` line under a device that has counters; the dashboard's disk page shows a "Btrfs errors" row. The storage guide says what the counts mean and that zeros cover only data read since the last reset.
 - **The FAIL teardown's log line** said `stopped after its interface left` for a container failed because the disk under its volume left too (#745). It now reads `stopped: something it depends on left the host (…)`. The error line logged when the daemon decided still names the cause.
-- Scrub is the second half of #797, in a later release.
+- Scrub is the second half of #797, in 0.3.0-3 (ADR-0424).
 
 ### The version is 0.3.0, the release restarts, and Cix is beta (ADR-0423, 0.3.0-1)
 

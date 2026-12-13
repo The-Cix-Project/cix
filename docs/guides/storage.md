@@ -375,6 +375,39 @@ disk across mounts, and reading them never resets them. A non-zero
 checksum or was stale. Zeros only cover what has been read since the
 last reset.
 
+### Checking every block: a scrub
+
+The counters only cover what has been read. To check everything a btrfs
+disk holds, scrub it:
+
+```
+cixctl storage scrub sda
+cixctl storage ls          # the scrub: line shows its state, position and errors
+cixctl storage scrub cancel sda
+```
+
+The dashboard offers **Scrub** and **Cancel scrub** on the disk's page
+and in its right-click menu. A scrub runs in the background and reads
+the whole disk, so it competes with what the containers on that disk are
+doing; nothing starts one by itself
+([ADR-0424](../adr/0424-a-btrfs-scrub-pauses-for-a-switch-and-resumes-after-it.md)).
+
+- **It repairs by default.** A block that fails its checksum is rewritten
+  from a good copy, where the filesystem has one. On a single disk that
+  is usually metadata only, since data has one copy. Pass
+  `--readonly=true` to count errors and change nothing.
+- **An adopted disk is never repaired.** A filesystem holding an adopted
+  volume is scrubbed read-only, and asking for a repair there is refused.
+- **Volumes created with `nocow` have no data checksums**, so a scrub
+  checks their metadata only.
+- **It survives a release and a reboot.** An in-place switch pauses the
+  scrub and the next cixd continues it. A reboot continues it from the
+  position last written, at most a minute behind.
+- **It holds its mount.** While a disk is scrubbed, unmounting it,
+  formatting it and removing its role are refused. Cancel the scrub first.
+- **A disk that leaves mid-scrub** ends it as `interrupted`. Start it
+  again once the disk is back and it continues from where it reached.
+
 ## Where the decisions live
 
 | Topic | ADR |
@@ -388,3 +421,4 @@ last reset.
 | A container's rootfs is a snapshot on its image's filesystem | [ADR-0341](../adr/0341-a-containers-rootfs-is-a-snapshot-on-its-images-filesystem.md) |
 | Where attached disks mount | [ADR-0231](../adr/0231-attached-disks-do-not-mount-inside-the-data-directory.md) |
 | Host swap | [ADR-0069](../adr/0069-host-swap-file.md) |
+| A btrfs scrub, and how it meets an in-place switch | [ADR-0424](../adr/0424-a-btrfs-scrub-pauses-for-a-switch-and-resumes-after-it.md) |

@@ -34,6 +34,19 @@
 /* A filesystem UUID's canonical 8-4-4-4-12 string and its NUL, with room. */
 #define DISK_FS_UUID_MAX 40
 
+/* ADR-0424: what one scrub call has counted on one btrfs device. */
+struct disk_scrub_counts {
+	unsigned long long data_bytes;
+	unsigned long long tree_bytes;
+	unsigned long long read_errors;
+	unsigned long long csum_errors;
+	unsigned long long verify_errors;
+	unsigned long long super_errors;
+	unsigned long long uncorrectable_errors;
+	unsigned long long corrected_errors;
+	unsigned long long unverified_errors;
+};
+
 struct discovered_disk {
 	char name[32];		/* e.g. "vda", "sdb", "nvme0n1" -- no "/dev/" prefix */
 	char dev_path[48];	/* "/dev/<name>" */
@@ -191,6 +204,16 @@ struct discovered_disk {
 	 */
 	int btrfs_errors_known;
 	unsigned long long btrfs_errors[5];
+	/*
+	 * ADR-0424: read by the same probe. btrfs_devid is this device's id
+	 * in its filesystem (0 when not known). scrub_live says a scrub of
+	 * it was running when the probe looked, with how far it had got and
+	 * its counts, for that call only (each call starts at zero).
+	 */
+	unsigned long long btrfs_devid;
+	int scrub_live;
+	unsigned long long scrub_position;
+	struct disk_scrub_counts scrub_counts;
 };
 
 /*
@@ -204,12 +227,24 @@ typedef void (*disk_identity_fn)(struct discovered_disk *e);
 void disk_set_identity_source(disk_identity_fn fn);
 
 /*
+ * ADR-0424: what writes a storage record's "scrub" member. cixd registers
+ * scrub_write_json(); any tool or test that registers nothing writes
+ * null, so disk.c does not depend on the scrub state.
+ */
+typedef void (*disk_scrub_writer_fn)(struct json_writer *w, const struct discovered_disk *d);
+void disk_set_scrub_writer(disk_scrub_writer_fn fn);
+
+/*
  * disk_enumerate(), reading every device's superblock, GPT label and
  * mounted capacity itself. Block I/O on every device: called only by
  * the disk snapshot's helper child and by start-up code before the
  * event loop serves (ADR-0377 item 1, counted by test_blocking_waits).
  */
 int disk_enumerate_probe(struct discovered_disk *out, int cap, const char *os_containers_dir);
+
+/* ADR-0424: one scrub call's counts, from the kernel's progress record. */
+struct cix_btrfs_scrub_progress;
+void disk_scrub_counts_from(struct disk_scrub_counts *out, const struct cix_btrfs_scrub_progress *p);
 
 /*
  * ADR-0377 part 2: one device's filesystem type and UUID as

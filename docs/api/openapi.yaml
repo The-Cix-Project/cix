@@ -7904,6 +7904,7 @@ paths:
                 $ref: "#/components/schemas/Error"
         "409":
           description: >
+            The disk is being scrubbed (ADR-0424): cancel the scrub first.
             A format job is already running (this daemon-wide, v1
             single-job limit), or this disk is the active placement for
             log-storage or rebuildable-storage, or the
@@ -7984,6 +7985,7 @@ paths:
                 $ref: "#/components/schemas/Error"
         "409":
           description: >
+            The disk is being scrubbed (ADR-0424): cancel the scrub first.
             This disk is the active placement for log-
             storage, rebuildable-storage, or swap, or the currently
             configured backup-config disk (ADR-0141), or one or more
@@ -8002,6 +8004,126 @@ paths:
                 $ref: "#/components/schemas/Error"
         "500":
           description: umount2(2) itself failed -- something on this disk may still be busy/in use
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /storage/{name}/scrub:
+    post:
+      summary: Starts a btrfs scrub of this device, or continues a paused or interrupted one
+      description: >
+        ADR-0424. Reads every block this device holds for its mounted
+        btrfs filesystem and checks it against its checksum, repairing
+        from a good copy where the filesystem has one. It runs in the
+        background for as long as it takes; GET /storage shows its
+        progress in the device's `scrub`. A scrub that was paused or
+        interrupted continues from where it reached; any other starts
+        from the beginning. An in-place switch pauses a running scrub
+        and the next cixd continues it by itself. A filesystem holding an
+        adopted volume is only ever scrubbed read-only (ADR-0390), so
+        `readonly` defaults to true there and false elsewhere.
+      operationId: startStorageScrub
+      x-cix-invalidates: [listStorage]
+      x-cix-permission: storage:write
+      x-cix-mcp: tool
+      x-cix-expose: [cli, web]
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                readonly:
+                  type: boolean
+                  description: Count errors and repair nothing. Defaults to true on a filesystem holding an adopted volume, false elsewhere.
+      responses:
+        "202":
+          description: Started -- the scrub as it now stands
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StorageScrub"
+        "400":
+          description: The body is not a JSON object, or readonly is not a boolean
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: No such storage device
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: >
+            The device is not a mounted btrfs filesystem, is already
+            being scrubbed, or its filesystem holds an adopted volume and
+            readonly is false; or the device changed and is still being
+            probed (with Retry-After, ADR-0377).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: The scrub worker could not be started
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StorageScrub"
+
+  /storage/{name}/scrub/cancel:
+    post:
+      summary: Cancels this device's running or paused scrub
+      description: >
+        ADR-0424. A cancel stops every scrub running on the same btrfs
+        filesystem, because the kernel cancels them together; each reads
+        `cancelled` once its call has returned, within seconds. A
+        cancelled scrub starts from the beginning when it is started
+        again.
+      operationId: cancelStorageScrub
+      x-cix-invalidates: [listStorage]
+      x-cix-permission: storage:write
+      x-cix-mcp: tool
+      x-cix-expose: [cli, web]
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: A paused scrub, cancelled
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StorageScrub"
+        "202":
+          description: The cancel was sent; the scrub reads cancelling until its call returns
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StorageScrub"
+        "404":
+          description: No such storage device
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: >
+            The device is not being scrubbed, or is not a mounted btrfs
+            filesystem; or it changed and is still being probed (with
+            Retry-After, ADR-0377).
           content:
             application/json:
               schema:
@@ -8603,6 +8725,7 @@ paths:
                 $ref: "#/components/schemas/Error"
         "409":
           description: >
+            The disk is being scrubbed (ADR-0424): cancel the scrub first.
             This disk is the active placement for
             log-storage, or rebuildable-storage, or the currently
             configured backup-config disk (ADR-0141), or one or more
@@ -23582,7 +23705,7 @@ components:
       type: object
       required: [name, dev_path, model, size_bytes, removable, is_os_disk, mounted, mount_path,
                  reads_completed, writes_completed, sectors_read, sectors_written, io_time_ms,
-                 used_bytes, free_bytes, btrfs_errors, is_partition, parent_disk]
+                 used_bytes, free_bytes, btrfs_errors, scrub, is_partition, parent_disk]
       properties:
         name:
           type: string
@@ -23751,6 +23874,13 @@ components:
             generation:
               type: integer
               description: Blocks read from this device that were older than expected (a write was lost).
+        scrub:
+          allOf:
+            - $ref: "#/components/schemas/StorageScrub"
+          nullable: true
+          description: >
+            ADR-0424. This device's latest scrub. null when the device has
+            never been scrubbed, or is not a mounted btrfs filesystem.
         probed_at:
           type: [integer, "null"]
           format: unix-seconds
@@ -23786,6 +23916,71 @@ components:
         parent_disk:
           type: string
           description: This partition's own whole-disk name (a Disk.name elsewhere in the same list). Empty when is_partition is false.
+
+    StorageScrub:
+      type: object
+      description: >
+        ADR-0424. A btrfs device's latest scrub, kept by filesystem UUID
+        and btrfs device id, so it follows the device across a re-plug.
+        The counts are the totals of every call the scrub has made, the
+        running one included as the disk snapshot last read it (up to
+        30 s old).
+      required: [state, readonly, started_at, finished_at, position_bytes,
+                 data_bytes_scrubbed, tree_bytes_scrubbed, read_errors,
+                 csum_errors, verify_errors, super_errors, corrected_errors,
+                 uncorrectable_errors, unverified_errors, reason]
+      properties:
+        state:
+          type: string
+          enum: [running, pausing, paused, cancelling, finished, cancelled,
+                 interrupted, failed]
+          description: >
+            running; pausing or paused for an in-place switch, which
+            the next cixd continues by itself; cancelling or cancelled
+            by an operator; finished; interrupted when its device left
+            the host or was not mounted at start (starting it again
+            continues from position_bytes); failed when the scrub call
+            failed (reason says why).
+        readonly:
+          type: boolean
+          description: >
+            Read-only: errors are counted and nothing is repaired. A
+            filesystem holding an adopted volume is only ever scrubbed
+            read-only (ADR-0390).
+        started_at:
+          type: integer
+          format: unix-seconds
+        finished_at:
+          type: [integer, "null"]
+          format: unix-seconds
+          description: When it finished, was cancelled, interrupted or failed; null while it runs or is paused.
+        position_bytes:
+          type: integer
+          description: How far into the device the scrub has reached, as a btrfs physical offset in bytes.
+        data_bytes_scrubbed:
+          type: integer
+        tree_bytes_scrubbed:
+          type: integer
+        read_errors:
+          type: integer
+        csum_errors:
+          type: integer
+          description: Blocks whose checksum did not match.
+        verify_errors:
+          type: integer
+        super_errors:
+          type: integer
+        corrected_errors:
+          type: integer
+          description: Errors repaired from a good copy (never in a read-only scrub).
+        uncorrectable_errors:
+          type: integer
+          description: Errors with no good copy to repair from.
+        unverified_errors:
+          type: integer
+        reason:
+          type: string
+          description: Why it was cancelled, interrupted or failed; empty otherwise.
 
     StorageRole:
       type: object
