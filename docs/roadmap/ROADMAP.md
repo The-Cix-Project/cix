@@ -7412,3 +7412,20 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
   - A self-diff of the exported config document finds 37 sections, 0 changed.
   - No package version is marked bad. Every container is running except chatcheck, which an operator stopped.
   - vpn-1 and vpn-2 kept their pids across the switch.
+
+## Part 401 — 0.3.0-2: a btrfs device's error counters on its storage record (#797)
+
+**What shipped.**
+- `GET /v1/storage` gives every mounted btrfs device `btrfs_errors`: the write, read, flush, corruption and generation counts the kernel keeps for it. They are read with `BTRFS_IOC_GET_DEV_STATS`, flags 0, in the disk snapshot's helper child (ADR-0377). The record is `null` for any other device.
+- `cixctl storage ls` prints them under the device. The dashboard's disk page shows a "Btrfs errors" row.
+- The FAIL teardown's log line no longer says "interface left" for a container whose volume's disk left.
+- The scrub, #797's second half, is a later release (ADR-0424, drafted).
+
+**How it was verified.**
+- Compile probe `0.3.0-2` (3e30b0d3) passed the full suite, the new `test_disksnap` cases and the `test_blocking_waits` budgets included. Tarball probe 1067 measured the tag's archive before `cix@0.3.0-2` was published.
+- `0.3.0-2` switched in place on 2026-12-13, from slot a to slot b, and `cixctl boot` reports `0.3.0-2`.
+  - The handover took over 41 containers from cixd 0.3.0-1.
+  - A self-diff of the exported config finds 37 sections, 0 changed.
+  - No package version is marked bad. vpn-1 and vpn-2 were handed over without a restart.
+- On the box, `storage ls` printed counters for all four mounted btrfs devices: the config and data partitions, and both disks the owner had unplugged and plugged back in that evening (sda, sdb). Every count was 0.
+- A screenshot of sdb's page, taken in the local Chromium from the box's dashboard, shows the row as "none recorded".
