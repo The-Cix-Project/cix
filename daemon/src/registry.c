@@ -650,9 +650,12 @@ static void registry_mark_exited_with(struct registry_entry *entry, int status, 
 			logstore_write("cixd", "info", "container %s removed (%s)",
 			                entry->name, entry->last_exit_reason);
 		} else if (entry->teardown_kind == REGISTRY_TEARDOWN_FAIL) {
-			/* ADR-0347: the failure was logged at error when the
-			 * daemon decided it; this is the stop it asked for. */
-			logstore_write("cixd", "info", "container %s stopped after its interface left (%s)",
+			/* The daemon failed it, and logged why at error when it
+			 * decided: an interface that left the host (ADR-0347) or
+			 * the disk under a volume (#745). This is the stop it asked
+			 * for, so it names neither; the line before it does. */
+			logstore_write("cixd", "info",
+			                "container %s stopped: something it depends on left the host (%s)",
 			                entry->name, entry->last_exit_reason);
 		} else if (status != 0) {
 			logstore_write("cixd", "error", "container %s exited abnormally: %s",

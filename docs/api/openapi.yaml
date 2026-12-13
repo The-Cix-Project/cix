@@ -23582,7 +23582,7 @@ components:
       type: object
       required: [name, dev_path, model, size_bytes, removable, is_os_disk, mounted, mount_path,
                  reads_completed, writes_completed, sectors_read, sectors_written, io_time_ms,
-                 used_bytes, free_bytes, is_partition, parent_disk]
+                 used_bytes, free_bytes, btrfs_errors, is_partition, parent_disk]
       properties:
         name:
           type: string
@@ -23721,6 +23721,36 @@ components:
             Real statvfs(2) free space of mount_path, from the same probe
             as used_bytes. 0 when not mounted; null when mounted and not
             read yet.
+        btrfs_errors:
+          type: [object, "null"]
+          description: >
+            #797. This device's btrfs error counters, as the kernel keeps
+            them for it as a member of its mounted btrfs filesystem
+            (BTRFS_IOC_GET_DEV_STATS, read in the disk snapshot's helper
+            child with the same probe as used_bytes, ADR-0377). They
+            persist on the device across mounts and only an explicit reset
+            clears them; reading them never resets them. A non-zero
+            corruption or generation count means data on this device
+            failed its checksum or was found stale. null when the device
+            is not a mounted btrfs filesystem, or when the probe could not
+            read them.
+          required: [write, read, flush, corruption, generation]
+          properties:
+            write:
+              type: integer
+              description: Writes to this device that failed.
+            read:
+              type: integer
+              description: Reads from this device that failed.
+            flush:
+              type: integer
+              description: Cache flushes to this device that failed.
+            corruption:
+              type: integer
+              description: Blocks read from this device whose checksum did not match.
+            generation:
+              type: integer
+              description: Blocks read from this device that were older than expected (a write was lost).
         probed_at:
           type: [integer, "null"]
           format: unix-seconds

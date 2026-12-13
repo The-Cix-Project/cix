@@ -741,12 +741,20 @@ static const struct call_budget g_diskprobe_budgets[] = {
 	{ "main.c", "disk_probe_fs_uuid(", 1,
 	  "data_disk_device(), called only by mount_data_dir() at boot, before the loop "
 	  "serves" },
+	/* #797: a btrfs device's error counters, ioctls on its mounted
+	 * filesystem, read only by the probe. */
+	{ "disk.c", "fill_btrfs_errors(", 2,
+	  "the definition, and its one call inside disk_enumerate_probe()'s pass" },
+	{ "disk.c", "CIX_BTRFS_IOC_GET_DEV_STATS", 2,
+	  "its _Static_assert, and the one ioctl in fill_btrfs_errors()" },
 };
 
 static const char *const g_diskprobe_calls[] = {
 	"disk_enumerate_probe(",
 	"disk_probe_fs_type(",
 	"disk_probe_fs_uuid(",
+	"fill_btrfs_errors(",
+	"CIX_BTRFS_IOC_GET_DEV_STATS",
 	NULL,
 };
 

@@ -23,6 +23,8 @@ struct snap_entry {
 	unsigned long long used_bytes;
 	unsigned long long free_bytes;
 	long long probed_at;
+	int btrfs_errors_known; /* #797 */
+	unsigned long long btrfs_errors[5];
 };
 
 static struct snap_entry g_snap[DISKSNAP_MAX];
@@ -135,7 +137,8 @@ static int entry_same(const struct snap_entry *a, const struct snap_entry *b)
 	       a->size_bytes == b->size_bytes && a->start_sector == b->start_sector &&
 	       strcmp(a->fs_type, b->fs_type) == 0 && strcmp(a->fs_uuid, b->fs_uuid) == 0 &&
 	       strcmp(a->part_label, b->part_label) == 0 && a->used_bytes == b->used_bytes &&
-	       a->free_bytes == b->free_bytes;
+	       a->free_bytes == b->free_bytes && a->btrfs_errors_known == b->btrfs_errors_known &&
+	       memcmp(a->btrfs_errors, b->btrfs_errors, sizeof(a->btrfs_errors)) == 0;
 }
 
 int disksnap_install(const struct discovered_disk *res, int n,
@@ -170,6 +173,8 @@ int disksnap_install(const struct discovered_disk *res, int n,
 		x->used_bytes = d->used_bytes;
 		x->free_bytes = d->free_bytes;
 		x->probed_at = d->probed_at;
+		x->btrfs_errors_known = d->btrfs_errors_known;
+		memcpy(x->btrfs_errors, d->btrfs_errors, sizeof(x->btrfs_errors));
 		if (old == NULL || !entry_same(old, x))
 			changed = 1;
 	}
@@ -201,6 +206,8 @@ void disksnap_fill(struct discovered_disk *e)
 	e->part_label[0] = '\0';
 	e->used_bytes = 0;
 	e->free_bytes = 0;
+	e->btrfs_errors_known = 0;
+	memset(e->btrfs_errors, 0, sizeof(e->btrfs_errors));
 	if (x == NULL || x->size_bytes != e->size_bytes || x->start_sector != e->start_sector)
 		return;
 	e->probed_at = x->probed_at;
@@ -216,6 +223,11 @@ void disksnap_fill(struct discovered_disk *e)
 		e->capacity_known = 1;
 		e->used_bytes = x->used_bytes;
 		e->free_bytes = x->free_bytes;
+	}
+	/* #797: the counters describe the mount the probe saw, like capacity. */
+	if (x->btrfs_errors_known && e->mounted) {
+		e->btrfs_errors_known = 1;
+		memcpy(e->btrfs_errors, x->btrfs_errors, sizeof(e->btrfs_errors));
 	}
 }
 

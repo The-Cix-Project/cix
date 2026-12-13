@@ -357,6 +357,24 @@ survive different events:
   role assignment is not losing data; re-assign the role and the
   filesystem is still there.
 
+### A disk that leaves and comes back
+
+When a disk with a role is unplugged, Cix detaches its mount and fails
+every container with a volume on it, so nothing writes into an empty
+directory on the OS disk in its place. When the disk is plugged back in,
+Cix mounts it under the same name and starts those containers again
+([ADR-0409](../adr/0409-a-disk-that-leaves-is-followed-and-its-volumes-wait-for-it.md)).
+
+A btrfs filesystem that loses its device while mounted shuts down at
+once. To see whether the disk recorded errors, read its btrfs error
+counters, which `cixctl storage ls` prints under the device as
+`btrfs errors: write=… read=… flush=… corruption=… generation=…` (and
+the dashboard shows on the disk's page). The kernel keeps them on the
+disk across mounts, and reading them never resets them. A non-zero
+`corruption` or `generation` means data read from that disk failed its
+checksum or was stale. Zeros only cover what has been read since the
+last reset.
+
 ## Where the decisions live
 
 | Topic | ADR |

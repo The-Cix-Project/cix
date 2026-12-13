@@ -4,19 +4,34 @@
 #include "diskpart.h"
 
 #include "diskrole.h"
+#include "linux_compat.h"
 
 #include <fcntl.h>
 
 #include <ctype.h>
 #include <dirent.h>
+#include <errno.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/statvfs.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+
+/* #797: the number encodes the size, so check both (linux_compat.h). */
+_Static_assert(sizeof(struct cix_btrfs_ioctl_fs_info_args) == 1024, "btrfs fs_info_args size");
+_Static_assert(sizeof(struct cix_btrfs_ioctl_dev_info_args) == 4096, "btrfs dev_info_args size");
+_Static_assert(sizeof(struct cix_btrfs_ioctl_get_dev_stats) == 1032, "btrfs get_dev_stats size");
+_Static_assert(CIX_BTRFS_IOC_FS_INFO == _IOR(0x94, 31, struct cix_btrfs_ioctl_fs_info_args),
+               "BTRFS_IOC_FS_INFO number");
+_Static_assert(CIX_BTRFS_IOC_DEV_INFO == _IOWR(0x94, 30, struct cix_btrfs_ioctl_dev_info_args),
+               "BTRFS_IOC_DEV_INFO number");
+_Static_assert(CIX_BTRFS_IOC_GET_DEV_STATS ==
+                   _IOWR(0x94, 52, struct cix_btrfs_ioctl_get_dev_stats),
+               "BTRFS_IOC_GET_DEV_STATS number");
 
 #define SYS_BLOCK_DIR "/sys/class/block"
 
@@ -172,6 +187,60 @@ static int fill_capacity(struct discovered_disk *e)
 	                (unsigned long long)st.f_frsize;
 	e->free_bytes = (unsigned long long)st.f_bavail * (unsigned long long)st.f_frsize;
 	return 0;
+}
+
+/*
+ * #797: this device's btrfs error counters, for a mounted btrfs device
+ * only, in the probe (ADR-0377: called only from disk_enumerate_probe(),
+ * which runs in the disk snapshot's child). The filesystem may have
+ * several devices, so the counters are the ones of the device id whose
+ * path is this device, matched by device number rather than by name.
+ * Flags are 0: reading never resets them. Returns 0 with all five set,
+ * -1 when they could not be read (the API reports null).
+ */
+static int fill_btrfs_errors(struct discovered_disk *e)
+{
+	struct cix_btrfs_ioctl_fs_info_args fi;
+	struct stat self;
+	unsigned long long id;
+	int fd, rc = -1;
+
+	if (stat(e->dev_path, &self) != 0 || !S_ISBLK(self.st_mode))
+		return -1;
+	fd = open(e->mount_path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (fd < 0)
+		return -1;
+	memset(&fi, 0, sizeof(fi));
+	if (ioctl(fd, CIX_BTRFS_IOC_FS_INFO, &fi) != 0)
+		goto out;
+	for (id = 1; id <= fi.max_id && rc != 0; id++) {
+		static struct cix_btrfs_ioctl_dev_info_args di;
+		struct cix_btrfs_ioctl_get_dev_stats ds;
+		struct stat st;
+		int k;
+
+		memset(&di, 0, sizeof(di));
+		di.devid = id;
+		if (ioctl(fd, CIX_BTRFS_IOC_DEV_INFO, &di) != 0)
+			continue; /* ENODEV: no device has this id */
+		di.path[sizeof(di.path) - 1] = '\0';
+		if (stat((const char *)di.path, &st) != 0 || !S_ISBLK(st.st_mode) ||
+		    st.st_rdev != self.st_rdev)
+			continue;
+		memset(&ds, 0, sizeof(ds));
+		ds.devid = id;
+		ds.nr_items = CIX_BTRFS_DEV_STAT_VALUES_MAX;
+		ds.flags = 0;
+		if (ioctl(fd, CIX_BTRFS_IOC_GET_DEV_STATS, &ds) != 0 ||
+		    ds.nr_items < CIX_BTRFS_DEV_STAT_VALUES_MAX)
+			break;
+		for (k = 0; k < CIX_BTRFS_DEV_STAT_VALUES_MAX; k++)
+			e->btrfs_errors[k] = ds.values[k];
+		rc = 0;
+	}
+out:
+	close(fd);
+	return rc;
 }
 
 /*
@@ -662,6 +731,8 @@ static int enumerate(struct discovered_disk *out, int cap, const char *os_contai
 				out[i].probed_at = now;
 				if (out[i].mounted)
 					out[i].capacity_known = fill_capacity(&out[i]) == 0;
+				if (out[i].mounted && strcmp(out[i].fs_type, "btrfs") == 0)
+					out[i].btrfs_errors_known = fill_btrfs_errors(&out[i]) == 0;
 			} else {
 				g_identity_source(&out[i]);
 			}
@@ -801,6 +872,24 @@ void disk_write_json_one(const struct discovered_disk *d, struct json_writer *w)
 		jw_null(w);
 	else
 		jw_int(w, (long long)d->free_bytes);
+	/* #797: null unless the probe read them for this mount. */
+	jw_key(w, "btrfs_errors");
+	if (!d->btrfs_errors_known) {
+		jw_null(w);
+	} else {
+		jw_obj_open(w);
+		jw_key(w, "write");
+		jw_int(w, (long long)d->btrfs_errors[CIX_BTRFS_DEV_STAT_WRITE_ERRS]);
+		jw_key(w, "read");
+		jw_int(w, (long long)d->btrfs_errors[CIX_BTRFS_DEV_STAT_READ_ERRS]);
+		jw_key(w, "flush");
+		jw_int(w, (long long)d->btrfs_errors[CIX_BTRFS_DEV_STAT_FLUSH_ERRS]);
+		jw_key(w, "corruption");
+		jw_int(w, (long long)d->btrfs_errors[CIX_BTRFS_DEV_STAT_CORRUPTION_ERRS]);
+		jw_key(w, "generation");
+		jw_int(w, (long long)d->btrfs_errors[CIX_BTRFS_DEV_STAT_GENERATION_ERRS]);
+		jw_obj_close(w);
+	}
 	jw_key(w, "is_partition");
 	jw_bool(w, d->is_partition);
 	jw_key(w, "parent_disk");

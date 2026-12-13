@@ -7766,6 +7766,25 @@ function diskIoText(d) {
 }
 
 /*
+ * #797: a mounted btrfs device's error counters, or null when the device
+ * has none to show (not a mounted btrfs filesystem, or not read). They
+ * count only what has been read, which the text says when all are zero.
+ */
+const BTRFS_ERROR_NAMES = ["write", "read", "flush", "corruption", "generation"];
+
+function diskBtrfsErrorsText(d) {
+	const e = d.btrfs_errors;
+
+	if (!e)
+		return null;
+	const bad = BTRFS_ERROR_NAMES.filter((k) => e[k] > 0);
+
+	if (bad.length === 0)
+		return "none recorded (counts only data read since the last reset)";
+	return bad.map((k) => k + " " + e[k]).join(", ");
+}
+
+/*
  * The rows' payload minus the fields that move by themselves, so the
  * signature answers "has anything STRUCTURAL changed" -- a disk added
  * or removed, a role assigned, a filesystem appearing, a mount.
@@ -8076,6 +8095,12 @@ function renderDiskDetail(name) {
 	fields.appendChild(
 		fieldBlock("I/O", "reads " + d.reads_completed + " / writes " + d.writes_completed + " / busy " + d.io_time_ms + "ms")
 	);
+	{
+		const errors = diskBtrfsErrorsText(d);
+
+		if (errors !== null)
+			fields.appendChild(fieldBlock("Btrfs errors", errors));
+	}
 	{
 		/* Which volumes live on this device -- the same derivation the
 		 * tree uses, shown here so the page answers it too. */

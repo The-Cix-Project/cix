@@ -416,6 +416,62 @@ struct cix_btrfs_ioctl_quota_ctl_args {
 #define CIX_BTRFS_IOC_QGROUP_LIMIT 0x8030942b
 
 /*
+ * #797: a btrfs device's error counters, read in the disk snapshot's
+ * helper child (daemon/src/disk.c). FS_INFO gives the highest device id,
+ * DEV_INFO a device id's path, and GET_DEV_STATS its five counters. The
+ * layouts are the kernel's include/uapi/linux/btrfs.h. disk.c asserts
+ * each size and each number against _IOR/_IOWR, because the number
+ * encodes the size and a wrong one fails as ENOTTY with nothing else.
+ */
+struct cix_btrfs_ioctl_fs_info_args {
+	uint64_t max_id;
+	uint64_t num_devices;
+	uint8_t fsid[16];
+	uint32_t nodesize;
+	uint32_t sectorsize;
+	uint32_t clone_alignment;
+	uint16_t csum_type;
+	uint16_t csum_size;
+	uint64_t flags;
+	uint64_t generation;
+	uint8_t metadata_uuid[16];
+	uint8_t reserved[944];
+};
+
+struct cix_btrfs_ioctl_dev_info_args {
+	uint64_t devid;
+	uint8_t uuid[16];
+	uint64_t bytes_used;
+	uint64_t total_bytes;
+	uint8_t fsid[16];
+	uint64_t unused[377];
+	uint8_t path[1024];
+};
+
+#define CIX_BTRFS_DEV_STAT_WRITE_ERRS 0
+#define CIX_BTRFS_DEV_STAT_READ_ERRS 1
+#define CIX_BTRFS_DEV_STAT_FLUSH_ERRS 2
+#define CIX_BTRFS_DEV_STAT_CORRUPTION_ERRS 3
+#define CIX_BTRFS_DEV_STAT_GENERATION_ERRS 4
+#define CIX_BTRFS_DEV_STAT_VALUES_MAX 5
+
+/* flags 0 reads. BTRFS_DEV_STATS_RESET (1) would zero them: never sent. */
+struct cix_btrfs_ioctl_get_dev_stats {
+	uint64_t devid;
+	uint64_t nr_items;
+	uint64_t flags;
+	uint64_t values[CIX_BTRFS_DEV_STAT_VALUES_MAX];
+	uint64_t unused[128 - 2 - CIX_BTRFS_DEV_STAT_VALUES_MAX];
+};
+
+/* _IOR(0x94, 31, struct cix_btrfs_ioctl_fs_info_args) -- sizeof() 1024 */
+#define CIX_BTRFS_IOC_FS_INFO 0x8400941f
+/* _IOWR(0x94, 30, struct cix_btrfs_ioctl_dev_info_args) -- sizeof() 4096 */
+#define CIX_BTRFS_IOC_DEV_INFO 0xd000941e
+/* _IOWR(0x94, 52, struct cix_btrfs_ioctl_get_dev_stats) -- sizeof() 1032 */
+#define CIX_BTRFS_IOC_GET_DEV_STATS 0xc4089434
+
+/*
  * Reading a qgroup back (issue #369). Setting one needs a single
  * ioctl; reading one means searching the filesystem's quota tree,
  * because btrfs exposes no "tell me about this qgroup" call at all --

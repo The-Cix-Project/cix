@@ -1684,6 +1684,20 @@ static void fmt_disk_line(const struct json_value *v)
 		}
 		printf("\n");
 	}
+	/* #797: a mounted btrfs device's error counters, on a line of their
+	 * own so the io line keeps its fields. Absent when null. */
+	{
+		const struct json_value *be = json_object_get(v, "btrfs_errors");
+
+		if (be != NULL && be->type == JSON_OBJECT)
+			printf("             btrfs errors: write=%lld read=%lld flush=%lld "
+			       "corruption=%lld generation=%lld\n",
+			       (long long)json_as_number(json_object_get(be, "write")),
+			       (long long)json_as_number(json_object_get(be, "read")),
+			       (long long)json_as_number(json_object_get(be, "flush")),
+			       (long long)json_as_number(json_object_get(be, "corruption")),
+			       (long long)json_as_number(json_object_get(be, "generation")));
+	}
 }
 
 static void fmt_disk_list(const struct json_value *v)

@@ -94,6 +94,32 @@ int main(void)
 	check(e.identity_known && !e.capacity_known,
 	      "a device mounted since its probe has unknown capacity, known identity");
 
+	/* #797: btrfs error counters travel like capacity. */
+	disksnap_reset();
+	res[0] = probed("sda", 1000, "btrfs", "aaaa-1", 1, 500);
+	res[0].btrfs_errors_known = 1;
+	res[0].btrfs_errors[3] = 7; /* corruption */
+	res[1] = probed("sda1", 400, "ext4", "bbbb-2", 0, 0);
+	disksnap_counters_capture(&at_fork);
+	check(disksnap_install(res, 2, &at_fork) == 1, "an install with counters reports a change");
+	e = live("sda", 1000, 1);
+	e.btrfs_errors_known = 1; /* left in the struct: the fill must decide */
+	e.btrfs_errors[0] = 99;
+	disksnap_fill(&e);
+	check(e.btrfs_errors_known && e.btrfs_errors[3] == 7 && e.btrfs_errors[0] == 0,
+	      "a fill copies a mounted device's btrfs counters, nothing stale");
+	e = live("sda", 1000, 0);
+	disksnap_fill(&e);
+	check(!e.btrfs_errors_known, "a device no longer mounted has no counters");
+	e = live("sda1", 400, 1);
+	e.btrfs_errors_known = 1;
+	disksnap_fill(&e);
+	check(!e.btrfs_errors_known, "a device the probe read none for has none");
+	res[0].btrfs_errors[3] = 8;
+	disksnap_counters_capture(&at_fork);
+	check(disksnap_install(res, 2, &at_fork) == 1, "a moved counter is a change, so it is announced");
+	check(disksnap_install(res, 2, &at_fork) == 0, "the same counters again change nothing");
+
 	/* A different device under the same name. */
 	e = live("sda1", 999, 0);
 	disksnap_fill(&e);

@@ -183,6 +183,14 @@ struct discovered_disk {
 	int identity_known;
 	int capacity_known;
 	long long probed_at;
+	/*
+	 * #797: this device's btrfs error counters (write, read, flush,
+	 * corruption, generation, indexed by CIX_BTRFS_DEV_STAT_*), read by
+	 * the probe for a mounted btrfs device only. Known means the probe
+	 * read them for the mount it saw; unknown is null in the API.
+	 */
+	int btrfs_errors_known;
+	unsigned long long btrfs_errors[5];
 };
 
 /*

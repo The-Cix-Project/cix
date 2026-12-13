@@ -6,6 +6,14 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A btrfs device's error counters are on its storage record (#797, 0.3.0-2)
+
+- **`btrfs_errors`** on every `GET /v1/storage` record: `write`, `read`, `flush`, `corruption` and `generation`, the counters the kernel keeps for the device in its btrfs filesystem (`BTRFS_IOC_GET_DEV_STATS`, flags 0, so reading never resets them). `null` when the device is not a mounted btrfs filesystem or the counters could not be read. A new required field, so a client that validates the record strictly sees one more key.
+- **Read only in the disk snapshot's helper child** (ADR-0377), by the same probe as `used_bytes`, so at most 30 s old. The device is matched to its btrfs device id by device number, never by name. A counter that moves changes the snapshot, so the storage read is announced. `test_blocking_waits` counts the read's call sites, and `disk.c` asserts the three ioctl structs' sizes and numbers.
+- **cixctl** `storage ls` prints a `btrfs errors:` line under a device that has counters; the dashboard's disk page shows a "Btrfs errors" row. The storage guide says what the counts mean and that zeros cover only data read since the last reset.
+- **The FAIL teardown's log line** said `stopped after its interface left` for a container failed because the disk under its volume left too (#745). It now reads `stopped: something it depends on left the host (…)`. The error line logged when the daemon decided still names the cause.
+- Scrub is the second half of #797, in a later release.
+
 ### The version is 0.3.0, the release restarts, and Cix is beta (ADR-0423, 0.3.0-1)
 
 - **This release is `0.3.0-1`.** The 0.2 line ended at `0.2.57-777`. The release now counts within a version (`0.3.0-1`, then `0.3.0-2`) and restarts at 1 only when the owner moves the version, as every other package's release already does. ADR-0423 amends ADR-0312's version line and what the release counts. One string everywhere and no `v` prefix stay as they were.
