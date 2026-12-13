@@ -1166,7 +1166,7 @@ $(BUILD)/test_disksnap: test/test_disksnap.c daemon/src/disksnap.c | $(BUILD)
 	$(CC) $(DAEMON_CFLAGS) test/test_disksnap.c daemon/src/disksnap.c -o $@
 
 $(BUILD)/test_scrub: test/test_scrub.c daemon/src/scrub.c daemon/src/disk.c daemon/src/diskpart.c daemon/src/diskrole.c daemon/src/partlabel.c daemon/src/persist.c $(CLIENT_SRCS) | $(BUILD)
-	$(CC) $(DAEMON_CFLAGS) test/test_scrub.c daemon/src/scrub.c daemon/src/disk.c daemon/src/diskpart.c daemon/src/diskrole.c daemon/src/partlabel.c daemon/src/persist.c $(CLIENT_SRCS) -o $@
+	$(CC) $(CLIENT_CFLAGS) $^ -o $@
 
 $(BUILD)/test_recipe_docs: test/test_recipe_docs.c | $(BUILD)
 	$(CC) $(CFLAGS) test/test_recipe_docs.c -o $@
