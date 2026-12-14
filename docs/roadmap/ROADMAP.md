@@ -7449,3 +7449,14 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
 **Not verified yet.**
 - No scrub has run on the box. Starting, cancelling, the minute's persist and the 409s wait for the owner's go to scrub a disk. #797 stays open until then.
 - The pause across a switch is first exercised at the next release that switches while a scrub runs.
+
+## Part 403: a deployment is refused only by its own collection's reserved names (0.3.0-4, #800)
+
+**What shipped.**
+- A deployment's name is checked against `/deployments`' reserved names (`deployment_name_is_valid()`), not the package collection's. A deployment named `cache`, a literal beside `/pkg/{name}`, had been refused at every sync since ADR-0418 and answered 400 to every read.
+- A sync logs every image recipe or deployment it refuses, naming the file, its source and why, as it has logged packages since #561.
+
+**How it was verified.**
+- Compile probe `0.3.0-6` (d726fd37) passed the full suite, including `test_deployment`'s new case, which adds, reads and deletes a deployment named `cache`. Tarball probe 1073 measured the tag's archive before `cix@0.3.0-4` was published.
+- `0.3.0-4` switched in place on 2026-12-14, from slot a to slot b. The handover took over 45 containers from 0.3.0-3. A config self-diff found 0 changed, and no package version is marked bad. vpn-1 and vpn-2 kept their pids.
+- On the box, `GET /v1/deployments/cache` reads version 2.0.1. A sync run by hand afterwards reports the site source `failed=0`, where every sync before the switch had reported `failed=1` for it.
