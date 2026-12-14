@@ -7429,3 +7429,23 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
   - No package version is marked bad. vpn-1 and vpn-2 were handed over without a restart.
 - On the box, `storage ls` printed counters for all four mounted btrfs devices: the config and data partitions, and both disks the owner had unplugged and plugged back in that evening (sda, sdb). Every count was 0.
 - A screenshot of sdb's page, taken in the local Chromium from the box's dashboard, shows the row as "none recorded".
+
+## Part 402: a btrfs device can be scrubbed, and a scrub pauses for an in-place switch (0.3.0-3, #797)
+
+**What shipped.**
+- `POST /v1/storage/{name}/scrub` starts or continues a scrub of a mounted btrfs device; `POST /v1/storage/{name}/scrub/cancel` stops it. Each device's storage record carries its latest `scrub` (ADR-0424).
+- The scrub call runs in a long-lived worker (`helper_run_long()`) that keeps only stdio and its memfd. The disk snapshot's probe reads the progress. cixd alone writes `STATE_DIR/scrub.json`.
+- An in-place switch pauses every running scrub, and the next cixd continues it. A cancel is sent again until its call returns. An adopted volume's filesystem is scrubbed read-only only, and a scrubbed device's unmount, format and role removal answer 409.
+- `cixctl storage scrub NAME [--readonly=true|false]` and `storage scrub cancel NAME`; a Scrub row and Scrub / Cancel scrub actions on the dashboard's disk page and tree menu.
+
+**How it was verified.**
+- Compile probe `0.3.0-5` (2cddcd83) passed the full suite, including the new `test_scrub`, the scrub set in `test_blocking_waits` and the new `test_disksnap` cases. `0.3.0-3` and `0.3.0-4` failed on the new test's compile flags, then on three gates (`test_apigen`'s operation counts, the API README's endpoint table, `test_clitree`); each was fixed before the next. Tarball probe 1071 measured the tag's archive before `cix@0.3.0-3` was published.
+- `0.3.0-3` switched in place on 2026-12-14, from slot b to slot a, and `cixctl boot` reports `0.3.0-3`.
+  - The handover took over 45 containers and 1 console shell from cixd 0.3.0-2, and slot b was free again 5 s later.
+  - A self-diff of the exported config finds 37 sections, 0 changed. No package version is marked bad.
+  - vpn-1 and vpn-2 kept their pids across the handover.
+- The dashboard's sda page, rendered from the box in the local Chromium, shows no Scrub row for a device never scrubbed.
+
+**Not verified yet.**
+- No scrub has run on the box. Starting, cancelling, the minute's persist and the 409s wait for the owner's go to scrub a disk. #797 stays open until then.
+- The pause across a switch is first exercised at the next release that switches while a scrub runs.
