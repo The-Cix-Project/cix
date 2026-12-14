@@ -7447,7 +7447,8 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
 - The dashboard's sda page, rendered from the box in the local Chromium, shows no Scrub row for a device never scrubbed.
 
 **Not verified yet.**
-- No scrub has run on the box. Starting, cancelling, the minute's persist and the 409s wait for the owner's go to scrub a disk. #797 stays open until then.
+- On 2026-12-14, on the owner's go, `cixctl storage scrub sda` scrubbed the empty backup disk on 0.3.0-4. cixd logged the start ("repairing"), the kernel logged `scrub: started on devid 1` and `finished ... with status: 0`, and cixd logged the finish at 1112801280 bytes with no errors, 4 s later. The record reads `state: finished` with every error count 0, and the dashboard's sda page shows it as "finished — no errors".
+- Cancelling, the minute's persist and the 409s need a scrub that lasts, so they wait for a disk with data on it. #797 stays open until then.
 - The pause across a switch is first exercised at the next release that switches while a scrub runs.
 
 ## Part 403: a deployment is refused only by its own collection's reserved names (0.3.0-4, #800)
