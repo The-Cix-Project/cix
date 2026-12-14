@@ -6,6 +6,12 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A deployment is refused only by its own collection's reserved names, and a sync says what it refused (#800, 0.3.0-4)
+
+- **A deployment's name is checked against `/deployments`, not `/pkg`.** `deployment_store()`, `deployment_get()`, `deployment_rm()`, `deployment_version()` and the commit path used `pkg_name_is_valid()`, which since ADR-0418 refuses a name the contract uses as a literal beside `/pkg/{name}`. A deployment named `cache` was refused at every sync and answered 400 `invalid deployment name` to every read. `deployment_name_is_valid()` asks `cix_api_name_reserved("/deployments", name)`, as `image_name_is_valid()` asks for `/images`.
+- **A sync logs every image recipe or deployment it refuses**, naming the file, its source and why, as it has logged a refused package since #561. Before, the source's `failed` count rose and nothing said which file.
+- **Gate:** `test_deployment` adds, reads and deletes a deployment named `cache`.
+
 ### A btrfs device can be scrubbed, and a scrub pauses for an in-place switch (#797, ADR-0424, 0.3.0-3)
 
 - **`POST /v1/storage/{name}/scrub`** starts a scrub of a mounted btrfs device in the background (202), or continues a paused or interrupted one from where it reached; an optional `readonly` repairs nothing. **`POST /v1/storage/{name}/scrub/cancel`** stops it, and every other scrub on the same filesystem, since the kernel cancels them together. Both need `storage:write` and are MCP tools.

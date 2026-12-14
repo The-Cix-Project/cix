@@ -226,6 +226,29 @@ int main(void)
 	      "non-JSON content is rejected");
 	cix_response_free(&r);
 
+	/* --- #800: a deployment is refused only by the names its own
+	 * collection reserves. `cache` sits beside /pkg/{name}, not beside
+	 * /deployments/{name}, and was refused as a package name would be. --- */
+	memset(&r, 0, sizeof(r));
+	CHECK(cix_client_request(&client, "POST", "/v1/deployments",
+	                         "{\"name\":\"cache\",\"content\":\"{\\\"name\\\":\\\"cache\\\","
+	                         "\\\"image\\\":\\\"base\\\",\\\"services\\\":[{\\\"name\\\":\\\"main\\\","
+	                         "\\\"on_exit\\\":\\\"fail-container\\\",\\\"cmd\\\":[\\\"/bin/true\\\"]}]}\"}",
+	                         &r) == 0 &&
+	          r.status == 204,
+	      "#800 a deployment named cache is accepted");
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	CHECK(cix_client_request(&client, "GET", "/v1/deployments/cache", NULL, &r) == 0 &&
+	          r.status == 200,
+	      "#800 a deployment named cache reads back");
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	CHECK(cix_client_request(&client, "DELETE", "/v1/deployments/cache", NULL, &r) == 0 &&
+	          (r.status == 204 || r.status == 200),
+	      "#800 a deployment named cache is deleted");
+	cix_response_free(&r);
+
 	/*
 	 * --- issue #301: a recipe may declare the server role its
 	 * container provides ---

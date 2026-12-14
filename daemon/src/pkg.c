@@ -1941,6 +1941,18 @@ static int pkg_name_is_valid(const char *name)
 	       !cix_api_name_reserved("/pkg/recipes", name);
 }
 
+/*
+ * ADR-0418: a deployment is read at /deployments/{name}, so it is refused
+ * only by the names that collection reserves. It used to be checked with
+ * pkg_name_is_valid(), which refused `cache` (a literal beside /pkg/{name})
+ * for a deployment the contract could read perfectly well (#800).
+ */
+static int deployment_name_is_valid(const char *name)
+{
+	return simple_name_is_valid(name, PKG_NAME_MAX) &&
+	       !cix_api_name_reserved("/deployments", name);
+}
+
 static int pkg_image_is_valid(const char *image)
 {
 	return simple_name_is_valid(image, PKG_IMAGE_NAME_MAX);
@@ -20440,7 +20452,7 @@ enum pkg_error pkg_deployment_commit_start(const char *name, const char *version
 		         g_recipe_commit.version);
 		return PKG_ERR_BUSY;
 	}
-	if (!pkg_name_is_valid(name)) {
+	if (!deployment_name_is_valid(name)) {
 		snprintf(err, err_size, "invalid deployment name");
 		return PKG_ERR_INVALID_NAME;
 	}
@@ -21952,6 +21964,34 @@ static int recipe_file_split(const char *fname, char *name, size_t name_size,
 static int sync_vouched(const struct catalogue *cat, const char *rel_dir, const char *name,
                         const char *path, const char *source);
 
+/*
+ * #800: an image recipe or deployment a sync refuses is said, naming the
+ * file, its source and why, as a package is (#561). A count alone names
+ * nothing an operator can act on.
+ */
+static void sync_refused(const char *kind, const char *name, const char *version,
+                         const char *source, enum pkg_error rc)
+{
+	const char *why;
+
+	switch (rc) {
+	case PKG_ERR_INVALID_NAME:
+		why = "its name is not valid for this kind, or is one the API reserves (ADR-0418)";
+		break;
+	case PKG_ERR_INVALID_RECIPE:
+		why = "it is not valid JSON, or its own \"name\" does not match its filename";
+		break;
+	case PKG_ERR_PERSIST_FAILED:
+		why = "it could not be written to the store";
+		break;
+	default:
+		why = "it was refused";
+		break;
+	}
+	logstore_write("cixd", "error", "pkg sync: %s %s@%s from source %s was not added: %s",
+	               kind, name, version, source, why);
+}
+
 static void sync_walk_image_recipes(const char *images_root, int *added, int *skipped,
                                      int *failed, const char *source, int *held,
                                      const struct catalogue *cat)
@@ -22057,8 +22097,10 @@ static void sync_walk_image_recipes(const char *images_root, int *added, int *sk
 			(*added)++;
 		else if (rc == PKG_ERR_DUPLICATE)
 			(*skipped)++;
-		else
+		else {
 			(*failed)++;
+			sync_refused("image recipe", name, version, source, rc);
+		}
 	}
 	closedir(names_d);
 }
@@ -22161,8 +22203,10 @@ static void sync_walk_deployments(const char *containers_root, int *added, int *
 			(*added)++;
 		else if (rc == PKG_ERR_DUPLICATE)
 			(*skipped)++;
-		else
+		else {
 			(*failed)++;
+			sync_refused("deployment", name, version, source, rc);
+		}
 	}
 	closedir(names_d);
 }
@@ -26941,7 +26985,7 @@ int deployment_version(const char *name, char *out, size_t out_size)
 	size_t len = 0;
 
 	out[0] = '\0';
-	if (!pkg_name_is_valid(name))
+	if (!deployment_name_is_valid(name))
 		return -1;
 	deployment_version_path(name, path, sizeof(path));
 	if (persist_read_file(path, &buf, &len) != 0 || buf == NULL)
@@ -26983,7 +27027,7 @@ static enum pkg_error deployment_store(const char *name, const char *content,
 	size_t len;
 	ssize_t written;
 
-	if (!pkg_name_is_valid(name))
+	if (!deployment_name_is_valid(name))
 		return PKG_ERR_INVALID_NAME;
 
 	/* Must parse as real JSON (placeholder tokens are plain text INSIDE
@@ -27045,7 +27089,7 @@ enum pkg_error deployment_get(const char *name, char **out_content, size_t *out_
 {
 	char path[PATH_MAX];
 
-	if (!pkg_name_is_valid(name))
+	if (!deployment_name_is_valid(name))
 		return PKG_ERR_INVALID_NAME;
 	deployment_path(name, path, sizeof(path));
 	if (persist_read_file(path, out_content, out_len) != 0 || *out_content == NULL)
@@ -27057,7 +27101,7 @@ enum pkg_error deployment_rm(const char *name)
 {
 	char path[PATH_MAX];
 
-	if (!pkg_name_is_valid(name))
+	if (!deployment_name_is_valid(name))
 		return PKG_ERR_INVALID_NAME;
 	deployment_path(name, path, sizeof(path));
 	if (unlink(path) != 0)
