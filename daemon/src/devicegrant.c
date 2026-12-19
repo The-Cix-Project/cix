@@ -66,75 +66,6 @@ static void mark_management(struct device_snapshot *s)
 	}
 }
 
-static struct discovered_device *append_record(struct device_snapshot *s, const char *id,
-                                               const char *bus, const char *parent,
-                                               const char *description, const char *driver)
-{
-	struct discovered_device *d;
-
-	if (s->n >= DEVICE_ENUM_MAX || device_record_index(s->recs, s->n, id) >= 0)
-		return NULL;
-	d = &s->recs[s->n++];
-	memset(d, 0, sizeof(*d));
-	snprintf(d->id, sizeof(d->id), "%s", id);
-	snprintf(d->bus, sizeof(d->bus), "%s", bus);
-	snprintf(d->parent, sizeof(d->parent), "%s", parent);
-	snprintf(d->description, sizeof(d->description), "%s", description);
-	snprintf(d->driver, sizeof(d->driver), "%s", driver);
-	return d;
-}
-
-/*
- * The records running containers took out of the host's view. An
- * interface moved into a netns -- and a radio's PHY with it -- is gone
- * from the host's walk, and its grant record is the only place that
- * still says what it was; this puts it back in the list, as itself,
- * under the device it hangs off.
- */
-static void append_moved(struct device_snapshot *s, const struct registry_entry *e)
-{
-	int j;
-
-	for (j = 0; j < e->interface_count; j++) {
-		const struct registry_interface_record *r = &e->interface_records[j];
-		struct discovered_device *net;
-		char id[DEVICE_ID_MAX];
-
-		if (r->granted[0] == '\0')
-			continue;
-		if (r->phy[0] != '\0') {
-			char phy_desc[64];
-
-			snprintf(phy_desc, sizeof(phy_desc), "wireless PHY %s", r->phy);
-			append_record(s, r->granted, "phy", r->anchor, phy_desc, r->driver);
-			snprintf(id, sizeof(id), "net:%s", e->interfaces[j]);
-			net = append_record(s, id, "net", r->granted, r->description, r->driver);
-		} else {
-			net = append_record(s, r->granted, "net", r->anchor, r->description, r->driver);
-		}
-		if (net != NULL) {
-			snprintf(net->mac, sizeof(net->mac), "%s", r->mac);
-			net->mac_permanent = r->mac_permanent;
-		}
-	}
-}
-
-static void add_claim(struct device_snapshot *s, enum device_claim_kind kind,
-                      const char *container, const char *id, int shared, int binding)
-{
-	struct device_claim *c;
-
-	if (s->claim_count >= DEVICEGRANT_CLAIMS_MAX)
-		return;
-	c = &s->claims[s->claim_count++];
-	memset(c, 0, sizeof(*c));
-	c->kind = kind;
-	snprintf(c->container, sizeof(c->container), "%s", container);
-	snprintf(c->id, sizeof(c->id), "%s", id);
-	c->shared = shared;
-	c->binding = binding;
-}
-
 /*
  * A devices[] reference, resolved now the way a start would resolve it:
  * a named mapping first (ADR-0048), then a raw id or a gpu:N group. A
@@ -153,7 +84,7 @@ static void claim_reference(struct device_snapshot *s, const char *container, co
 	if (n == DEVICEMAP_NOT_A_MAPPING)
 		n = device_find_group(ref, CONTAINERS_DIR, matches, CONTAINER_MAX_DEVICES);
 	for (k = 0; k < n; k++)
-		add_claim(s, DEVICE_CLAIM_RESERVATION, container, matches[k]->id, 0, binding);
+		devicegrant_add_claim(s, DEVICE_CLAIM_RESERVATION, container, matches[k]->id, 0, binding);
 }
 
 /*
@@ -260,7 +191,7 @@ static void claim_definition(struct device_snapshot *s, const struct container_d
 				continue;
 			id = interface_grant_id(s, host, buf, sizeof(buf));
 			if (id != NULL)
-				add_claim(s, DEVICE_CLAIM_RESERVATION, def->name, id, 0, binding);
+				devicegrant_add_claim(s, DEVICE_CLAIM_RESERVATION, def->name, id, 0, binding);
 		}
 	}
 	json_free(root);
@@ -290,7 +221,7 @@ const struct device_snapshot *devicegrant_snapshot(void)
 		const struct registry_entry *e = registry_find(names[i]);
 
 		if (e != NULL && e->running)
-			append_moved(s, e);
+			devicegrant_add_moved(s, e->interfaces, e->interface_records, e->interface_count);
 	}
 	for (i = 0; i < count; i++) {
 		const struct registry_entry *e = registry_find(names[i]);
@@ -298,17 +229,10 @@ const struct device_snapshot *devicegrant_snapshot(void)
 		if (e == NULL || !e->running)
 			continue;
 		for (j = 0; j < e->device_count; j++)
-			add_claim(s, DEVICE_CLAIM_GRANT, e->name, e->devices[j].id, e->devices[j].shared, 0);
-		for (j = 0; j < e->interface_count; j++) {
-			const char *granted = e->interface_records[j].granted;
-			char buf[DEVICE_ID_MAX];
-
-			if (granted[0] == '\0') {
-				snprintf(buf, sizeof(buf), "net:%s", e->interfaces[j]);
-				granted = buf;
-			}
-			add_claim(s, DEVICE_CLAIM_GRANT, e->name, granted, 0, 0);
-		}
+			devicegrant_add_claim(s, DEVICE_CLAIM_GRANT, e->name, e->devices[j].id,
+			                      e->devices[j].shared, 0);
+		devicegrant_add_interface_claims(s, e->name, e->interfaces, e->interface_records,
+		                                 e->interface_count);
 		for (j = 0; j < e->pending_device_count; j++)
 			claim_reference(s, e->name, e->pending_devices[j].ref, 0);
 	}

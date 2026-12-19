@@ -27,6 +27,24 @@ struct device_snapshot {
 };
 
 /*
+ * The pure half (devicegrantbuild.c): a running container's grants as
+ * records and claims, built from its entries as data. The one builder of
+ * held state; devicegrant_snapshot() is its only caller besides the test.
+ * hosts[j] is the host's name for interface j, records[j] its grant record.
+ */
+struct discovered_device *devicegrant_append_record(struct device_snapshot *s, const char *id,
+                                                    const char *bus, const char *parent,
+                                                    const char *description, const char *driver);
+void devicegrant_add_claim(struct device_snapshot *s, enum device_claim_kind kind,
+                           const char *container, const char *id, int shared, int binding);
+void devicegrant_add_moved(struct device_snapshot *s,
+                           const char hosts[][CONTAINER_IFNAME_MAX],
+                           const struct registry_interface_record *records, int count);
+void devicegrant_add_interface_claims(struct device_snapshot *s, const char *container,
+                                      const char hosts[][CONTAINER_IFNAME_MAX],
+                                      const struct registry_interface_record *records, int count);
+
+/*
  * Builds a fresh snapshot into static storage and returns it -- valid
  * until the next call. Never NULL.
  */
