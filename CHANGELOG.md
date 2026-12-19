@@ -21383,6 +21383,10 @@ Cix had no backup, export, or restore mechanism at all. Raised directly by the u
 
 Verified end-to-end against a live, twice-restarted daemon, no QEMU needed (pure file I/O + JSON). One real test-hygiene bug found and fixed along the way: a network's own real kernel bridge interface isn't removed just by deleting its JSON state file between test runs -- fixed by following `test_networks.c`'s own already-established convention (real API `DELETE` for cleanup, not filesystem-level state deletion). 3 consecutive clean runs; full pre-existing regression suite re-run clean. Zero compiler warnings.
 
+## 2026-12-19
+
+- #807: pkg fetch: a non-resumable source (GitHub tag archive) fails forever after one interrupted download ('Cannot resume'). I fixed the "Cannot resume" loop. I did not add item 3, dropping one source's cached or partial file, and nothing has been run since the fix.  - **What I changed:** `perform_one()` in `daemon/src/curlfetch.c` now always sets `CURLOPT_RESUME_FROM_LARGE`, including to 0. Before, it set it only when `resume_from > 0`. The easy handle is reused, so after a "Cannot resume" error the old resume offset stayed on it and curl kept sending `Range: bytes=N-` on the fetch from byte 0. That is the reviewer's [cut]
+
 ## Phase 16 (parts 1-2): host OS update mechanism (root + kernel), and automatic package updates
 
 ### Phase 16 (part 2): per-slot kernel updates

@@ -169,8 +169,10 @@ static CURLcode perform_one(CURL *curl, const struct curlfetch_opts *opts, long 
 		}
 		curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_to_file);
 		curl_easy_setopt(curl, CURLOPT_WRITEDATA, f);
-		if (resume_from > 0)
-			curl_easy_setopt(curl, CURLOPT_RESUME_FROM_LARGE, (curl_off_t)resume_from);
+		/* Always set, 0 included: the easy handle is reused across attempts,
+		 * and a stale offset would keep sending a Range header after the
+		 * file was truncated (the "Cannot resume" loop, #807). */
+		curl_easy_setopt(curl, CURLOPT_RESUME_FROM_LARGE, (curl_off_t)resume_from);
 	}
 
 	rc = curl_easy_perform(curl);
@@ -196,6 +198,7 @@ int curlfetch_perform(const struct curlfetch_opts *opts, long *out_http_status, 
 	long http_status = 0;
 	int attempt;
 	long resume_from = 0;
+	int no_ranges = 0; /* the server refused a byte range: never resume again */
 
 	if (out_http_status != NULL)
 		*out_http_status = 0;
@@ -220,10 +223,12 @@ int curlfetch_perform(const struct curlfetch_opts *opts, long *out_http_status, 
 			long delay = opts->retry_delay > 0 ? opts->retry_delay : backoff_seconds(attempt);
 
 			sleep((unsigned int)delay);
-			if (opts->resume && !opts->upload) {
+			if (opts->resume && !opts->upload && !no_ranges) {
 				struct stat st;
 
 				resume_from = (stat(opts->path, &st) == 0) ? (long)st.st_size : 0;
+			} else {
+				resume_from = 0;
 			}
 		}
 		curl_err[0] = '\0';
@@ -232,6 +237,19 @@ int curlfetch_perform(const struct curlfetch_opts *opts, long *out_http_status, 
 			break;
 		if (attempt >= opts->retry_count)
 			break;
+		/*
+		 * #807: a server that does not honour byte ranges (GitHub's
+		 * generated tag archives) answers a resume with CURLE_RANGE_ERROR,
+		 * and the partial file would make every later attempt resume and
+		 * fail the same way. Such a server is fetched from the start from
+		 * now on: perform_one() truncates the file when resume_from is 0.
+		 * Retried whatever retry_all_errors says, since the next attempt
+		 * is a different request.
+		 */
+		if (rc == CURLE_RANGE_ERROR && resume_from > 0) {
+			no_ranges = 1;
+			continue;
+		}
 		if (!opts->retry_all_errors && !is_curatedly_retryable(rc, http_status))
 			break;
 	}

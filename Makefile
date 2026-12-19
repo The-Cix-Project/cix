@@ -43,7 +43,7 @@ SELFTESTS = \
 	$(BUILD)/test_apigen $(BUILD)/test_apiroute $(BUILD)/test_api_surfaces \
 	$(BUILD)/test_docindex $(BUILD)/test_web_vt $(BUILD)/test_web_tree $(BUILD)/test_web_palette $(BUILD)/test_web_syntax $(BUILD)/test_web_form $(BUILD)/test_secrets \
 	$(BUILD)/test_clitree $(BUILD)/test_diskrole \
-	$(BUILD)/test_curl_guards \
+	$(BUILD)/test_curl_guards $(BUILD)/test_curlfetch_resume \
 	$(BUILD)/test_timebounds \
 	$(BUILD)/test_procfuse \
 	$(BUILD)/test_lint $(BUILD)/test_naming $(BUILD)/test_announce $(BUILD)/test_events_drift $(BUILD)/test_disksnap $(BUILD)/test_scrub $(BUILD)/test_recipe_docs $(BUILD)/test_pkicrypto $(BUILD)/test_trustanchor $(BUILD)/test_forgecommit $(BUILD)/test_pkgsource $(BUILD)/test_pkgrepo $(BUILD)/test_catalogue $(BUILD)/test_srcgitea $(BUILD)/test_srcrecord $(BUILD)/test_srctrust $(BUILD)/test_pkgbad $(BUILD)/test_versioning $(BUILD)/test_http_put \
@@ -1128,6 +1128,9 @@ $(BUILD)/test_secrets: test/test_secrets.c | $(BUILD)
 
 $(BUILD)/test_curl_guards: test/test_curl_guards.c | $(BUILD)
 	$(CC) $(CFLAGS) test/test_curl_guards.c -o $@
+
+$(BUILD)/test_curlfetch_resume: test/test_curlfetch_resume.c daemon/src/curlfetch.c | $(BUILD)
+	$(CC) $(CFLAGS) -Idaemon/include test/test_curlfetch_resume.c daemon/src/curlfetch.c -lcurl -o $@
 
 $(BUILD)/test_timebounds: test/test_timebounds.c | $(BUILD)
 	$(CC) $(CFLAGS) test/test_timebounds.c -o $@
