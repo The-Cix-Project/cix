@@ -721,6 +721,71 @@ const char *scheduler_action_params(const char *action)
 	return NULL;
 }
 
+int scheduler_action_scheduled(const char *action, long now, long *next_due)
+{
+	int i;
+
+	if (next_due != NULL)
+		*next_due = 0;
+	if (action == NULL)
+		return 0;
+	for (i = 0; i < SCHEDULER_MAX_JOBS; i++) {
+		if (!g_jobs[i].in_use || !g_jobs[i].enabled || strcmp(g_jobs[i].action, action) != 0)
+			continue;
+		if (next_due != NULL)
+			*next_due = schedule_next_run(&g_jobs[i], now);
+		return 1;
+	}
+	return 0;
+}
+
+/* ADR-0426: the actions whose feature, once on, needs a schedule to run. */
+static const struct {
+	const char *action;
+	const char *name;
+	int every_seconds;
+} g_default_schedules[] = {
+	{ "system.backup", "system-backup", 24 * 3600 },
+	{ "volume.backup", "volume-backup", 24 * 3600 },
+};
+
+int scheduler_ensure_default(const char *action, char *err, size_t err_size)
+{
+	size_t k;
+	int i;
+	char body[160];
+	enum schedule_error e;
+
+	if (action == NULL)
+		return -1;
+	for (k = 0; k < sizeof(g_default_schedules) / sizeof(g_default_schedules[0]); k++) {
+		if (strcmp(g_default_schedules[k].action, action) == 0)
+			break;
+	}
+	if (k == sizeof(g_default_schedules) / sizeof(g_default_schedules[0])) {
+		snprintf(err, err_size, "no default schedule for action %s", action);
+		return -1;
+	}
+	for (i = 0; i < SCHEDULER_MAX_JOBS; i++) {
+		if (g_jobs[i].in_use && strcmp(g_jobs[i].action, action) == 0)
+			return 0;
+	}
+	if (scheduler_find(g_default_schedules[k].name) != NULL) {
+		snprintf(err, err_size, "a schedule named %s exists and runs another action",
+		         g_default_schedules[k].name);
+		return -1;
+	}
+	snprintf(body, sizeof(body), "{\"action\":\"%s\",\"schedule\":{\"every\":{\"seconds\":%d}}}",
+	         action, g_default_schedules[k].every_seconds);
+	e = scheduler_set_from_json(g_default_schedules[k].name, body, strlen(body), err, err_size);
+	if (e != SCHEDULE_OK) {
+		if (err[0] == '\0')
+			snprintf(err, err_size, "%s", schedule_strerror(e));
+		return -1;
+	}
+	return 1;
+}
+
 int scheduler_running_by_hand(void)
 {
 	return g_running_by_hand;

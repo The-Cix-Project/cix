@@ -5,6 +5,7 @@
 #include "http.h"
 #include "json.h"
 #include "logstore.h"
+#include "scheduler.h"
 #include "volume.h"
 #include "volumebackup.h"
 #include "btrfs.h"
@@ -981,6 +982,19 @@ void handle_volume_backup_config_put(int fd, const char *body, size_t body_len)
 	if (verr != VOLUMEBACKUP_OK) {
 		respond_volumebackup_error(fd, verr);
 		return;
+	}
+	/* ADR-0426: on means a schedule runs it. Never changes one that exists. */
+	if (volumebackup_enabled()) {
+		char err[256];
+		int made = scheduler_ensure_default("volume.backup", err, sizeof(err));
+
+		if (made > 0)
+			logstore_write("cixd", "info",
+			               "volume backups enabled with no schedule -- created \"volume-backup\" "
+			               "every 24 hours (ADR-0426)");
+		else if (made < 0)
+			logstore_write("cixd", "error", "could not create the volume.backup schedule: %s",
+			               err);
 	}
 	handle_volume_backup_config_get(fd);
 }

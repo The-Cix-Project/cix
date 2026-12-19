@@ -1913,6 +1913,11 @@ paths:
         whether it is on. Sending the old field is REFUSED with a 400
         naming its replacement, rather than ignored -- a caller whose
         schedule silently was not set is worse off than one told.
+
+        ADR-0426: saving `enabled: true` makes sure a `system.backup`
+        schedule exists, creating a nightly one (every 24 hours, named
+        `system-backup`) only when none does. A schedule that exists is
+        never changed, and `enabled: false` deletes nothing.
       operationId: putBackupConfig
       x-cix-invalidates: [getBackupConfig, getBackupConfigStatus]
       x-cix-permission: system:write
@@ -16894,6 +16899,13 @@ paths:
         volume (PUT /volumes/{name}/backups). The disk must carry the
         `backup` role -- the same role the configuration snapshots use,
         so there is one answer to "where do backups go".
+
+        ADR-0426: saving `enabled: true` makes sure a `volume.backup`
+        schedule exists, creating a nightly one (every 24 hours, named
+        `volume-backup`) only when none does, and the daemon does the same
+        at start. A schedule that exists is never changed, and
+        `enabled: false` deletes nothing. Each volume's `backup_last_at`
+        says when it was last snapshotted.
       operationId: setVolumeBackupConfig
       x-cix-invalidates: [getVolumeBackupConfig]
       x-cix-permission: system:write
@@ -24294,9 +24306,31 @@ components:
           type: integer
           format: unix-seconds
           description: Present once state is "ok" or "failed" (omitted when "never").
+        last_success_unixtime:
+          type: integer
+          format: unix-seconds
+          description: >
+            When a snapshot last succeeded, since this daemon started
+            (omitted until one has). The daemon states the fact and holds no
+            threshold: what age is overdue is the site's to decide (ADR-0426).
         error:
           type: string
           description: Present once state is "failed".
+        enabled:
+          type: boolean
+          description: Whether automatic snapshots are on (the same value as GET /system/backup/config).
+        scheduled:
+          type: boolean
+          description: >
+            Whether an enabled schedule runs the `system.backup` action.
+            `enabled: true` with `scheduled: false` means backups are on
+            and nothing runs them: an operator deleted the schedule. Enabling
+            creates the default one (ADR-0426), and a restart does too.
+        next_due_unixtime:
+          type: integer
+          format: unix-seconds
+          nullable: true
+          description: When the `system.backup` schedule is next due; null when none is.
 
     NetworkCreateRequest:
       type: object

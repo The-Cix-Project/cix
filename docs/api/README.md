@@ -56,7 +56,7 @@ Default base URL: `http://127.0.0.1/v1` (port 80, loopback-only by default; see 
 | POST | `/system/restore` | Write a previously-backed-up bundle back to its real state files |
 | GET | `/system/backup/config` | Which disk (if any) automatic backup snapshots write to and whether enabled; when is the `system.backup` schedule (ADR-0257) |
 | PUT | `/system/backup/config` | Update backup-snapshot config (only the fields given are changed) |
-| GET | `/system/backup/config/status` | Outcome of the most recent backup-snapshot attempt |
+| GET | `/system/backup/config/status` | Outcome of the most recent backup-snapshot attempt, its last success, and whether and when the `system.backup` schedule runs (ADR-0426); enabling a backup creates that schedule when none exists |
 | POST | `/system/backup/config/snapshot-now` | Write a backup snapshot to the configured disk right now |
 | GET | `/system/site` | This install's declared identity (`instance_name`/`site_name`/`domain_suffix`) |
 | PUT | `/system/site` | Set this install's site identity |

@@ -8266,6 +8266,36 @@ static void seed_default_schedules(void)
 	}
 }
 
+/*
+ * ADR-0426: a backup that is switched on has a schedule that runs it.
+ * Asked when the setting is saved as on, and once at start, which repairs a
+ * host whose saved schedule file predates the rule (seed_default_schedules()
+ * leaves a saved file alone). It never changes a schedule that exists, so an
+ * operator's cadence stands, and an operator who deletes the schedule is
+ * respected until the next enable or restart.
+ */
+static void ensure_backup_schedule(const char *action)
+{
+	char err[256];
+	int made = scheduler_ensure_default(action, err, sizeof(err));
+
+	if (made > 0)
+		logstore_write("cixd", "info",
+		               "%s is enabled with no schedule -- created the default, every 24 hours "
+		               "(ADR-0426)",
+		               action);
+	else if (made < 0)
+		logstore_write("cixd", "error", "could not create the %s schedule: %s", action, err);
+}
+
+static void ensure_enabled_backup_schedules(void)
+{
+	if (backupconfig_enabled())
+		ensure_backup_schedule("system.backup");
+	if (volumebackup_enabled())
+		ensure_backup_schedule("volume.backup");
+}
+
 static void arm_scheduler_timer(void)
 {
 	struct itimerspec its;
@@ -14738,6 +14768,8 @@ static void handle_backup_config_put(int fd, const char *body, size_t body_len)
 		respond_error(fd, 500, "Internal Server Error", "could not persist backup config");
 		return;
 	}
+	if (backupconfig_enabled())
+		ensure_backup_schedule("system.backup"); /* ADR-0426 */
 
 	{
 		struct json_writer w;
@@ -14804,12 +14836,22 @@ static int backup_snapshot_target(char *target_path, size_t target_size)
 	return 0;
 }
 
+/* The status with the scheduler's answer for system.backup (ADR-0426). */
+static void write_backup_status(struct json_writer *w)
+{
+	long next_due = 0;
+	long now = (long)time(NULL);
+	int scheduled = scheduler_action_scheduled("system.backup", now, &next_due);
+
+	backupconfig_write_status_json(w, scheduled, next_due);
+}
+
 static void handle_backup_config_status_get(int fd)
 {
 	struct json_writer w;
 
 	jw_init(&w);
-	backupconfig_write_status_json(&w);
+	write_backup_status(&w);
 	respond_json(fd, 200, "OK", &w);
 	jw_free(&w);
 }
@@ -14851,7 +14893,7 @@ static void handle_backup_config_snapshot_now_post(int fd)
 		break; /* the status carries the reason */
 	}
 	jw_init(&w);
-	backupconfig_write_status_json(&w);
+	write_backup_status(&w);
 	respond_json(fd, 200, "OK", &w);
 	jw_free(&w);
 }
@@ -46641,6 +46683,8 @@ static int cixd_main(int argc, char **argv)
 		return -1;
 	if (boot_subsystem_init(init_mode, "backupconfig", backupconfig_init(BACKUP_CONFIG_PATH)) != 0)
 		return 1;
+	/* ADR-0426: after the schedules and both backup settings are loaded. */
+	ensure_enabled_backup_schedules();
 	if (boot_subsystem_init(init_mode, "hostauth", hostauth_init(HOSTAUTH_CONFIG_PATH)) != 0)
 		return 1;
 	/*

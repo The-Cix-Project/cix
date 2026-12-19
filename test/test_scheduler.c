@@ -332,6 +332,67 @@ int main(void)
 	else
 		printf("  a new job did not fire for a pre-creation occurrence\n");
 
+	/*
+	 * ADR-0426: enabling a backup ensures its schedule. Other schedules
+	 * already exist here, like on a host with a saved file that lacks the
+	 * action.
+	 */
+	scheduler_register_action("volume.backup", "volume snapshots", action_ok);
+	scheduler_register_action("system.backup", "system snapshots", action_ok);
+	{
+		long next = -1;
+
+		if (scheduler_action_scheduled("volume.backup", now, &next) || next != 0)
+			bad("volume.backup reads as scheduled before it was ensured%s", "");
+		if (scheduler_ensure_default("volume.backup", err, sizeof(err)) != 1)
+			bad("ensure did not create the missing volume.backup schedule%s", "");
+		s = scheduler_find("volume-backup");
+		if (s == NULL || s->every_seconds != 24 * 3600 || !s->enabled)
+			bad("the ensured schedule is not enabled and nightly%s", "");
+		if (!scheduler_action_scheduled("volume.backup", now, &next) || next <= 0)
+			bad("the ensured schedule reports no next due time%s", "");
+		else
+			printf("  ensure created a nightly volume-backup schedule\n");
+
+		/* An operator's cadence stands, and a second call adds nothing. */
+		expect_set("operator changed it", "volume-backup",
+		            "{\"action\":\"volume.backup\",\"schedule\":{\"every\":{\"hours\":6}}}", 1,
+		            NULL);
+		if (scheduler_ensure_default("volume.backup", err, sizeof(err)) != 0)
+			bad("ensure touched a schedule that already existed%s", "");
+		s = scheduler_find("volume-backup");
+		if (s == NULL || s->every_seconds != 6 * 3600)
+			bad("ensure changed the operator's cadence%s", "");
+		else
+			printf("  ensure left the operator's cadence alone\n");
+
+		/* Renamed or disabled: still a schedule with that action. */
+		expect_set("renamed system backup", "my-backup",
+		            "{\"action\":\"system.backup\",\"schedule\":{\"daily\":{\"at\":\"01:00\"}},"
+		            "\"enabled\":false}",
+		            1, NULL);
+		if (scheduler_ensure_default("system.backup", err, sizeof(err)) != 0 ||
+		    scheduler_find("system-backup") != NULL)
+			bad("ensure added a second system.backup schedule%s", "");
+
+		/* Deleted by the operator: ensure makes it again, when asked. */
+		scheduler_delete("my-backup");
+		if (scheduler_ensure_default("system.backup", err, sizeof(err)) != 1 ||
+		    scheduler_find("system-backup") == NULL)
+			bad("ensure did not re-create a deleted system.backup schedule%s", "");
+
+		/* An action with no default, and a name another action holds. */
+		if (scheduler_ensure_default("test.ok", err, sizeof(err)) != -1)
+			bad("ensure invented a default for an action with none%s", "");
+		scheduler_delete("volume-backup");
+		expect_set("name held by another action", "volume-backup",
+		            "{\"action\":\"test.ok\",\"schedule\":{\"every\":{\"hours\":1}}}", 1, NULL);
+		if (scheduler_ensure_default("volume.backup", err, sizeof(err)) != -1)
+			bad("ensure overwrote a schedule of another action%s", "");
+		else
+			printf("  ensure refused a name another action holds\n");
+	}
+
 	unlink(g_state);
 	if (g_failures > 0) {
 		printf("test_scheduler: %d failure(s)\n", g_failures);

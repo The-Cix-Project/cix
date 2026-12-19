@@ -110,8 +110,14 @@ void backupconfig_write_json(struct json_writer *w);
 void backupconfig_record_attempt(int success, const char *error_msg);
 
 /* Writes {"state": "never"|"ok"|"failed", "last_attempt_unixtime": N,
- * "error": "..."} -- last_attempt_unixtime/error omitted when state is
- * "never"; error omitted unless state is "failed". */
-void backupconfig_write_status_json(struct json_writer *w);
+ * "last_success_unixtime": N, "error": "...", "enabled": bool,
+ * "scheduled": bool, "next_due_unixtime": N|null} -- last_attempt_unixtime
+ * omitted when state is "never"; last_success_unixtime omitted until one
+ * succeeded in this daemon's life; error omitted unless state is "failed".
+ * `scheduled` and `next_due` are the scheduler's answer for system.backup,
+ * passed in by the caller: this module does not know the scheduler
+ * (ADR-0426). Enabled with scheduled false is the state an operator who
+ * deleted the schedule left behind. */
+void backupconfig_write_status_json(struct json_writer *w, int scheduled, long next_due);
 
 #endif /* BACKUPCONFIG_H */

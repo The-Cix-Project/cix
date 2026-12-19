@@ -206,6 +206,26 @@ void scheduler_note_action(const char *action, int ok, const char *reason);
  */
 const char *scheduler_action_params(const char *action);
 
+/*
+ * ADR-0426: a feature that is switched on must have the schedule that runs
+ * it. Makes sure some schedule runs `action`, for the actions that have a
+ * default (`system.backup` and `volume.backup`, nightly: every 24 hours).
+ * A schedule with that action, enabled or not, under any name and at any
+ * cadence, is left exactly as it is: never its interval, never its name,
+ * never a second entry. Returns 1 when it created one, 0 when one existed,
+ * -1 with `err` filled when it could not (an action with no default, a name
+ * taken by another action, a full table, a failed save).
+ */
+int scheduler_ensure_default(const char *action, char *err, size_t err_size);
+
+/*
+ * Whether an enabled schedule runs `action`; when so, `*next_due` (when not
+ * NULL) is the unix time it is next due, 0 if that is not defined. For the
+ * status a feature reports about itself: a daemon states the fact, and the
+ * threshold that makes it an alarm is the site's.
+ */
+int scheduler_action_scheduled(const char *action, long now, long *next_due);
+
 /* ADR-0379: while an action runs, 1 when an operator asked for it
  * (POST /v1/system/schedules/{name}/run), 0 for a scheduled run and
  * outside an action. A hand-run roll clears a bad root version. */

@@ -25,6 +25,7 @@ static int g_legacy_interval_hours; /* ADR-0257 migration only */
 
 static enum backup_snapshot_state g_last_state = BACKUP_SNAPSHOT_NEVER;
 static time_t g_last_attempt_unixtime;
+static time_t g_last_success_unixtime; /* 0: none since this daemon started */
 static char g_last_error[BACKUPCONFIG_ERROR_MAX];
 
 static int load_state(void)
@@ -185,6 +186,7 @@ void backupconfig_record_attempt(int success, const char *error_msg)
 {
 	g_last_attempt_unixtime = time(NULL);
 	if (success) {
+		g_last_success_unixtime = g_last_attempt_unixtime;
 		g_last_state = BACKUP_SNAPSHOT_OK;
 		g_last_error[0] = '\0';
 	} else {
@@ -206,7 +208,7 @@ static const char *state_str(enum backup_snapshot_state s)
 	}
 }
 
-void backupconfig_write_status_json(struct json_writer *w)
+void backupconfig_write_status_json(struct json_writer *w, int scheduled, long next_due)
 {
 	jw_obj_open(w);
 	jw_key(w, "state");
@@ -215,9 +217,22 @@ void backupconfig_write_status_json(struct json_writer *w)
 		jw_key(w, "last_attempt_unixtime");
 		jw_int(w, (long long)g_last_attempt_unixtime);
 	}
+	if (g_last_success_unixtime != 0) {
+		jw_key(w, "last_success_unixtime");
+		jw_int(w, (long long)g_last_success_unixtime);
+	}
 	if (g_last_state == BACKUP_SNAPSHOT_FAILED) {
 		jw_key(w, "error");
 		jw_str(w, g_last_error);
 	}
+	jw_key(w, "enabled");
+	jw_bool(w, g_enabled);
+	jw_key(w, "scheduled");
+	jw_bool(w, scheduled);
+	jw_key(w, "next_due_unixtime");
+	if (scheduled && next_due > 0)
+		jw_int(w, (long long)next_due);
+	else
+		jw_null(w);
 	jw_obj_close(w);
 }
