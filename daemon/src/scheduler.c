@@ -783,6 +783,8 @@ int scheduler_ensure_default(const char *action, char *err, size_t err_size)
 			snprintf(err, err_size, "%s", schedule_strerror(e));
 		return -1;
 	}
+	events_announce(EV_listSchedules);
+	events_announce(EV_getSchedule);
 	return 1;
 }
 

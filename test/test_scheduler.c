@@ -18,6 +18,7 @@
  *  - `describes` renders and is never parsed back.
  */
 #include "scheduler.h"
+#include "events.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -341,11 +342,23 @@ int main(void)
 	scheduler_register_action("system.backup", "system snapshots", action_ok);
 	{
 		long next = -1;
+		uint64_t gen_list, gen_get;
 
 		if (scheduler_action_scheduled("volume.backup", now, &next) || next != 0)
 			bad("volume.backup reads as scheduled before it was ensured%s", "");
+		gen_list = events_generation(EV_listSchedules);
+		gen_get = events_generation(EV_getSchedule);
 		if (scheduler_ensure_default("volume.backup", err, sizeof(err)) != 1)
 			bad("ensure did not create the missing volume.backup schedule%s", "");
+		if (events_generation(EV_listSchedules) == gen_list ||
+		    events_generation(EV_getSchedule) == gen_get)
+			bad("ensure created a schedule without announcing it (ADR-0339)%s", "");
+		else
+			printf("  ensure announced the schedule it created\n");
+		gen_list = events_generation(EV_listSchedules);
+		if (scheduler_ensure_default("volume.backup", err, sizeof(err)) != 0 ||
+		    events_generation(EV_listSchedules) != gen_list)
+			bad("ensure announced a change when it changed nothing%s", "");
 		s = scheduler_find("volume-backup");
 		if (s == NULL || s->every_seconds != 24 * 3600 || !s->enabled)
 			bad("the ensured schedule is not enabled and nightly%s", "");
