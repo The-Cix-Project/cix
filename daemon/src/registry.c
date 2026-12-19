@@ -150,6 +150,17 @@ enum registry_error registry_create(const char *name, const char *image,
 		return REGISTRY_ERR_CREATE_FAILED;
 	registry_fill(e, name, image, image_version, spec, nets, net_count, ip_forward, devices,
 	              device_count, file_paths, file_count, dns_server_ips, dns_server_count);
+	/* The name container_net_host_setup() gave each host end, recorded
+	 * once (ADR-0425). Cannot fail for a pidfd container_create() just
+	 * returned; an empty name would read as "no host end". */
+	for (i = 0; i < e->net_count; i++)
+		if (container_veth_host_name_for(e->handle.pidfd, i, e->nets[i].host_end,
+		                                 sizeof(e->nets[i].host_end)) != 0) {
+			logstore_write("cixd", "error",
+			               "registry_create(%s): cannot name the host end of network %d: %s",
+			               name, i, strerror(errno));
+			e->nets[i].host_end[0] = '\0';
+		}
 	*out = e;
 	return REGISTRY_OK;
 }

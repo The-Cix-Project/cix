@@ -115,6 +115,8 @@ static void put_container(struct json_writer *w, const struct handover_container
 		put_ip(w, n->ip_be);
 		jw_key(w, "veth_host");
 		jw_str(w, n->veth_host);
+		jw_key(w, "host_end");
+		jw_str(w, n->host_end);
 		jw_key(w, "ifname");
 		jw_str(w, n->ifname);
 		jw_key(w, "container_bridge");
@@ -414,6 +416,17 @@ static void get_container(const struct json_value *o, struct handover_container 
 			*missing = "nets[].ip";
 		t->ip_be = addr.s_addr;
 		get_str(n, "veth_host", t->veth_host, sizeof(t->veth_host), missing);
+		{
+			/* Optional (format 1, ADR-0425): a predecessor older than the
+			 * field named every creation-time host end vh<pid>-<idx>, so a
+			 * record without it carries that name, once, here. */
+			const struct json_value *hv = json_object_get(n, "host_end");
+
+			if (hv != NULL && json_as_string(hv) != NULL)
+				snprintf(t->host_end, sizeof(t->host_end), "%s", json_as_string(hv));
+			else if (t->veth_host[0] == '\0')
+				snprintf(t->host_end, sizeof(t->host_end), "vh%d-%d", (int)c->pid, (int)i);
+		}
 		get_str(n, "ifname", t->ifname, sizeof(t->ifname), missing);
 		get_str(n, "container_bridge", t->container_bridge, sizeof(t->container_bridge),
 		        missing);

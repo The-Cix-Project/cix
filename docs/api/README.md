@@ -1231,7 +1231,7 @@ GET /v1/networks/management/ports
 {"network": "management", "bridge_present": true, "ports": [
   {"ifname": "eth0", "kind": "uplink", "vlan_id": 0, "container": null, "ip": null,
    "link": "up", "rx_bytes": 918273645, "tx_bytes": 51234567, "rx_packets": 0, "tx_packets": 0},
-  {"ifname": "vh97-0", "kind": "container", "vlan_id": null, "container": "dns-1",
+  {"ifname": "vh4a7-0", "kind": "container", "vlan_id": null, "container": "dns-1",
    "container_ifname": "eth0", "ip": "192.168.15.101", "link": "up",
    "rx_bytes": 59895, "tx_bytes": 4240, "rx_packets": 952, "tx_packets": 68}
 ]}

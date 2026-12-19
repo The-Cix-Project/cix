@@ -38,11 +38,13 @@
 #include <net/if.h>
 #include <netinet/in.h>
 #include <sched.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -293,6 +295,68 @@ int main(void)
 	char *argv_dual[] = { "/bin/net_child", "2", NULL };
 	char *envp[] = { NULL };
 
+	/* #795, ADR-0425: the naming rule itself needs a pidfd and no bridge,
+	 * so it is checked first and runs on a host that cannot make one. */
+	{
+		char n0[16], n1[16], other[16], pidtext[32], tiny[4];
+		int self_fd = (int)syscall(SYS_pidfd_open, getpid(), 0);
+		int other_fd = -1;
+		pid_t kid = fork();
+
+		if (kid == 0) {
+			pause();
+			_exit(0);
+		}
+		if (kid > 0)
+			other_fd = (int)syscall(SYS_pidfd_open, kid, 0);
+		if (self_fd < 0 || other_fd < 0) {
+			perror("pidfd_open");
+			return 1;
+		}
+		snprintf(pidtext, sizeof(pidtext), "vh%d-0", (int)getpid());
+		if (container_veth_host_name_for(self_fd, 0, n0, sizeof(n0)) != 0 ||
+		    container_veth_host_name_for(self_fd, 1, n1, sizeof(n1)) != 0 ||
+		    container_veth_host_name_for(other_fd, 0, other, sizeof(other)) != 0) {
+			perror("container_veth_host_name_for");
+			return 1;
+		}
+		if (strncmp(n0, "vh", 2) != 0 || strlen(n0) < 4 || strcmp(n0 + strlen(n0) - 2, "-0") != 0 ||
+		    strcmp(n1 + strlen(n1) - 2, "-1") != 0) {
+			fprintf(stderr, "FAIL: host end names %s, %s are not vh<inode>-<idx>\n", n0, n1);
+			ok = 0;
+		}
+		if (strcmp(n0, pidtext) == 0) {
+			fprintf(stderr, "FAIL: host end %s is named from the pid\n", n0);
+			ok = 0;
+		}
+		if (strcmp(n0, other) == 0) {
+			fprintf(stderr, "FAIL: two processes got the host end %s\n", n0);
+			ok = 0;
+		}
+		if (container_veth_host_name_for(self_fd, CONTAINER_MAX_NETWORKS - 1, n1, sizeof(n1)) != 0) {
+			fprintf(stderr, "FAIL: host end for index %d does not fit a link name\n",
+			        CONTAINER_MAX_NETWORKS - 1);
+			ok = 0;
+		}
+		if (container_veth_host_name_for(self_fd, 0, tiny, sizeof(tiny)) == 0 ||
+		    errno != ENAMETOOLONG) {
+			fprintf(stderr, "FAIL: a name that does not fit must be refused, not truncated\n");
+			ok = 0;
+		}
+		if (container_veth_host_name_for(-1, 0, n0, sizeof(n0)) == 0 || errno != EBADF) {
+			fprintf(stderr, "FAIL: no pidfd must be refused with EBADF\n");
+			ok = 0;
+		}
+		close(self_fd);
+		close(other_fd);
+		kill(kid, SIGKILL);
+		waitpid(kid, NULL, 0);
+		if (!ok) {
+			printf("CONTAINER NET: FAIL\n");
+			return 1;
+		}
+	}
+
 	bfd = rtnl_open();
 	if (bfd < 0) {
 		perror("rtnl_open");
@@ -352,8 +416,49 @@ int main(void)
 			return 1;
 		}
 
-		snprintf(vh1, sizeof(vh1), "vh%d-0", (int)h1.pid);
-		snprintf(vh2, sizeof(vh2), "vh%d-0", (int)h2.pid);
+		if (container_veth_host_name_for(h1.pidfd, 0, vh1, sizeof(vh1)) != 0 ||
+		    container_veth_host_name_for(h2.pidfd, 0, vh2, sizeof(vh2)) != 0) {
+			perror("container_veth_host_name_for");
+			return 1;
+		}
+
+		/* The name must fit a 15-character link name at the highest index
+		 * a container can have, or every create there would fail. */
+		{
+			char longest[16];
+
+			if (container_veth_host_name_for(h1.pidfd, CONTAINER_MAX_NETWORKS - 1, longest,
+			                                 sizeof(longest)) != 0) {
+				fprintf(stderr, "FAIL: host end for index %d does not fit a link name\n",
+				        CONTAINER_MAX_NETWORKS - 1);
+				ok = 0;
+			}
+		}
+
+		/* #795: a leaked link spelled the way the host end used to be
+		 * (vh<pid>-<idx>) must not stand in the way of a container with
+		 * that pid. Both pids are live here, so make such a link for
+		 * each and require the name is free; the kernel refuses a
+		 * duplicate name, which is what the old scheme hit. */
+		{
+			char old_h[16], old_c[16];
+			int pi;
+			pid_t pids[2] = { h1.pid, h2.pid };
+
+			for (pi = 0; pi < 2; pi++) {
+				snprintf(old_h, sizeof(old_h), "vh%d-0", (int)pids[pi]);
+				snprintf(old_c, sizeof(old_c), "vx%d-0", (int)pids[pi]);
+				if (strcmp(old_h, pi == 0 ? vh1 : vh2) == 0) {
+					fprintf(stderr, "FAIL: host end %s is still named from the pid\n", old_h);
+					ok = 0;
+				} else if (rtnl_veth_create(bfd, old_h, old_c) != 0) {
+					fprintf(stderr, "FAIL: %s is taken by the container's own link\n", old_h);
+					ok = 0;
+				} else {
+					rtnl_link_delete(bfd, old_h);
+				}
+			}
+		}
 
 		/* give each container a brief moment to bind() before we connect */
 		usleep(200000);
@@ -423,8 +528,11 @@ int main(void)
 			return 1;
 		}
 
-		snprintf(vh3a, sizeof(vh3a), "vh%d-0", (int)h3.pid);
-		snprintf(vh3b, sizeof(vh3b), "vh%d-1", (int)h3.pid);
+		if (container_veth_host_name_for(h3.pidfd, 0, vh3a, sizeof(vh3a)) != 0 ||
+		    container_veth_host_name_for(h3.pidfd, 1, vh3b, sizeof(vh3b)) != 0) {
+			perror("container_veth_host_name_for");
+			return 1;
+		}
 
 		usleep(200000);
 

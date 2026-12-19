@@ -114,6 +114,16 @@ struct registry_network_attachment {
 	 * is a question every attachment has.
 	 */
 	char veth_host[16];
+	/*
+	 * host_end (ADR-0425) is the real host-side veth name of an attachment
+	 * made at creation time, recorded by registry_create() from the new
+	 * container's pidfd, so no reader derives it again (a derived name
+	 * would not survive a rule change for a container already running,
+	 * and needs a live pidfd). A live attachment keeps its name in
+	 * veth_host, which stays its "live" flag; container_veth_host_name()
+	 * is the one reader of both.
+	 */
+	char host_end[16];
 	char ifname[16];
 	/*
 	 * ADR-0264: a bridge inside the container that this attachment is

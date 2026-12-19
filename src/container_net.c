@@ -97,6 +97,37 @@ int container_net_name_record_read(int fd, char out[CONTAINER_NET_NAME_RECORD])
 }
 
 /*
+ * The one rule for a host-end veth name (ADR-0425): "vh" + the pidfd's
+ * inode in hex + "-" + idx. The inode of a pidfd is unique for the life
+ * of the boot, unlike a pid, so a leftover link of an earlier container
+ * never holds a later one's name. A name over IFNAMSIZ-1 (15) characters
+ * is refused with ENAMETOOLONG rather than truncated; test_container_net
+ * gates that the longest index fits. That a pidfd's st_ino is per pid
+ * structure rather than per pid number is pidfs behaviour (kernel 6.9 and
+ * later, ADR-0425); the platform kernel is newer, but no test here can
+ * make two pidfds of one pid number, so test_container_net checks only
+ * that a leaked vh<pid>-<idx> link does not hold the new name.
+ */
+int container_veth_host_name_for(int pidfd, int idx, char *out, size_t out_size)
+{
+	struct stat st;
+	int n;
+
+	if (pidfd < 0) {
+		errno = EBADF;
+		return -1;
+	}
+	if (fstat(pidfd, &st) != 0)
+		return -1;
+	n = snprintf(out, out_size, "vh%lx-%d", (unsigned long)st.st_ino, idx);
+	if (n < 0 || (size_t)n >= out_size || n > 15) {
+		errno = ENAMETOOLONG;
+		return -1;
+	}
+	return 0;
+}
+
+/*
  * #757: measured on the site box (2026-11-27), a create failed here with
  * only "Input/output error", after the kernel had made and moved the
  * veths of interfaces 0 to 4 and none for 5. Which call failed, for
@@ -104,7 +135,7 @@ int container_net_name_record_read(int fd, char out[CONTAINER_NET_NAME_RECORD])
  * Every failure now names them in step, and errno is that call's.
  */
 int container_net_host_setup(const struct network_spec *nets, int net_count, pid_t child_pid,
-                              int ready_pipe_write, char *step, size_t step_size)
+                              int pidfd, int ready_pipe_write, char *step, size_t step_size)
 {
 	int fd;
 	int idx;
@@ -122,10 +153,12 @@ int container_net_host_setup(const struct network_spec *nets, int net_count, pid
 		const char *call = NULL;
 		int saved;
 
-		snprintf(veth_host, sizeof(veth_host), "vh%d-%d", (int)child_pid, idx);
 		snprintf(veth_ctr, sizeof(veth_ctr), "vc%d-%d", (int)child_pid, idx);
+		veth_host[0] = '\0';
 
-		if (rtnl_veth_create(fd, veth_host, veth_ctr) != 0)
+		if (container_veth_host_name_for(pidfd, idx, veth_host, sizeof(veth_host)) != 0)
+			call = "container_veth_host_name_for";
+		else if (rtnl_veth_create(fd, veth_host, veth_ctr) != 0)
 			call = "rtnl_veth_create";
 		else if (rtnl_link_set_netns_pid(fd, veth_ctr, child_pid) != 0)
 			call = "rtnl_link_set_netns_pid";

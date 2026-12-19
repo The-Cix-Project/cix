@@ -22141,16 +22141,15 @@ static void handle_container_network_attach(int fd, const char *container_name, 
 		}
 	}
 
-	/* Same vh<pid>-<idx>/vc<pid>-<idx> naming scheme
-	 * container_net_host_setup() uses at create time -- "a<idx>" instead
-	 * of a bare "<idx>" only to keep a live-attached veth's own name
-	 * visibly distinct from a create-time one at a glance (both are
-	 * already guaranteed collision-free by pid+idx alone). idx is this
-	 * container's own net_count *before* this attachment, exactly like
-	 * create-time attachments' own idx is their position in that same
-	 * array -- collision-free against both earlier create-time and
-	 * earlier live attachments. */
-	snprintf(veth_host, sizeof(veth_host), "vh%d-a%d", (int)e->handle.pid, e->net_count);
+	/* The host end is named by container_veth_host_name_for(), the one
+	 * rule create time uses too (#795). idx is this container's own
+	 * net_count *before* this attachment, so it is collision-free against
+	 * earlier create-time and earlier live attachments of this process. */
+	if (container_veth_host_name_for(e->handle.pidfd, e->net_count, veth_host,
+	                                 sizeof(veth_host)) != 0) {
+		respond_error(fd, 500, "Internal Server Error", "failed to name the host interface");
+		return;
+	}
 	snprintf(veth_ctr, sizeof(veth_ctr), "vc%d-a%d", (int)e->handle.pid, e->net_count);
 	/*
 	 * ADR-0259: the operator's name if given, else the positional
@@ -23551,8 +23550,8 @@ static void container_disk_measure_start(const char *name, const char *tree)
  * GET /v1/containers/{name}/stats (ADR-0054): real, host-side CPU/
  * memory/disk/network usage for one container, gathered entirely from
  * kernel interfaces the daemon already has open (cgroup_fd) or can
- * derive (the host-side veth name, network.c's own vh<pid>-<idx>
- * convention) -- no in-container agent. A raw, point-in-time snapshot
+ * derive (the host-side veth name, recorded per attachment as
+ * host_end, ADR-0425) -- no in-container agent. A raw, point-in-time snapshot
  * on every call, deliberately: no server-side history/ring buffer,
  * see ADR-0054 for why the daemon stays stateless for this feature.
  * Works for an exited-but-still-registered container too (cgroup

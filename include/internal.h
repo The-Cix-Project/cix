@@ -132,7 +132,7 @@ int container_net_name_record_read(int fd, char out[CONTAINER_NET_NAME_RECORD]);
 /* #757: on failure, step names the interface, its veth, its bridge and the
  * call that failed, for the create's error step; errno is that call's. */
 int container_net_host_setup(const struct network_spec *nets, int net_count, pid_t child_pid,
-                              int ready_pipe_write, char *step, size_t step_size);
+                              int pidfd, int ready_pipe_write, char *step, size_t step_size);
 
 /*
  * Child side, called after mount/root setup and sethostname(), before
@@ -230,9 +230,10 @@ int container_net_teardown_interfaces(const struct container_interface *interfac
  * ADR-0156/task #861: live network attach/detach on an already-running
  * container -- see container_net.c's own doc comments for exactly how
  * each works. attach's veth_host/veth_ctr must be caller-generated,
- * unique host-wide names (main.c derives them from child_pid + the
- * container's own current net_count, mirroring container_net_host_setup()'s
- * own vh<pid>-<idx>/vc<pid>-<idx> scheme). ifname is the name the
+ * unique host-wide names (main.c names veth_host through
+ * container_veth_host_name_for() with the container's own current
+ * net_count, the same rule container_net_host_setup() uses, and veth_ctr
+ * vc<pid>-<idx>). ifname is the name the
  * interface gets inside the container's own netns (main.c: "eth<idx>",
  * continuing the same numbering create-time attachments already use).
  */

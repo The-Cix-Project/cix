@@ -93,6 +93,8 @@ static void fill(struct handover_record *rec, pid_t pid, int ctl, int rep, int s
 	snprintf(a->nets[0].name, sizeof(a->nets[0].name), "statsnet");
 	a->nets[0].ip_be = htonl(0xac280005); /* 172.40.0.5 */
 	snprintf(a->nets[0].ifname, sizeof(a->nets[0].ifname), "eth0");
+	a->nets[0].veth_host[0] = '\0';
+	snprintf(a->nets[0].host_end, sizeof(a->nets[0].host_end), "vh4a7-0"); /* ADR-0425 */
 	a->file_count = 1;
 	snprintf(a->file_paths[0], sizeof(a->file_paths[0]), "/etc/app.conf");
 	a->dns_server_count = 1;
@@ -182,6 +184,8 @@ static void round_trip(const char *dir)
 	CHECK(a->net_count == 1 && strcmp(a->nets[0].name, "statsnet") == 0 &&
 	          a->nets[0].ip_be == htonl(0xac280005) && strcmp(a->nets[0].ifname, "eth0") == 0,
 	      "alive's network attachment");
+	CHECK(strcmp(a->nets[0].host_end, "vh4a7-0") == 0, "host_end %s (ADR-0425)",
+	      a->nets[0].host_end);
 	CHECK(a->file_count == 1 && strcmp(a->file_paths[0], "/etc/app.conf") == 0, "file_paths");
 	CHECK(a->dns_server_count == 1 && strcmp(a->dns_servers[0], "172.40.0.1") == 0,
 	      "dns_servers");
@@ -206,6 +210,66 @@ static void round_trip(const char *dir)
 	      "gone's exit");
 	handover_record_free(&w);
 	handover_record_free(&r);
+}
+
+/* Cut the "host_end" member out of a written record, as a predecessor
+ * older than ADR-0425 wrote it. */
+static void strip_host_end(const char *path)
+{
+	static char buf[1 << 20];
+	char *key, *comma;
+	size_t n;
+	FILE *f = fopen(path, "r");
+
+	if (f == NULL) {
+		CHECK(0, "cannot read %s", path);
+		return;
+	}
+	n = fread(buf, 1, sizeof(buf) - 1, f);
+	fclose(f);
+	buf[n] = '\0';
+	key = strstr(buf, "\"host_end\"");
+	comma = key != NULL ? strchr(key, ',') : NULL;
+	if (key == NULL || comma == NULL) {
+		CHECK(0, "the written record has no host_end member to cut");
+		return;
+	}
+	memmove(key, comma + 1, strlen(comma + 1) + 1);
+	write_text(path, buf);
+}
+
+/* A record without host_end is a predecessor's: a creation-time host end
+ * is named vh<pid>-<idx>, and a live-attached one (veth_host set) has no
+ * recorded name, so the name must not be invented for it. */
+static void legacy_host_end(const char *dir)
+{
+	struct handover_record w, r;
+	char path[512], err[256];
+
+	snprintf(path, sizeof(path), "%s/legacy.json", dir);
+	if (handover_record_init(&w, 2) != 0) {
+		CHECK(0, "allocating a record");
+		return;
+	}
+	fill(&w, 1234, 5, 6, 7, 8);
+	CHECK(handover_write(path, &w, err, sizeof(err)) == 0, "write: %s", err);
+	strip_host_end(path);
+	CHECK(handover_read(path, &r, err, sizeof(err)) == 0, "read back: %s", err);
+	CHECK(strcmp(r.containers[0].nets[0].host_end, "vh1234-0") == 0,
+	      "a record without host_end and without veth_host must read vh<pid>-<idx>, got: %s",
+	      r.containers[0].nets[0].host_end);
+	handover_record_free(&r);
+
+	snprintf(w.containers[0].nets[0].veth_host, sizeof(w.containers[0].nets[0].veth_host),
+	         "vh5-1");
+	CHECK(handover_write(path, &w, err, sizeof(err)) == 0, "write: %s", err);
+	strip_host_end(path);
+	CHECK(handover_read(path, &r, err, sizeof(err)) == 0, "read back: %s", err);
+	CHECK(r.containers[0].nets[0].host_end[0] == '\0',
+	      "a record without host_end and with veth_host set must read empty, got: %s",
+	      r.containers[0].nets[0].host_end);
+	handover_record_free(&r);
+	handover_record_free(&w);
 }
 
 static void refusals(const char *dir)
@@ -362,6 +426,7 @@ int main(void)
 		return 1;
 	}
 	round_trip(tmpl);
+	legacy_host_end(tmpl);
 	refusals(tmpl);
 	kernel_checks(tmpl);
 	printf("HANDOVER RECORD: %s\n", g_fail ? "FAIL" : "PASS");

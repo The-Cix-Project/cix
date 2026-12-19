@@ -1168,16 +1168,10 @@ long long read_net_stat(const char *ifname, const char *file)
 }
 
 /*
- * The host-side veth for a container's Nth network attachment. The
- * name is a convention (src/container_net.c coins it at creation from
- * the child's pid), not something stored -- so it is derived in one
- * place rather than re-spelled at each call site, which is how the
- * stats reader and the teardown path came to carry the same format
- * string twice.
- *
- * A live-attached network (ADR-0156) is the exception: it was added to
- * an already-running container and carries its real name, since it was
- * never coined from the pid at all.
+ * The host-side veth for a container's Nth network attachment: the name
+ * recorded for it, never derived again (ADR-0425). registry_create()
+ * records a creation-time name in host_end; a live attachment (ADR-0156)
+ * keeps its own in veth_host. Empty when none is recorded.
  */
 void container_veth_host_name(const struct registry_entry *e, int idx, char *out,
                                       size_t out_size)
@@ -1186,5 +1180,5 @@ void container_veth_host_name(const struct registry_entry *e, int idx, char *out
 		snprintf(out, out_size, "%s", e->nets[idx].veth_host);
 		return;
 	}
-	snprintf(out, out_size, "vh%d-%d", (int)e->handle.pid, idx);
+	snprintf(out, out_size, "%s", e->nets[idx].host_end);
 }

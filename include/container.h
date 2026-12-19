@@ -858,6 +858,16 @@ void cgroup_read_pressure(int cgroup_fd, const char *filename, struct cgroup_pre
  */
 int container_create(const struct container_spec *spec, struct container_handle *out);
 
+/*
+ * #795, ADR-0425: the one place the host end of a container's Nth veth is
+ * named. The name is vh<hex pidfs inode of the container's pidfd>-<idx>.
+ * A pid is reused on a box whose pids wrap, so a name made from it met a
+ * leaked link of an earlier container (File exists); a pidfs inode is
+ * never reused within a boot. Returns 0, or -1 (errno set) when the pidfd
+ * cannot be read or the name would not fit a link name (never truncated).
+ */
+int container_veth_host_name_for(int pidfd, int idx, char *out, size_t out_size);
+
 
 /*
  * True if name is a recognized cap_add exception name (e.g. "CAP_SYS_TIME")

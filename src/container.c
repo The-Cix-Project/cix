@@ -1383,7 +1383,7 @@ int container_create(const struct container_spec *spec, struct container_handle 
 		char net_step[160];
 
 		close(net_pipe[0]);
-		if (container_net_host_setup(spec->nets, spec->net_count, (pid_t)ret, net_pipe[1],
+		if (container_net_host_setup(spec->nets, spec->net_count, (pid_t)ret, pidfd, net_pipe[1],
 		                             net_step, sizeof(net_step)) != 0) {
 			/*
 			 * The child is already blocked reading net_pipe[0]
