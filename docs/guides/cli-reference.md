@@ -401,6 +401,7 @@ Attach one at creation with `container run --volume=NAME:/path[:ro]`, or later w
 | `network set-pool NAME [--alloc-start=IP] [--alloc-end=IP]` | Change the automatic IP range; `none` clears a bound |
 | `network ls` / `network rm NAME` | List / remove |
 | `network ports NAME` | What is plugged into the network's bridge, per port, with counters (#26). A port nothing accounts for prints as `unattributed` |
+| `network remove-port NAME --interface=IFNAME` | Delete a port `network ports` lists as `unattributed` (#803). An uplink or a running container's port is refused (409) |
 | `network attach-interface NAME --interface=IFNAME [--vlan=N]` | Attach a host interface to the network's bridge; `--vlan=` attaches an 802.1q sub-interface instead |
 | `network detach-interface NAME --interface=IFNAME` | Detach it |
 | `network flap-interface IFNAME` | Take a host NIC down and straight back up to recover a stuck link. Run it from the console: a reply over the flapped NIC may not arrive |

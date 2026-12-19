@@ -9159,6 +9159,51 @@ paths:
                 $ref: "#/components/schemas/NetworkPorts"
         "404":
           description: No such network -- the ports of nothing is not an empty list
+  /networks/{name}/ports/{ifname}:
+    delete:
+      summary: Remove a port that belongs to nothing -- deletes the leaked link from the bridge
+      description: >
+        Removes a port `GET /networks/{name}/ports` lists as
+        `kind: "unattributed"`: a link on the bridge that is no uplink
+        and no running container's. The link is deleted from the host,
+        so its peer goes with it. The same decision that labels the port
+        in the list decides here, so a port shown as owned is refused.
+        An uplink leaves through `detachNetworkInterface`, and a
+        container's port when the container stops.
+      operationId: deleteNetworkPort
+      x-cix-invalidates: [listNetworks, getNetwork]
+      x-cix-permission: networks:write
+      x-cix-mcp: tool
+      x-cix-expose: [cli]
+      parameters:
+        - $ref: "#/components/parameters/NetworkName"
+        - name: ifname
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[A-Za-z0-9_\-]{1,15}$'
+      responses:
+        "204":
+          description: Removed
+        "404":
+          description: No such network, or no such port on its bridge
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: The port is an uplink or belongs to a running container
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: The kernel refused the removal
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /networks/{name}/interfaces:
     post:
       summary: >

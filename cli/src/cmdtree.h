@@ -893,6 +893,11 @@ static const char *const n_network_detach_interface_flags[] = {
 	NULL
 };
 
+static const char *const n_network_remove_port_flags[] = {
+	"--interface=",
+	NULL
+};
+
 static const char *const n_network_set_pool_flags[] = {
 	"--alloc-end=",
 	"--alloc-start=",
@@ -906,6 +911,7 @@ static const struct cli_node n_network_subs[] = {
 	{ "flap-interface", NULL, NULL },
 	{ "ls", NULL, NULL },
 	{ "ports", NULL, NULL },
+	{ "remove-port", n_network_remove_port_flags, NULL },
 	{ "rm", NULL, NULL },
 	{ "set-pool", n_network_set_pool_flags, NULL },
 	{ NULL, NULL, NULL },

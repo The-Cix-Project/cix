@@ -229,6 +229,7 @@ Default base URL: `http://127.0.0.1/v1` (port 80, loopback-only by default; see 
 | PUT | `/networks/{name}` | Update a network's auto-allocation window (issue #137) |
 | DELETE | `/networks/{name}` | Remove a network (refused if any container is still attached, or if it carries the management address) |
 | POST | `/networks/{name}/interfaces` | Attach a real host network interface to this network's bridge |
+| DELETE | `/networks/{name}/ports/{ifname}` | Remove a port the list shows as `unattributed`; an uplink or a running container's port is a 409 (#803) |
 | DELETE | `/networks/{name}/interfaces/{ifname}` | Detach a previously-attached interface (refused while the network carries the management address) |
 | GET | `/dhcp` | Every DHCP range and reservation (ADR-0197) |
 | GET | `/dhcp/servers` | Registered DHCP servers, each with its failover partner and state (ADR-0386) |

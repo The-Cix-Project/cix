@@ -18,6 +18,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 /*
  * Pure (no fd) resolver, shared by respond_network_error() below and
@@ -224,6 +225,72 @@ static void net_port_write_link_state(struct json_writer *w, const char *ifname)
 	jw_str(w, buf);
 }
 
+/*
+ * The one decision of what a port on this network's bridge is: an uplink,
+ * a container's veth (running or starting), or unattributed. Listing the ports and
+ * removing one both ask it, so a port is never removable that the list
+ * shows as owned.
+ */
+static void net_port_classify(const struct network_def *net, const char *ifname,
+                              char cnames[][REGISTRY_NAME_MAX], int ccount,
+                              struct net_port *p)
+{
+	int i;
+	int j;
+
+	memset(p, 0, sizeof(*p));
+	snprintf(p->ifname, sizeof(p->ifname), "%s", ifname);
+	p->vlan_id = -1;
+	p->kind = "unattributed";
+	p->sort_group = 2;
+
+	/* An uplink: a real host interface this network was told to
+	 * bridge onto, including a VLAN sub-interface, which is a port
+	 * in its own right while its parent NIC is not one. */
+	for (i = 0; i < net->interface_count; i++) {
+		if (strcmp(net->interfaces[i].ifname, p->ifname) == 0) {
+			p->kind = "uplink";
+			p->vlan_id = net->interfaces[i].vlan_id;
+			p->sort_group = 0;
+			return;
+		}
+	}
+	for (i = 0; i < ccount; i++) {
+		struct registry_entry *e = registry_find(cnames[i]);
+
+		if (e == NULL)
+			continue;
+		for (j = 0; j < e->net_count; j++) {
+			char veth[32];
+
+			if (strcmp(e->nets[j].name, net->name) != 0)
+				continue;
+			/* A container still starting has `running` unset but already
+			 * owns its veth: owned means a recorded veth or a process, so
+			 * a removal cannot hit it in that window. */
+			if (!e->running && e->nets[j].veth_host[0] == '\0' &&
+			    e->handle.pid <= 0)
+				continue;
+			container_veth_host_name(e, j, veth, sizeof(veth));
+			if (strcmp(veth, p->ifname) != 0)
+				continue;
+			p->kind = "container";
+			p->sort_group = 1;
+			snprintf(p->container, sizeof(p->container), "%s", e->name);
+			snprintf(p->container_ifname, sizeof(p->container_ifname), "%s",
+			         e->nets[j].ifname[0] != '\0' ? e->nets[j].ifname : "eth0");
+			{
+				struct in_addr a;
+
+				a.s_addr = e->nets[j].ip_be;
+				if (inet_ntop(AF_INET, &a, p->ip, sizeof(p->ip)) == NULL)
+					p->ip[0] = '\0';
+			}
+			return;
+		}
+	}
+}
+
 void handle_network_ports_get(int fd, const char *name)
 {
 	struct network_def *net = network_find(name);
@@ -236,7 +303,6 @@ void handle_network_ports_get(int fd, const char *name)
 	struct dirent *de;
 	struct json_writer w;
 	int i;
-	int j;
 
 	if (net == NULL) {
 		respond_error(fd, 404, "Not Found", "no such network");
@@ -274,55 +340,7 @@ void handle_network_ports_get(int fd, const char *name)
 		if (de->d_name[0] == '.')
 			continue;
 		p = &ports[port_count];
-		memset(p, 0, sizeof(*p));
-		snprintf(p->ifname, sizeof(p->ifname), "%s", de->d_name);
-		p->vlan_id = -1;
-		p->kind = "unattributed";
-		p->sort_group = 2;
-
-		/* An uplink: a real host interface this network was told to
-		 * bridge onto, including a VLAN sub-interface, which is a port
-		 * in its own right while its parent NIC is not one. */
-		for (i = 0; i < net->interface_count; i++) {
-			if (strcmp(net->interfaces[i].ifname, p->ifname) == 0) {
-				p->kind = "uplink";
-				p->vlan_id = net->interfaces[i].vlan_id;
-				p->sort_group = 0;
-				break;
-			}
-		}
-		if (p->sort_group == 0) {
-			port_count++;
-			continue;
-		}
-		for (i = 0; i < ccount && p->sort_group != 1; i++) {
-			struct registry_entry *e = registry_find(cnames[i]);
-
-			if (e == NULL || !e->running)
-				continue;
-			for (j = 0; j < e->net_count; j++) {
-				char veth[32];
-
-				if (strcmp(e->nets[j].name, name) != 0)
-					continue;
-				container_veth_host_name(e, j, veth, sizeof(veth));
-				if (strcmp(veth, p->ifname) != 0)
-					continue;
-				p->kind = "container";
-				p->sort_group = 1;
-				snprintf(p->container, sizeof(p->container), "%s", e->name);
-				snprintf(p->container_ifname, sizeof(p->container_ifname), "%s",
-				         e->nets[j].ifname[0] != '\0' ? e->nets[j].ifname : "eth0");
-				{
-					struct in_addr a;
-
-					a.s_addr = e->nets[j].ip_be;
-					if (inet_ntop(AF_INET, &a, p->ip, sizeof(p->ip)) == NULL)
-						p->ip[0] = '\0';
-				}
-				break;
-			}
-		}
+		net_port_classify(net, de->d_name, cnames, ccount, p);
 		port_count++;
 	}
 	closedir(d);
@@ -536,6 +554,56 @@ void handle_network_attach_interface(int fd, const char *net_name, const char *b
 	network_write_json_one(net, &w);
 	respond_json(fd, 201, "Created", &w);
 	jw_free(&w);
+}
+
+/*
+ * DELETE /v1/networks/{name}/ports/{ifname}: remove a port nothing owns.
+ * The kernel's brif is asked whether the port is on the bridge, and
+ * net_port_classify() -- the decision the list shows -- whether it is
+ * unattributed. An uplink or a running container's port is a 409; they
+ * leave through detach-interface and the container's own stop.
+ */
+void handle_network_port_delete(int fd, const char *name, const char *ifname)
+{
+	struct network_def *net = network_find(name);
+	struct net_port port;
+	char cnames[REGISTRY_MAX_CONTAINERS][REGISTRY_NAME_MAX];
+	char path[PATH_MAX];
+	int ccount;
+	int rtfd;
+	int rc;
+
+	if (net == NULL) {
+		respond_error(fd, 404, "Not Found", "no such network");
+		return;
+	}
+	snprintf(path, sizeof(path), "/sys/class/net/%s/brif/%s", name, ifname);
+	if (ifname[0] == '\0' || strchr(ifname, '/') != NULL || strcmp(ifname, ".") == 0 ||
+	    strcmp(ifname, "..") == 0 || access(path, F_OK) != 0) {
+		respond_error(fd, 404, "Not Found", "no such port on this network");
+		return;
+	}
+	ccount = registry_list_names(cnames, REGISTRY_MAX_CONTAINERS);
+	net_port_classify(net, ifname, cnames, ccount, &port);
+	if (strcmp(port.kind, "unattributed") != 0) {
+		respond_error(fd, 409, "Conflict", strcmp(port.kind, "uplink") == 0
+		              ? "this port is an uplink: detach it with detach-interface"
+		              : "this port belongs to a running container: stop the container instead");
+		return;
+	}
+	rtfd = rtnl_open();
+	if (rtfd < 0) {
+		respond_error(fd, 500, "Internal Server Error", "could not open rtnetlink");
+		return;
+	}
+	rc = rtnl_link_delete(rtfd, ifname);
+	rtnl_close(rtfd);
+	if (rc != 0) {
+		respond_error(fd, 500, "Internal Server Error", "could not remove the port");
+		return;
+	}
+	http_set_blocking(fd);
+	http_write_response(fd, 204, "No Content", "application/json", "", 0);
 }
 
 void handle_network_detach_interface(int fd, const char *net_name, const char *ifname)

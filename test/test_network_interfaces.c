@@ -97,6 +97,29 @@ static int stop_daemon(pid_t pid)
 	return (WIFEXITED(status) && WEXITSTATUS(status) == 0) ? 0 : -1;
 }
 
+/* 1 when this process holds CAP_NET_ADMIN (bit 12 of CapEff in
+ * /proc/self/status), which creating a veth and starting the daemon's
+ * bridges need. A test box runs commands as an unprivileged user, so
+ * the test says so and passes there; the release selftest runs as root
+ * and runs every case (IT, 2026-12-19, ticket #803). */
+static int have_net_admin(void)
+{
+	char line[256];
+	unsigned long long caps;
+	FILE *f = fopen("/proc/self/status", "r");
+
+	if (f == NULL)
+		return 0;
+	while (fgets(line, sizeof(line), f) != NULL) {
+		if (sscanf(line, "CapEff: %llx", &caps) == 1) {
+			fclose(f);
+			return (int)((caps >> 12) & 1);
+		}
+	}
+	fclose(f);
+	return 0;
+}
+
 int main(void)
 {
 	pid_t daemon_pid;
@@ -105,6 +128,10 @@ int main(void)
 	struct cix_response r;
 	int rtfd;
 
+	if (!have_net_admin()) {
+		printf("skipped: needs CAP_NET_ADMIN\n");
+		return 0;
+	}
 	if (test_data_dir_create(g_data_dir, sizeof(g_data_dir)) != 0)
 		return 1;
 	snprintf(g_image_root, sizeof(g_image_root), "%s/rebuildable/images/netifacetest/rootfs", g_data_dir);
@@ -251,6 +278,104 @@ int main(void)
 	    r.status != 404) {
 		fprintf(stderr, "FAIL: flap nonexistent interface expected 404, got %d\n", r.status);
 		ok = 0;
+	}
+	cix_response_free(&r);
+
+	/* 9. removing a port (#803): a scratch veth enslaved to the bridge
+	 * belongs to nothing and is removed; a running container's port is
+	 * refused and stays; an unknown port and an unknown network 404. */
+	rtfd = rtnl_open();
+	if (rtfd < 0 || rtnl_link_set_master(rtfd, VETH_A, "nifnet") != 0) {
+		fprintf(stderr, "FAIL: could not enslave %s to nifnet\n", VETH_A);
+		ok = 0;
+	}
+	if (rtfd >= 0)
+		rtnl_close(rtfd);
+
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "POST", "/v1/containers",
+	                       "{\"name\":\"portowner\",\"image\":\"netifacetest\","
+	                       "\"services\":[{\"name\":\"main\",\"on_exit\":\"fail-container\",\"cmd\":[\"/bin/daemon_child\",\"30\",\"0\"]}],\"networks\":[\"nifnet\"]}",
+	                       &r) != 0 ||
+	    r.status != 201) {
+		fprintf(stderr, "FAIL: POST portowner, status=%d\n", r.status);
+		ok = 0;
+	}
+	cix_response_free(&r);
+
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "GET", "/v1/networks/nifnet/ports", NULL, &r) != 0 || r.status != 200) {
+		fprintf(stderr, "FAIL: GET nifnet ports, status=%d\n", r.status);
+		ok = 0;
+	} else {
+		const struct json_value *ports = json_object_get(r.json, "ports");
+		const char *scratch_kind = NULL;
+		const char *owned_if = NULL;
+		size_t k;
+
+		for (k = 0; ports != NULL && ports->type == JSON_ARRAY && k < ports->u.array.count; k++) {
+			const struct json_value *p = ports->u.array.items[k];
+			const char *ifn = json_as_string(json_object_get(p, "ifname"));
+			const char *kind = json_as_string(json_object_get(p, "kind"));
+
+			if (ifn == NULL || kind == NULL)
+				continue;
+			if (strcmp(ifn, VETH_A) == 0)
+				scratch_kind = kind;
+			else if (strcmp(kind, "container") == 0)
+				owned_if = ifn;
+		}
+		if (scratch_kind == NULL || strcmp(scratch_kind, "unattributed") != 0) {
+			fprintf(stderr, "FAIL: %s expected unattributed in the port list, got %s\n", VETH_A,
+			        scratch_kind != NULL ? scratch_kind : "(absent)");
+			ok = 0;
+		}
+		if (owned_if == NULL) {
+			fprintf(stderr, "FAIL: no container-kind port listed for portowner\n");
+			ok = 0;
+		} else {
+			char path[128];
+			struct cix_response r2;
+
+			snprintf(path, sizeof(path), "/v1/networks/nifnet/ports/%s", owned_if);
+			memset(&r2, 0, sizeof(r2));
+			if (cix_client_request(&client, "DELETE", path, NULL, &r2) != 0 || r2.status != 409) {
+				fprintf(stderr, "FAIL: removing a container's port expected 409, got %d\n", r2.status);
+				ok = 0;
+			}
+			cix_response_free(&r2);
+		}
+	}
+	cix_response_free(&r);
+
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "DELETE", "/v1/networks/nifnet/ports/" VETH_A, NULL, &r) != 0 ||
+	    r.status != 204) {
+		fprintf(stderr, "FAIL: removing the unattributed port expected 204, got %d\n", r.status);
+		ok = 0;
+	}
+	cix_response_free(&r);
+
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "DELETE", "/v1/networks/nifnet/ports/" VETH_A, NULL, &r) != 0 ||
+	    r.status != 404) {
+		fprintf(stderr, "FAIL: removing the port again expected 404, got %d\n", r.status);
+		ok = 0;
+	}
+	cix_response_free(&r);
+
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "DELETE", "/v1/networks/nosuchnet/ports/" VETH_A, NULL, &r) != 0 ||
+	    r.status != 404) {
+		fprintf(stderr, "FAIL: removing a port of an unknown network expected 404, got %d\n", r.status);
+		ok = 0;
+	}
+	cix_response_free(&r);
+
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "DELETE", "/v1/containers/portowner", NULL, &r) != 0 ||
+	    r.status != 204) {
+		fprintf(stderr, "warning: could not remove 'portowner', status=%d\n", r.status);
 	}
 	cix_response_free(&r);
 

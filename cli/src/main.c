@@ -214,6 +214,7 @@ static const char USAGE_TEXT[] =
 	        "               bridge; --vlan= creates and enslaves an 802.1q sub-interface\n"
 	        "               instead, leaving the parent free for other VLANs/networks\n"
 	        "  network detach-interface NAME --interface=IFNAME\n"
+	        "  network remove-port NAME --interface=IFNAME\n"
 	        "  network flap-interface IFNAME  -- bring a host NIC down then up to recover a\n"
 	        "               stuck link (flap-only; never leaves it down). Run from the console.\n"
 	        "  image create --name=NAME  -- an empty image with no packages, not even a C\n"
@@ -10735,6 +10736,39 @@ static int cmd_network_detach_interface(const struct cix_client *c, int json_mod
 	return emit(&r, json_mode, fmt_removed);
 }
 
+static int cmd_network_remove_port(const struct cix_client *c, int json_mode, int argc,
+                                    char **argv)
+{
+	const char *ifname = NULL;
+	int i;
+	struct cix_response r;
+	char path[256];
+
+	if (argc < 1) {
+		fprintf(stderr, "cixctl: network remove-port requires a network name\n");
+		return 2;
+	}
+	for (i = 1; i < argc; i++) {
+		if (strncmp(argv[i], "--interface=", 12) == 0)
+			ifname = argv[i] + 12;
+		else {
+			fprintf(stderr, "cixctl: unknown network remove-port option '%s'\n", argv[i]);
+			return 2;
+		}
+	}
+	if (ifname == NULL) {
+		fprintf(stderr, "usage: cixctl network remove-port NAME --interface=IFNAME\n");
+		return 2;
+	}
+
+	snprintf(path, sizeof(path), CIX_API_deleteNetworkPort, argv[0], ifname);
+	if (cix_client_request(c, "DELETE", path, NULL, &r) != 0) {
+		fprintf(stderr, "cixctl: could not reach daemon\n");
+		return 1;
+	}
+	return emit(&r, json_mode, fmt_removed);
+}
+
 static void fmt_interface_flap(const struct json_value *v)
 {
 	const char *iface = json_str_field(v, "interface");
@@ -11007,7 +11041,8 @@ static int cmd_network(const struct cix_client *c, int json_mode, int argc, char
 	        "       cixctl network ports NAME  -- what is plugged into this network's\n"
 	        "                                       bridge right now, and each port's traffic\n"
 		        "       cixctl network attach-interface NAME --interface=IFNAME [--vlan=N]\n"
-		        "       cixctl network detach-interface NAME --interface=IFNAME\n");
+		        "       cixctl network detach-interface NAME --interface=IFNAME\n"
+		        "       cixctl network remove-port NAME --interface=IFNAME\n");
 		return 2;
 	}
 	sub = argv[0];
@@ -11025,6 +11060,8 @@ static int cmd_network(const struct cix_client *c, int json_mode, int argc, char
 		return cmd_network_attach_interface(c, json_mode, argc - 1, argv + 1);
 	if (strcmp(sub, "detach-interface") == 0)
 		return cmd_network_detach_interface(c, json_mode, argc - 1, argv + 1);
+	if (strcmp(sub, "remove-port") == 0)
+		return cmd_network_remove_port(c, json_mode, argc - 1, argv + 1);
 	if (strcmp(sub, "flap-interface") == 0)
 		return cmd_network_flap_interface(c, json_mode, argc - 1, argv + 1);
 

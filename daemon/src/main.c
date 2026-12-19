@@ -33416,6 +33416,11 @@ static void op_getNetworkPorts(const struct api_ctx *ctx)
 	handle_network_ports_get(ctx->fd, ctx->p[0]);
 }
 
+static void op_deleteNetworkPort(const struct api_ctx *ctx)
+{
+	handle_network_port_delete(ctx->fd, ctx->p[0], ctx->p[1]);
+}
+
 static void op_attachNetworkInterface(const struct api_ctx *ctx)
 {
 	handle_network_attach_interface(ctx->fd, ctx->p[0], ctx->req->body, ctx->req->body_len);
