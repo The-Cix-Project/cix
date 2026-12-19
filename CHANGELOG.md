@@ -21385,6 +21385,7 @@ Verified end-to-end against a live, twice-restarted daemon, no QEMU needed (pure
 
 ## 2026-12-19
 
+- #805: Pin the bare-name grant rule in a test, and measure the teardown rename with dummy devices in a throwaway netns. I added `test_name_reuse()` to `test/test_devicematch.c`. It pins ADR-0345's rule that a bare `net:wlan0` ref resolves to whichever device holds the name now. I made no changes this round.  On the box, `make build/test_devicematch && ./build/test_devicematch` compiles clean under `tcc -Wall -Werror` and prints `test_devicematch: PASS` (exit 0). I did not run the four hibr suites the TESTS note listed (agents, chat, org, web). Their scripts are not in this repository.  I skipped the dummy-device  [cut]
 - #807: pkg fetch: a non-resumable source (GitHub tag archive) fails forever after one interrupted download ('Cannot resume'). I fixed the "Cannot resume" loop. I did not add item 3, dropping one source's cached or partial file, and nothing has been run since the fix.  - **What I changed:** `perform_one()` in `daemon/src/curlfetch.c` now always sets `CURLOPT_RESUME_FROM_LARGE`, including to 0. Before, it set it only when `resume_from > 0`. The easy handle is reused, so after a "Cannot resume" error the old resume offset stayed on it and curl kept sending `Range: bytes=N-` on the fetch from byte 0. That is the reviewer's [cut]
 
 ## Phase 16 (parts 1-2): host OS update mechanism (root + kernel), and automatic package updates

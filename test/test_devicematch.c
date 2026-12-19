@@ -178,6 +178,35 @@ static void test_mac(void)
 	}
 }
 
+/*
+ * A bare kernel-name ref (`wlan0`, no mapping) means whichever device
+ * holds that name now. That is ADR-0345's documented rule, not a defect:
+ * only a mapping (a mac) follows a device. interface_host_name() in
+ * devicegrant.c turns a bare ref into "net:<name>", and the record with
+ * that id is what a grant resolves to. test_mac() covers the mac side.
+ */
+static void test_name_reuse(void)
+{
+	int idx;
+
+	build_fixture();
+	idx = device_record_index(g_recs, g_n, "net:wlan0");
+	if (idx < 0 || strcmp(g_recs[idx].mac, "98:25:4a:5b:de:5b") != 0) {
+		fprintf(stderr, "  FAIL: net:wlan0 is not the first device before the name is reused\n");
+		g_failures++;
+		return;
+	}
+	/* The first radio leaves, and another device takes the name wlan0. */
+	snprintf(g_recs[idx].mac, sizeof(g_recs[idx].mac), "aa:bb:cc:dd:ee:01");
+	idx = device_record_index(g_recs, g_n, "net:wlan0");
+	if (idx < 0 || strcmp(g_recs[idx].mac, "aa:bb:cc:dd:ee:01") != 0) {
+		fprintf(stderr, "  FAIL: net:wlan0 did not resolve to the device holding the name now\n");
+		g_failures++;
+	}
+	/* The first device's identity did not stay with the name. */
+	expect(DEVICEMATCH_MAC, "98:25:4a:5b:de:5b", 0, NULL);
+}
+
 static void test_disks(void)
 {
 	build_fixture();
@@ -229,6 +258,7 @@ int main(void)
 	printf("test_devicematch:\n");
 	test_usb_serial();
 	test_mac();
+	test_name_reuse();
 	test_disks();
 	test_exact_is_a_location();
 	test_one_id_one_record();
