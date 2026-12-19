@@ -195,8 +195,13 @@ int main(void)
 	expect("unknown kind", "somepkg", "sourceforge", NULL, 0, PIPELINE_DISCOVER, PIPELINE_FAILED,
 	        NULL, "sourceforge");
 
-	if (srcpolicy_default_set("stable", "n", err, sizeof(err)) != 0) {
-		fprintf(stderr, "  FAIL: default_set: %s\n", err);
+	/* #814: a pinned kernel policy chooses no channel, so the kernel cannot roll. */
+	expect("kernel policy pinned", "kernel", "kernel.org", KERNEL_RECIPES, 2, PIPELINE_RESOLVE,
+	        PIPELINE_FAILED, NULL, "pinned");
+
+	/* #814: the pipeline's channel is the kernel policy's, with no setting of its own. */
+	if (kernelpolicy_set_channel(KERNEL_CHANNEL_STABLE) != 0) {
+		fprintf(stderr, "  FAIL: kernel policy set stable\n");
 		return 1;
 	}
 
@@ -221,15 +226,15 @@ int main(void)
 	 * resolves 6.18.46; the highest recipe on disk is 7.2.3-2, which is
 	 * GREATER -- and a recipe for 6.18.46 still needs writing.
 	 */
-	if (srcpolicy_set("kernel", "kernel.org", "longterm", "n", err, sizeof(err)) != 0) {
-		fprintf(stderr, "  FAIL: set longterm: %s\n", err);
+	if (kernelpolicy_set_channel(KERNEL_CHANNEL_LONGTERM) != 0) {
+		fprintf(stderr, "  FAIL: kernel policy set longterm\n");
 		return 1;
 	}
 	expect("longterm n (recipe ahead)", "kernel", "kernel.org", KERNEL_RECIPES, 2,
 	        PIPELINE_AUTHOR, PIPELINE_BLOCKED, "6.18.46", "6.18.46");
 
 	/* One release LINE back is a different question, and resolves. */
-	if (srcpolicy_set("kernel", "kernel.org", "longterm", "n-1", err, sizeof(err)) != 0) {
+	if (srcpolicy_set("kernel", "kernel.org", "", "n-1", err, sizeof(err)) != 0) {
 		fprintf(stderr, "  FAIL: set longterm n-1: %s\n", err);
 		return 1;
 	}
@@ -241,7 +246,8 @@ int main(void)
 	 * and the reason has to name the feed's own limitation -- otherwise
 	 * an operator reads "not found" and has nowhere to go.
 	 */
-	if (srcpolicy_set("kernel", "kernel.org", "stable", "n-0.1", err, sizeof(err)) != 0) {
+	if (kernelpolicy_set_channel(KERNEL_CHANNEL_STABLE) != 0 ||
+	    srcpolicy_set("kernel", "kernel.org", "", "n-0.1", err, sizeof(err)) != 0) {
 		fprintf(stderr, "  FAIL: set stable n-0.1: %s\n", err);
 		return 1;
 	}

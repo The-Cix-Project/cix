@@ -15,6 +15,7 @@
  * only registered kind. That is a real gap and is recorded here rather
  * than papered over with a fake registration.
  */
+#include "kernelpolicy.h"
 #include "srcpolicy.h"
 #include "srcdepth.h"
 
@@ -72,6 +73,7 @@ static void expect_effective(const char *name, const char *kind, int want_ok,
 int main(void)
 {
 	char err[256];
+	char kp_path[256];
 	struct srcpolicy p;
 
 	snprintf(g_path, sizeof(g_path), "/tmp/cix_srcpolicy_test_%d.json", (int)getpid());
@@ -92,44 +94,49 @@ int main(void)
 	}
 
 	/*
-	 * With no default channel, a kind that HAS channels cannot roll --
-	 * there is no defensible pick between mainline and longterm.
+	 * #814: the kernel.org channel is the kernel policy's, and nobody
+	 * else's. A pinned kernel policy chooses none, so the kernel cannot
+	 * roll, and the refusal says why.
 	 */
-	expect_effective("kernel", "kernel.org", 0, NULL, "choose one");
+	snprintf(kp_path, sizeof(kp_path), "/tmp/cix_srcpolicy_kp_%d.json", (int)getpid());
+	unlink(kp_path);
+	if (kernelpolicy_init(kp_path) != 0)
+		bad("kernelpolicy init%s%s", "", "");
+	expect_effective("kernel", "kernel.org", 0, NULL, "pinned");
 
-	/* THE DEFAULT ACTS: setting it globally makes the package roll. */
-	if (srcpolicy_default_set("stable", "n", err, sizeof(err)) != 0)
-		bad("default_set: %s%s", err, "");
+	/* THE KERNEL POLICY ACTS: its channel is the package's channel. */
+	if (kernelpolicy_set_channel(KERNEL_CHANNEL_STABLE) != 0)
+		bad("kernel policy set stable%s%s", "", "");
 	expect_effective("kernel", "kernel.org", 1, "stable", NULL);
+	if (kernelpolicy_set_channel(KERNEL_CHANNEL_LONGTERM) != 0)
+		bad("kernel policy set longterm%s%s", "", "");
+	expect_effective("kernel", "kernel.org", 1, "longterm", NULL);
+	if (kernelpolicy_set_channel(KERNEL_CHANNEL_STABLE) != 0)
+		bad("kernel policy set stable%s%s", "", "");
 
-	/*
-	 * A default naming a channel this kind does not publish is dropped
-	 * rather than obeyed, and the package then reports what IT needs.
-	 * The message must be actionable for this package, not a complaint
-	 * about a global setting that is fine for other packages.
-	 */
+	/* The platform default is not consulted for it, valid or not. */
 	if (srcpolicy_default_set("lts", "n", err, sizeof(err)) != 0)
 		bad("default_set lts: %s%s", err, "");
-	expect_effective("kernel", "kernel.org", 0, NULL, "choose one");
+	expect_effective("kernel", "kernel.org", 1, "stable", NULL);
 
-	/* A per-package entry overrides the default. */
-	if (srcpolicy_set("kernel", "kernel.org", "longterm", "n-1", err, sizeof(err)) != 0)
-		bad("set kernel: %s%s", err, "");
-	expect_effective("kernel", "kernel.org", 1, "longterm", NULL);
+	/* A per-package channel would be a second setting: refused. */
+	if (srcpolicy_set("kernel", "kernel.org", "longterm", "n-1", err, sizeof(err)) == 0)
+		bad("a per-package kernel channel was accepted%s%s", "", "");
+	else if (strstr(err, "kernel policy") == NULL)
+		bad("refusal did not name the kernel policy: %s%s", err, "");
+	else
+		printf("  set kernel channel     refused: %s\n", err);
+
+	/* A depth alone is the package's own and is kept. */
+	if (srcpolicy_set("kernel", "kernel.org", "", "n-1", err, sizeof(err)) != 0)
+		bad("set kernel depth: %s%s", err, "");
+	expect_effective("kernel", "kernel.org", 1, "stable", NULL);
 	srcpolicy_get("kernel", &p);
 	if (!p.explicit_entry || strcmp(p.depth, "n-1") != 0)
 		bad("override not recorded: depth=%s explicit=%s", p.depth, p.explicit_entry ? "y" : "n");
 
-	/* Invalid channel refused AT SET TIME, with the valid list. */
-	if (srcpolicy_set("kernel", "kernel.org", "lts", "n", err, sizeof(err)) == 0)
-		bad("an invented channel was accepted%s%s", "", "");
-	else if (strstr(err, "longterm") == NULL)
-		bad("set-time refusal did not list channels: %s%s", err, "");
-	else
-		printf("  set invented channel   refused: %s\n", err);
-
 	/* Invalid depth refused, naming the grammar. */
-	if (srcpolicy_set("kernel", "kernel.org", "stable", "n-1.2.3", err, sizeof(err)) == 0)
+	if (srcpolicy_set("kernel", "kernel.org", "", "n-1.2.3", err, sizeof(err)) == 0)
 		bad("bad depth accepted%s%s", "", "");
 	else
 		printf("  set bad depth          refused: %s\n", err);
@@ -148,10 +155,10 @@ int main(void)
 	if (srcpolicy_init(g_path) != 0)
 		bad("re-init failed%s%s", "", "");
 	srcpolicy_get("kernel", &p);
-	if (!p.explicit_entry || strcmp(p.channel, "longterm") != 0 || strcmp(p.depth, "n-1") != 0)
+	if (!p.explicit_entry || p.channel[0] != '\0' || strcmp(p.depth, "n-1") != 0)
 		bad("after reload: channel=%s depth=%s", p.channel, p.depth);
 	else
-		printf("  survives reload        -> longterm / n-1\n");
+		printf("  survives reload        -> depth n-1\n");
 	srcpolicy_default_get(&p);
 	if (strcmp(p.channel, "lts") != 0)
 		bad("default channel lost across reload: \"%s\"%s", p.channel, "");
@@ -196,16 +203,17 @@ int main(void)
 		    p.explicit_entry ? "explicit" : "inherited");
 	else
 		printf("  unpin                  -> back to nothing recorded\n");
-	if (srcpolicy_set("kernel", "kernel.org", "longterm", "n-1", err, sizeof(err)) != 0 ||
+	if (srcpolicy_set("kernel", "kernel.org", "", "n-1", err, sizeof(err)) != 0 ||
 	    srcpolicy_set_pinned("kernel", 1, err, sizeof(err)) != 0 ||
 	    srcpolicy_set_pinned("kernel", 0, err, sizeof(err)) != 0)
 		bad("pin and unpin over a policy failed: %s%s", err, "");
 	srcpolicy_get("kernel", &p);
-	if (p.pinned || !p.explicit_entry || strcmp(p.channel, "longterm") != 0)
-		bad("unpinning must leave the package's own policy: channel=%s, %s", p.channel,
+	if (p.pinned || !p.explicit_entry || strcmp(p.depth, "n-1") != 0)
+		bad("unpinning must leave the package's own policy: depth=%s, %s", p.depth,
 		    p.explicit_entry ? "explicit" : "inherited");
 	else
-		printf("  unpin keeps a policy   -> longterm\n");
+		printf("  unpin keeps a policy   -> n-1\n");
+	unlink(kp_path);
 	unlink(g_path);
 	if (g_failures != 0) {
 		fprintf(stderr, "test_srcpolicy: %d failure(s)\n", g_failures);

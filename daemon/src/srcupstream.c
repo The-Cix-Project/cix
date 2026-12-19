@@ -74,13 +74,22 @@ static long giteatags_fetched_at(const char *package)
 	return srcgitea_fetched_at(package);
 }
 
+/* #814: the channel is the kernel policy's, the one setting for it. */
+static const char *kernelorg_owned_channel(void)
+{
+	enum kernel_channel c = kernelpolicy_channel();
+
+	return c == KERNEL_CHANNEL_PINNED ? NULL : kernel_channel_name(c);
+}
+
 static const struct srcupstream_kind KINDS[] = {
 	{ "kernel.org", KORG_CHANNELS,
 	  "kernel.org releases.json; checksums from its signed sha256sums.asc",
-	  kernelorg_candidates, kernelorg_fetched_at, NULL },
+	  kernelorg_candidates, kernelorg_fetched_at, NULL, kernelorg_owned_channel,
+	  "the kernel policy" },
 	{ "gitea-tags", NULL,
 	  "the tags of the package's own Gitea repository, read from its upstream source template",
-	  giteatags_candidates, giteatags_fetched_at, srcgitea_error },
+	  giteatags_candidates, giteatags_fetched_at, srcgitea_error, NULL, NULL },
 };
 
 size_t srcupstream_candidates(const struct srcupstream_kind *kind, const char *package,

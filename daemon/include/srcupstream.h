@@ -105,6 +105,17 @@ struct srcupstream_kind {
 	 * that a refresh will never fill.
 	 */
 	int (*problem)(const char *package, char *out, size_t out_size);
+	/*
+	 * Optional (NULL for most kinds). A kind whose channel is already an
+	 * operator setting of its own (kernel.org: the kernel policy, #65)
+	 * names it here, so the pipeline reads that one setting and never
+	 * keeps a second channel per package (#814). Returns the channel's
+	 * name, or NULL when that setting chooses none (the kernel's
+	 * "pinned"). A kind with this hook refuses a per-package channel.
+	 */
+	const char *(*owned_channel)(void);
+	/* Names the setting that owns the channel, for error text. */
+	const char *owner;
 };
 
 size_t srcupstream_count(void);

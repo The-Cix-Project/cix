@@ -249,7 +249,20 @@ int srcpolicy_set(const char *name, const char *kind_name, const char *channel,
 	 * different sentences and only one of them names the mistake.
 	 */
 	if (kind_name != NULL && kind_name[0] != '\0') {
-		if (srcupstream_check(kind_name, c, err, err_size) != SRCUPSTREAM_OK)
+		const struct srcupstream_kind *k = srcupstream_find(kind_name);
+
+		/* #814: one setting owns this channel; a second is refused. */
+		if (k != NULL && k->owned_channel != NULL && c[0] != '\0') {
+			if (err != NULL)
+				snprintf(err, err_size,
+				          "upstream \"%s\" takes its channel from %s; set it there, not "
+				          "per package",
+				          k->name, k->owner);
+			return -1;
+		}
+		/* An owned channel is never chosen here, so there is none to check. */
+		if ((k == NULL || k->owned_channel == NULL) &&
+		    srcupstream_check(kind_name, c, err, err_size) != SRCUPSTREAM_OK)
 			return -1;
 	} else if (c[0] != '\0') {
 		if (err != NULL)
@@ -363,19 +376,38 @@ int srcpolicy_effective_for_kind(const char *name, const char *kind_name,
 	}
 
 	/*
-	 * A DEFAULT CHANNEL IS A PREFERENCE, NOT A MANDATE.
-	 *
-	 * If the package has no entry of its own and the global default
-	 * names a channel this kind does not publish, that is not an error
-	 * in the default -- the default is right for the packages it fits.
-	 * It simply does not apply here, so it is dropped and the kind is
-	 * asked again with nothing chosen. A kind with no channels then
-	 * succeeds (correct: there was never anything to choose), and one
-	 * with channels reports that it needs an explicit choice for THIS
-	 * package -- which is the actionable sentence.
+	 * #814: a kind whose channel is another setting's (kernel.org: the
+	 * kernel policy) takes it from there and from nowhere else, so a
+	 * package entry and the platform default are not consulted.
 	 */
-	if (!p.explicit_entry && p.channel[0] != '\0' &&
-	    srcupstream_check_channel(kind, p.channel, NULL, 0) != SRCUPSTREAM_OK) {
+	if (kind->owned_channel != NULL) {
+		const char *owned = kind->owned_channel();
+
+		if (owned == NULL) {
+			if (err != NULL)
+				snprintf(err, err_size,
+				          "package \"%s\" takes its channel from %s, which chooses none "
+				          "(pinned); set it to roll",
+				          name, kind->owner);
+			return -1;
+		}
+		snprintf(p.channel, sizeof(p.channel), "%s", owned);
+		if (out != NULL)
+			snprintf(out->channel, sizeof(out->channel), "%s", owned);
+	} else if (!p.explicit_entry && p.channel[0] != '\0' &&
+	           srcupstream_check_channel(kind, p.channel, NULL, 0) != SRCUPSTREAM_OK) {
+		/*
+		 * A DEFAULT CHANNEL IS A PREFERENCE, NOT A MANDATE.
+		 *
+		 * If the package has no entry of its own and the global default
+		 * names a channel this kind does not publish, that is not an error
+		 * in the default -- the default is right for the packages it fits.
+		 * It simply does not apply here, so it is dropped and the kind is
+		 * asked again with nothing chosen. A kind with no channels then
+		 * succeeds (correct: there was never anything to choose), and one
+		 * with channels reports that it needs an explicit choice for THIS
+		 * package -- which is the actionable sentence.
+		 */
 		p.channel[0] = '\0';
 		if (out != NULL)
 			out->channel[0] = '\0';

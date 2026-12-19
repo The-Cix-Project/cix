@@ -1634,9 +1634,11 @@ A kind that publishes one linear sequence reports `channels: null` — deliberat
 An invented channel is refused **at configuration time**, with the valid list:
 
 ```
-PUT /v1/pkg/kernel/source-policy {"channel":"lts"}
--> 400 upstream "kernel.org" does not publish a "lts" channel; it has mainline, stable, longterm
+PUT /v1/pkg/hypothetical/source-policy {"channel":"lts"}
+-> 400 upstream "<kind>" does not publish a "lts" channel; it has <the kind's channels>
 ```
+
+**kernel.org's channel is the kernel policy's** (#814): `PUT /v1/system/kernel-policy` is the one setting for it, the package pipeline reads it, and a per-package channel (or the platform default) never applies to a `kernel.org` package. A per-package channel for one is a 400 naming the kernel policy; a `pinned` kernel policy chooses none, so the pipeline row says so instead of resolving.
 
 That matters because the alternative is accepting it and failing later as an empty resolution. "You asked for a channel that does not exist" and "nothing found" read completely differently to whoever has to fix it, and only one of them names the mistake.
 
@@ -1679,8 +1681,8 @@ The default channel is a **preference, not a mandate**. It applies wherever the 
 cixctl pkg upstreams
 cixctl pkg source policy ls
 cixctl pkg source policy set-default --channel=stable --depth=n
-cixctl pkg source policy set kernel --channel=longterm --depth=n-1
-cixctl pkg source policy clear kernel
+cixctl pkg source policy set hibr --depth=n-1
+cixctl pkg source policy clear hibr
 ```
 
 ## Schedules — one scheduler for everything on a clock (ADR-0257)

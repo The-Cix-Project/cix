@@ -5786,9 +5786,11 @@ paths:
         in the kernel recipe.
 
         Selecting a channel changes what is **reported**; it never moves
-        the pin, and never fetches anything on its own.
+        the pin, and never fetches anything on its own. It is also the
+        channel the package pipeline resolves `kernel.org` packages in
+        (#814), so there is no per-package channel for them.
       operationId: setKernelPolicy
-      x-cix-invalidates: [getKernelPolicy]
+      x-cix-invalidates: [getKernelPolicy, getSourceCatalogue]
       x-cix-permission: config:write
       x-cix-mcp: tool
       x-cix-expose: [cli, web]

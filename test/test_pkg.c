@@ -10656,13 +10656,13 @@ skip_resume:
 			cix_response_free(&r);
 			jw_free(&w);
 
-			/* No platform default channel exists until an operator sets
-			 * one, and kernel.org has channels: kfake gets its own. */
+			/* kernel.org's channel is the kernel policy's (#814); a
+			 * per-package channel is refused, so the policy is set. */
 			memset(&r, 0, sizeof(r));
-			if (cix_client_request(&client, "PUT", "/v1/pkg/kfake/source-policy",
-			                       "{\"channel\":\"stable\",\"depth\":\"n\"}", &r) != 0 ||
+			if (cix_client_request(&client, "PUT", "/v1/system/kernel-policy",
+			                       "{\"channel\":\"stable\"}", &r) != 0 ||
 			    r.status != 200) {
-				fprintf(stderr, "FAIL: rung 2 setting kfake's source policy got %d: %s\n",
+				fprintf(stderr, "FAIL: rung 2 setting the kernel policy got %d: %s\n",
 				        r.status, r.body != NULL ? r.body : "");
 				ok = 0;
 			}
