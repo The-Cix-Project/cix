@@ -911,6 +911,91 @@ int main(void)
 	      "ADR-0382: GET /v1/pkg/cache reports the source cache");
 	cix_response_free(&r);
 
+	/* --- scenario 6c (#808): drop one source's files, not the whole cache.
+	 * Three source-cache entries and one partial file a fetch left are
+	 * written where the daemon keeps them. sha256 B goes by its hash, the
+	 * partial file by its recipe, and cachetest's own entry (scenario 6b's)
+	 * by its recipe; A and C must survive all three. --- */
+	if (geteuid() != 0) {
+		/* Test boxes run unprivileged by design (IT, 2026-12-20); the
+		 * cix-root image build's selftest runs this scenario as root. */
+		printf("scenario 6c (#808): skipped: needs root\n");
+	} else {
+		char sha_a[65], sha_b[65], sha_c[65];
+		char dir_src[PATH_MAX], dir_cache[PATH_MAX], p[PATH_MAX], q[PATH_MAX];
+		char req[300];
+		int k;
+
+		for (k = 0; k < 64; k++) {
+			sha_a[k] = 'a';
+			sha_b[k] = 'b';
+			sha_c[k] = 'c';
+		}
+		sha_a[64] = sha_b[64] = sha_c[64] = '\0';
+		snprintf(dir_src, sizeof(dir_src), "%s/sources", g_pkg_state_dir);
+		snprintf(dir_cache, sizeof(dir_cache), "%s/source-cache", g_pkg_state_dir);
+		CHECK(run_cmd("mkdir -p %s %s && echo a > %s/%s && echo b > %s/%s && echo c > %s/%s && "
+		              "echo part > %s/c0-droptest-1.0-1-0.src",
+		              dir_src, dir_cache, dir_cache, sha_a, dir_cache, sha_b, dir_cache, sha_c,
+		              dir_src) == 0,
+		      "#808: write source-cache entries and a partial source file");
+
+		memset(&r, 0, sizeof(r));
+		CHECK(cix_client_request(&client, "DELETE", "/v1/pkg/cache/sources", NULL, &r) == 0 &&
+		              r.status == 400,
+		      "#808: selecting nothing is a 400");
+		cix_response_free(&r);
+		memset(&r, 0, sizeof(r));
+		CHECK(cix_client_request(&client, "DELETE",
+		                         "/v1/pkg/cache/sources?recipe=droptest&version=1.0-1&sha256=bbbb",
+		                         NULL, &r) == 0 &&
+		              r.status == 400,
+		      "#808: selecting by recipe and sha256 together is a 400");
+		cix_response_free(&r);
+
+		snprintf(req, sizeof(req), "/v1/pkg/cache/sources?sha256=%s", sha_b);
+		memset(&r, 0, sizeof(r));
+		CHECK(cix_client_request(&client, "DELETE", req, NULL, &r) == 0 && r.status == 200 &&
+		              r.body != NULL && strstr(r.body, sha_b) != NULL &&
+		              strstr(r.body, "\"cached\"") != NULL,
+		      "#808: dropping by sha256 answers the entry it removed");
+		cix_response_free(&r);
+		snprintf(p, sizeof(p), "%s/%s", dir_cache, sha_b);
+		snprintf(q, sizeof(q), "%s/%s", dir_cache, sha_a);
+		CHECK(access(p, F_OK) != 0 && access(q, F_OK) == 0,
+		      "#808: only the entry named by its sha256 is gone");
+		memset(&r, 0, sizeof(r));
+		CHECK(cix_client_request(&client, "DELETE", req, NULL, &r) == 0 && r.status == 404,
+		      "#808: dropping what is no longer there is a 404");
+		cix_response_free(&r);
+
+		memset(&r, 0, sizeof(r));
+		CHECK(cix_client_request(&client, "DELETE",
+		                         "/v1/pkg/cache/sources?recipe=droptest&version=1.0-1", NULL,
+		                         &r) == 0 &&
+		              r.status == 200 && r.body != NULL &&
+		              strstr(r.body, "c0-droptest-1.0-1-0.src") != NULL &&
+		              strstr(r.body, "\"fetched\"") != NULL,
+		      "#808: dropping by recipe answers the partial file it removed");
+		cix_response_free(&r);
+		snprintf(p, sizeof(p), "%s/c0-droptest-1.0-1-0.src", dir_src);
+		snprintf(q, sizeof(q), "%s/%s", dir_cache, sha_c);
+		CHECK(access(p, F_OK) != 0 && access(q, F_OK) == 0,
+		      "#808: the partial file is gone and an unrelated entry is not");
+
+		memset(&r, 0, sizeof(r));
+		CHECK(cix_client_request(&client, "DELETE",
+		                         "/v1/pkg/cache/sources?recipe=cachetest&version=1.0-1", NULL,
+		                         &r) == 0 &&
+		              r.status == 200 && r.body != NULL && strstr(r.body, sha256) != NULL,
+		      "#808: dropping by recipe also removes the source-cache entry its source declares");
+		cix_response_free(&r);
+		snprintf(p, sizeof(p), "%s/%s", dir_cache, sha256);
+		snprintf(q, sizeof(q), "%s/%s", dir_cache, sha_a);
+		CHECK(access(p, F_OK) != 0 && access(q, F_OK) == 0,
+		      "#808: cachetest's entry is gone and the others stay");
+	}
+
 	/* --- scenario 6: cache-clear, both caches (ADR-0382) --- */
 	memset(&r, 0, sizeof(r));
 	CHECK(cix_client_request(&client, "DELETE", "/v1/pkg/cache", NULL, &r) == 0 && r.status == 204,

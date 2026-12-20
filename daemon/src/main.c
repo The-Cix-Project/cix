@@ -32549,6 +32549,30 @@ static void op_deletePkgCache(const struct api_ctx *ctx)
 	handle_pkg_cache_delete(ctx->fd);
 }
 
+/* DELETE /v1/pkg/cache/sources (#808): one source's cached or partial files. */
+static void op_deletePkgCacheSources(const struct api_ctx *ctx)
+{
+	char recipe[PKG_NAME_MAX + 1] = "", version[PKG_VERSION_MAX + 1] = "", sha[80] = "";
+	char err[200];
+	struct json_writer w;
+	int rc;
+
+	(void)url_query_param(ctx->req->path, "recipe", recipe, sizeof(recipe));
+	(void)url_query_param(ctx->req->path, "version", version, sizeof(version));
+	(void)url_query_param(ctx->req->path, "sha256", sha, sizeof(sha));
+	jw_init(&w);
+	rc = pkg_source_cache_drop(recipe, version, sha, &w, err, sizeof(err));
+	if (rc == 400)
+		respond_error(ctx->fd, 400, "Bad Request", err);
+	else if (rc == 404)
+		respond_error(ctx->fd, 404, "Not Found", err);
+	else if (rc == 409)
+		respond_error(ctx->fd, 409, "Conflict", err);
+	else
+		respond_json(ctx->fd, 200, "OK", &w);
+	jw_free(&w);
+}
+
 /* GET /v1/pkg/repositories */
 static void op_listPkgRepositories(const struct api_ctx *ctx)
 {

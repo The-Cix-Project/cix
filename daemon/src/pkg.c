@@ -23724,6 +23724,153 @@ void pkg_cache_clear(void)
 	pkg_announce_cache();
 }
 
+/*
+ * #808: does a file in g_sources_dir belong to recipe name@version? Its
+ * name is "c<slot>-<name>-<version>-<index>.src", or that plus ".sha256"
+ * (source_download_path(), source_hash_record()). The version is required
+ * because "foo-bar-1.0-0" cannot be told from package foo at version
+ * "bar-1.0" by its name alone. 1 and the slot when it does.
+ */
+static int source_file_is_recipes(const char *fname, const char *name, const char *version,
+                                  int *out_slot)
+{
+	char want[PKG_NAME_MAX + PKG_VERSION_MAX + 4];
+	size_t n = strlen(fname);
+	const char *p = fname;
+	int slot = 0;
+
+	if (n > 7 && strcmp(fname + n - 7, ".sha256") == 0)
+		n -= 7;
+	if (n < 5 || strncmp(fname + n - 4, ".src", 4) != 0 || *p++ != 'c' || *p < '0' || *p > '9')
+		return 0;
+	while (*p >= '0' && *p <= '9')
+		slot = slot * 10 + (*p++ - '0');
+	snprintf(want, sizeof(want), "-%s-%s-", name, version);
+	if (strncmp(p, want, strlen(want)) != 0)
+		return 0;
+	p += strlen(want);
+	if (p >= fname + n - 4 || *p < '0' || *p > '9')
+		return 0;
+	while (p < fname + n - 4 && *p >= '0' && *p <= '9')
+		p++;
+	if (p != fname + n - 4)
+		return 0;
+	*out_slot = slot;
+	return 1;
+}
+
+/* Unlinks dir/fname and adds it to the answer: kind is "fetched" (a file a
+ * fetch left, possibly partial) or "cached" (a source-cache entry). */
+static int source_drop_one(struct json_writer *w, const char *dir, const char *fname,
+                           const char *kind)
+{
+	char path[PATH_MAX];
+	struct stat st;
+
+	if (snprintf(path, sizeof(path), "%s/%s", dir, fname) >= (int)sizeof(path) ||
+	    lstat(path, &st) != 0 || !S_ISREG(st.st_mode) || unlink(path) != 0)
+		return 0;
+	jw_obj_open(w);
+	jw_key(w, "kind");
+	jw_str(w, kind);
+	jw_key(w, "name");
+	jw_str(w, fname);
+	jw_key(w, "bytes");
+	jw_int(w, (long long)st.st_size);
+	jw_obj_close(w);
+	return 1;
+}
+
+/*
+ * #808: drops one source's files, by recipe (name and version) or by
+ * sha256, without touching the rest of either cache. The recipe's own
+ * files in the sources directory (partial or complete) go, and so do the
+ * source-cache entries its sources declare; a sha256 drops that one
+ * source-cache entry. A recipe whose fetch slot is running is refused
+ * before anything is removed. Writes {"removed":[...]} to w.
+ * Returns 0, or a status for the caller: 400 (bad selection, message in
+ * err), 404 (nothing matched) or 409 (a fetch is running, message in err).
+ */
+int pkg_source_cache_drop(const char *name, const char *version, const char *sha256,
+                          struct json_writer *w, char *err, size_t err_size)
+{
+	static struct pkg_recipe recipe; /* large; the loop is one thread */
+	char cached[PATH_MAX], sha_list[16][PKG_SHA256_MAX];
+	int nsha = 0, removed = 0, i, slot;
+	DIR *d;
+	struct dirent *de;
+
+	err[0] = '\0';
+	if ((name == NULL || name[0] == '\0') == (sha256 == NULL || sha256[0] == '\0')) {
+		snprintf(err, err_size, "select one source: recipe with version, or sha256");
+		return 400;
+	}
+	if (sha256 != NULL && sha256[0] != '\0') {
+		if (version != NULL && version[0] != '\0') {
+			snprintf(err, err_size, "version goes with recipe, not with sha256");
+			return 400;
+		}
+		if (source_cache_path(sha256, cached, sizeof(cached)) != 0) {
+			snprintf(err, err_size, "sha256 must be 64 hex digits");
+			return 400;
+		}
+		jw_obj_open(w);
+		jw_key(w, "removed");
+		jw_arr_open(w);
+		removed = source_drop_one(w, g_source_cache_dir, strrchr(cached, '/') + 1, "cached");
+		jw_arr_close(w);
+		jw_obj_close(w);
+		goto done;
+	}
+	if (version == NULL || version[0] == '\0' || !pkg_name_is_valid(name) ||
+	    strpbrk(version, "/\\") != NULL) {
+		snprintf(err, err_size, "recipe needs a valid name and a version");
+		return 400;
+	}
+	/* Refuse first, remove after: a running slot may be writing any of them. */
+	d = opendir(g_sources_dir);
+	while (d != NULL && (de = readdir(d)) != NULL) {
+		if (source_file_is_recipes(de->d_name, name, version, &slot) &&
+		    slot < PKG_MAX_CONCURRENT_JOBS && g_chains[slot].name[0] != '\0') {
+			closedir(d);
+			snprintf(err, err_size,
+			         "a package job in slot %d may be fetching %s@%s; wait for it or cancel it",
+			         slot, name, version);
+			return 409;
+		}
+	}
+	if (d != NULL)
+		closedir(d);
+	if (find_recipe_path(name, version, cached, sizeof(cached)) == 0 &&
+	    parse_recipe_for(cached, name, &recipe) == 0) {
+		for (i = 0; i < recipe.source_count && nsha < 16; i++)
+			if (pkg_recipe_source(&recipe, i, 0, NULL, 0, sha_list[nsha], PKG_SHA256_MAX) == 0)
+				nsha++;
+	}
+	jw_obj_open(w);
+	jw_key(w, "removed");
+	jw_arr_open(w);
+	d = opendir(g_sources_dir);
+	while (d != NULL && (de = readdir(d)) != NULL)
+		if (source_file_is_recipes(de->d_name, name, version, &slot))
+			removed += source_drop_one(w, g_sources_dir, de->d_name, "fetched");
+	if (d != NULL)
+		closedir(d);
+	for (i = 0; i < nsha; i++)
+		if (source_cache_path(sha_list[i], cached, sizeof(cached)) == 0)
+			removed += source_drop_one(w, g_source_cache_dir, strrchr(cached, '/') + 1,
+			                           "cached");
+	jw_arr_close(w);
+	jw_obj_close(w);
+done:
+	if (removed == 0) {
+		snprintf(err, err_size, "no cached or partial file for that source");
+		return 404;
+	}
+	pkg_announce_cache();
+	return 0;
+}
+
 /* ---- ADR-0157 Phase 3: operator-configured concurrent-build limit ----
  *
  * Mirrors pkg_cache_get_max_bytes()/pkg_cache_set_max_bytes()'s own

@@ -1797,6 +1797,11 @@ void pkg_cache_write_json_status(struct json_writer *w);
 /* Removes every cached artifact -- an explicit operator reset; nothing
  * else in this module ever calls this itself. */
 void pkg_cache_clear(void);
+/* #808: drops one source's files, by recipe name and version or by sha256;
+ * writes {"removed":[...]} to w. 0, or 400 / 404 / 409 with the reason in
+ * err. Never touches the rest of either cache. */
+int pkg_source_cache_drop(const char *name, const char *version, const char *sha256,
+                          struct json_writer *w, char *err, size_t err_size);
 /* ADR-0339: announces a change to the artifact cache's contents, for a
  * writer outside pkg.c (an artifact export lands there directly).
  * ADR-0377: asks the disk snapshot's child to walk the cache; the

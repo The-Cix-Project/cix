@@ -1330,10 +1330,23 @@ static const struct cli_node n_pkg_cache_config_subs[] = {
 	{ NULL, NULL, NULL },
 };
 
+static const char *const n_pkg_cache_sources_drop_flags[] = {
+	"--recipe=",
+	"--sha256=",
+	"--version=",
+	NULL
+};
+
+static const struct cli_node n_pkg_cache_sources_subs[] = {
+	{ "drop", n_pkg_cache_sources_drop_flags, NULL },
+	{ NULL, NULL, NULL },
+};
+
 /* ADR-0418: the artifact cache and the build logs, one word each. */
 static const struct cli_node n_pkg_cache_subs[] = {
 	{ "clear", NULL, NULL },
 	{ "config", NULL, n_pkg_cache_config_subs },
+	{ "sources", NULL, n_pkg_cache_sources_subs },
 	{ "status", NULL, NULL },
 	{ NULL, NULL, NULL },
 };

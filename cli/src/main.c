@@ -15458,6 +15458,66 @@ static int cmd_pkg_cache_clear(const struct cix_client *c, int json_mode)
 	return emit(&r, json_mode, fmt_removed);
 }
 
+/* #808: the files `pkg cache sources drop` removed. */
+static void fmt_pkg_source_drop(const struct json_value *v)
+{
+	const struct json_value *arr = json_object_get(v, "removed");
+	size_t i;
+
+	if (arr == NULL || arr->type != JSON_ARRAY)
+		return;
+	for (i = 0; i < arr->u.array.count; i++) {
+		const struct json_value *f = arr->u.array.items[i];
+		const char *kind = json_str_field(f, "kind");
+		const char *name = json_str_field(f, "name");
+
+		printf("removed %s %s (%lld bytes)\n", kind != NULL ? kind : "-",
+		       name != NULL ? name : "-", (long long)json_as_number(json_object_get(f, "bytes")));
+	}
+}
+
+static int cmd_pkg_cache_sources_drop(const struct cix_client *c, int json_mode, int argc,
+                                      char **argv)
+{
+	const char *recipe = NULL, *version = NULL, *sha256 = NULL;
+	char path[512], e1[200], e2[200], e3[200];
+	struct cix_response r;
+	int i;
+
+	for (i = 0; i < argc; i++) {
+		if (strncmp(argv[i], "--recipe=", 9) == 0)
+			recipe = argv[i] + 9;
+		else if (strncmp(argv[i], "--version=", 10) == 0)
+			version = argv[i] + 10;
+		else if (strncmp(argv[i], "--sha256=", 9) == 0)
+			sha256 = argv[i] + 9;
+		else {
+			fprintf(stderr, "cixctl: unknown pkg cache sources drop option '%s'\n", argv[i]);
+			return 2;
+		}
+	}
+	if ((recipe == NULL) == (sha256 == NULL) || (recipe != NULL && version == NULL) ||
+	    (sha256 != NULL && version != NULL)) {
+		fprintf(stderr, "usage: cixctl pkg cache sources drop --recipe=NAME --version=VERSION\n"
+		                "       cixctl pkg cache sources drop --sha256=HEX\n");
+		return 2;
+	}
+	if (recipe != NULL) {
+		url_encode_query_value(recipe, e1, sizeof(e1));
+		url_encode_query_value(version, e2, sizeof(e2));
+		snprintf(path, sizeof(path), "%s?recipe=%s&version=%s", CIX_API_deletePkgCacheSources,
+		         e1, e2);
+	} else {
+		url_encode_query_value(sha256, e3, sizeof(e3));
+		snprintf(path, sizeof(path), "%s?sha256=%s", CIX_API_deletePkgCacheSources, e3);
+	}
+	if (cix_client_request(c, CIX_API_deletePkgCacheSources_METHOD, path, NULL, &r) != 0) {
+		fprintf(stderr, "cixctl: could not reach daemon\n");
+		return 1;
+	}
+	return emit(&r, json_mode, fmt_pkg_source_drop);
+}
+
 /* ADR-0324 step B: the package repositories, in order. */
 static void fmt_pkg_repositories(const struct json_value *v)
 {
@@ -18485,6 +18545,7 @@ static int cmd_pkg(const struct cix_client *c, int json_mode, int argc, char **a
 		                "       cixctl pkg cache config set [--max-bytes=N] [--source-max-bytes=N]\n"
 		                "       cixctl pkg cache status\n"
 		                "       cixctl pkg cache clear\n"
+		                "       cixctl pkg cache sources drop --recipe=NAME --version=V | --sha256=HEX\n"
 		                "       cixctl pkg repository ls | add NAME --url=URL | set NAME | rm NAME\n"
 		                "       cixctl pkg artifact-export NAME [--out=FILE]\n"
 		                "       cixctl pkg artifact-publish NAME  -- publish an already-built\n"
@@ -18518,6 +18579,9 @@ static int cmd_pkg(const struct cix_client *c, int json_mode, int argc, char **a
 		return cmd_pkg_cache_status(c, json_mode);
 	if (strcmp(sub, "cache") == 0 && argc == 2 && strcmp(argv[1], "clear") == 0)
 		return cmd_pkg_cache_clear(c, json_mode);
+	if (strcmp(sub, "cache") == 0 && argc > 2 && strcmp(argv[1], "sources") == 0 &&
+	    strcmp(argv[2], "drop") == 0)
+		return cmd_pkg_cache_sources_drop(c, json_mode, argc - 3, argv + 3);
 	if (strcmp(sub, "policy") == 0)
 		return cmd_pkg_policy(c, json_mode, argc - 1, argv + 1);
 	if (strcmp(sub, "upstreams") == 0)

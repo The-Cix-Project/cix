@@ -21383,6 +21383,10 @@ Cix had no backup, export, or restore mechanism at all. Raised directly by the u
 
 Verified end-to-end against a live, twice-restarted daemon, no QEMU needed (pure file I/O + JSON). One real test-hygiene bug found and fixed along the way: a network's own real kernel bridge interface isn't removed just by deleting its JSON state file between test runs -- fixed by following `test_networks.c`'s own already-established convention (real API `DELETE` for cleanup, not filesystem-level state deletion). 3 consecutive clean runs; full pre-existing regression suite re-run clean. Zero compiler warnings.
 
+## 2026-12-20
+
+- #808: pkg fetch: drop one source's cached or partial file (#807 item 3). Scenario 6c in `test/test_pkg_cache.c` now prints `scenario 6c (#808): skipped: needs root` and passes when the effective uid isn't 0. It still runs in full as root, which is where IT will check it in the cix-root selftest.  `make build/test_pkg_cache` builds clean under `tcc -Wall -Werror`. I did not run the test itself, so 6c is still unproven. It also needs the floor artifacts, which this box lacks.  Two things you may not expect: - I guarded only 6c. The other scenarios still need the floor  [cut]
+
 ## 2026-12-19
 
 - #793: A re-apply of a running netdev-passthrough container is refused: its own held interface reads as absent. I split the held-record building out of `devicegrant_snapshot()` into a pure builder and added a test for it. I did not find the cause of the refusal, so there is no fix for it. Per the architect's step 4, I posted "cause not established" on #793 for tomas to decide whether it closes or waits.  - **The split:** `daemon/src/devicegrantbuild.c` is now the one place that turns a running container's entries into records and claims. `devicegrant_snapshot()` calls it, and nothing else builds held stat [cut]

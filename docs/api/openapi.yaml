@@ -13279,6 +13279,68 @@ paths:
         "204":
           description: Cache cleared
 
+  /pkg/cache/sources:
+    delete:
+      summary: >
+        Drops one source's cached or partial files, chosen by recipe or by
+        sha256, and leaves the rest of both caches alone (#808).
+      description: >
+        Select the source with `recipe` and `version` (a recipe is its name
+        and version), or with `sha256`. Exactly one of the two is given;
+        selecting nothing, or both, is a 400.
+
+
+        By recipe, it removes the files that recipe's fetch left in the
+        sources directory, partial or complete, and the source-cache entries
+        (ADR-0382) its sources declare by sha256. By sha256, it removes that
+        one source-cache entry. The answer names every file removed. A
+        selection that matches no file is a 404, so a typo is never a silent
+        success.
+
+
+        A recipe whose fetch slot is running is refused with 409 before
+        anything is removed, since the running fetch may be writing one of the
+        files. Wait for the job or cancel it. The next fetch of a dropped
+        source downloads it again.
+      operationId: deletePkgCacheSources
+      x-cix-cli: "pkg cache sources drop"
+      x-cix-invalidates: [getPkgCache]
+      x-cix-permission: packages:write
+      x-cix-mcp: tool
+      x-cix-expose: [cli]
+      parameters:
+        - name: recipe
+          in: query
+          required: false
+          description: The recipe's package name. Needs `version`.
+          schema:
+            type: string
+        - name: version
+          in: query
+          required: false
+          description: The recipe's version, release included (0.3.0-1). Goes with `recipe`.
+          schema:
+            type: string
+        - name: sha256
+          in: query
+          required: false
+          description: A source's sha256, 64 hex digits. Drops that source-cache entry.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The files removed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PkgSourceDrop"
+        "400":
+          description: Nothing selected, both selected, or an invalid value
+        "404":
+          description: No cached or partial file matches
+        "409":
+          description: A package job may be fetching that recipe's sources
+
   /pkg/{name}/artifact/export:
     post:
       summary: >
@@ -26565,6 +26627,30 @@ components:
         source_entry_count:
           type: integer
           description: How many sources the source cache holds.
+
+    PkgSourceDrop:
+      type: object
+      required: [removed]
+      properties:
+        removed:
+          type: array
+          items:
+            $ref: "#/components/schemas/PkgSourceDropFile"
+
+    PkgSourceDropFile:
+      type: object
+      required: [kind, name, bytes]
+      properties:
+        kind:
+          type: string
+          enum: [fetched, cached]
+          description: >
+            fetched is a file a fetch left in the sources directory,
+            possibly partial; cached is a source-cache entry.
+        name:
+          type: string
+        bytes:
+          type: integer
 
     PkgRepository:
       type: object

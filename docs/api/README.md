@@ -359,6 +359,7 @@ Default base URL: `http://127.0.0.1/v1` (port 80, loopback-only by default; see 
 | PUT | `/pkg/cache/config` | Set the cache's size cap, the source cache's, or both (always a real cap — no "unlimited" mode) |
 | GET | `/pkg/cache` | Current local build-artifact cache occupancy, and the source cache's (`source_total_bytes`, `source_entry_count`, ADR-0382) |
 | DELETE | `/pkg/cache` | Clear every cached artifact and every cached source (ADR-0382) — an explicit operator reset |
+| DELETE | `/pkg/cache/sources` | Drop one source's cached or partial files without clearing the rest (#808), selected by query `recipe` with `version`, or by `sha256`: by recipe, its files in the sources directory and its source-cache entries; by sha256, one source-cache entry. Answers the files removed; 400 when nothing or both are selected, 404 when nothing matches, 409 while a job may be fetching the recipe |
 | GET | `/pkg/repositories` | The package repositories this host pulls built packages from, in order -- mirrors, every copy verified (ADR-0324) |
 | POST | `/pkg/repositories` | Add a repository; `push` publishes fresh builds there (#129) |
 | PUT | `/pkg/repositories/{name}` | Partially update one repository (url, token, push) |
