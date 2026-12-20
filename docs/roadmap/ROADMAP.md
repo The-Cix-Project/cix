@@ -7461,3 +7461,18 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
 - Compile probe `0.3.0-6` (d726fd37) passed the full suite, including `test_deployment`'s new case, which adds, reads and deletes a deployment named `cache`. Tarball probe 1073 measured the tag's archive before `cix@0.3.0-4` was published.
 - `0.3.0-4` switched in place on 2026-12-14, from slot a to slot b. The handover took over 45 containers from 0.3.0-3. A config self-diff found 0 changed, and no package version is marked bad. vpn-1 and vpn-2 kept their pids.
 - On the box, `GET /v1/deployments/cache` reads version 2.0.1. A sync run by hand afterwards reports the site source `failed=0`, where every sync before the switch had reported `failed=1` for it.
+
+## Part 404: downloads that restart, host ports with names of their own, backups that run, and kernel 7.3.10 (0.3.0-5 to 0.3.0-7)
+
+**What shipped.**
+- 0.3.0-5 and 0.3.0-6, written by the site's dispatcher: a download whose server refuses a byte range starts again (#807); a container's host port is named from its pidfd's inode (ADR-0425, #795); an enabled backup has a schedule (ADR-0426, #811, #815); the kernel pipeline follows the kernel policy's channel (#814). 0.3.0-5 failed its own selftest (#815) and was never installed.
+- 0.3.0-7: `DELETE /v1/pkg/cache/sources` (#808), `DELETE /v1/networks/{name}/ports/{ifname}` (#803), and a tested builder for the held half of a device snapshot (#793). The cause of #793's refusal is not established.
+- A review of the three before release found that #808 covered only a recipe's first 16 sources. It covers every source now.
+- cix-recipes refuses a cix release whose source is not its own tag's public archive (`test_release_source`). 0.3.0-5 and 0.3.0-6 named a private forge and had no tag; both were tagged afterwards.
+
+**How it was verified.**
+- Compile probe `0.3.0-7` (2892bb3e) failed one test: `test_network_interfaces`' port-removal case, which had only ever been skipped, made a container from an image with no version. Probe `0.3.0-8` (297fa9eb) passed the full suite with nothing skipped, the boot tests and `test_installer` included. Tarball probe 1076 measured the tag's archive before `cix@0.3.0-7` was published.
+- `probe-recipe-gates@1-12` ran cix-recipes' own gates on the box: all passed.
+- A pin from November held the kernel at 7.3.5. With it lifted, discovery wrote `kernel@7.3.10-1` from kernel.org's signed checksums within a minute, which is #814 working.
+- On 2026-12-20 a host roll rebooted the box from slot b to slot a, onto 0.3.0-7 and 7.3.10 together. It did not answer for 16 s, and all 35 running containers were ready within 50 s of it going down. Both vpns reached their dial tone.
+- On the box, no port on any network is unattributed. `network remove-port` and `pkg cache sources drop` each answer 404 for what does not exist. Neither has removed anything on a real host yet.
