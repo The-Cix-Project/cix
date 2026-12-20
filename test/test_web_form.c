@@ -414,6 +414,34 @@ int main(void)
 		       "fieldHint(CIX_API.FIELDS.NetworkCreateRequest.find("
 		       "(f) => f.name === \"prefix_len\"))",
 		       "CIDR prefix length.");
+		/* Seen by the owner, 2026-12-20: "Default denied groups" had
+		 * "ADR-0414." for its whole help text. */
+		expect(ctx, "a reference that opens a description is not the hint",
+		       "fieldHint(CIX_API.FIELDS.LdapConfig.find("
+		       "(f) => f.name === \"login_deny_groups\")).startsWith(\"The host's default\") + \" \" +\n"
+		       "fieldHint({ description: \"ADR-0275 (#388): the pool. More.\" }) + \" \" +\n"
+		       "fieldHint({ description: \"ADR-0161 made it so. More.\" })",
+		       "true The pool. ADR-0161 made it so.");
+		/* A button drawn before the session was known stayed greyed out
+		 * after it was: an unchanged list is not drawn again. */
+		expect(ctx, "a button the session refused is enabled once the session may",
+		       "(() => { const was = globalThis.sessionMay;\n"
+		       "  const root = document.createElement(\"div\");\n"
+		       "  const rm = document.createElement(\"button\"), own = document.createElement(\"button\");\n"
+		       "  root.appendChild(rm); root.appendChild(own);\n"
+		       "  own.disabled = true; own.title = \"stopped\";\n"
+		       "  globalThis.sessionMay = () => false;\n"
+		       "  gateAction(rm, \"deleteLdapUser\"); gateAction(own, \"deleteLdapUser\");\n"
+		       "  const before = rm.disabled + \"/\" + rm.title;\n"
+		       "  globalThis.sessionMay = () => true;\n"
+		       "  regateActions(root);\n"
+		       "  const after = rm.disabled + \"/\" + rm.title + \" \" + own.disabled + \"/\" + own.title;\n"
+		       "  globalThis.sessionMay = () => false;\n"
+		       "  regateActions(root);\n"
+		       "  const lapsed = String(rm.disabled);\n"
+		       "  globalThis.sessionMay = was;\n"
+		       "  return before + \" \" + after + \" \" + lapsed; })()",
+		       "true/no false/ true/stopped true");
 		/* "e.g." ends no sentence. Without this the hint for any field
 		 * whose description gives an example stops at the example. */
 		expect(ctx, "an abbreviation does not end the sentence",

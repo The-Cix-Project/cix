@@ -1143,22 +1143,6 @@ function emptyStateText(opId, what, normalText) {
 	return listState(opId, what, normalText).text;
 }
 
-/*
- * #548: a control the dashboard builds at render time names the
- * operation it performs here, the way a static one carries data-op.
- * Only ever DISABLES -- with sessionRefusal() as its reason -- so a
- * control that is already disabled for its own reason (a stopped
- * container's service buttons, a mounted partition's delete) stays
- * disabled whichever reason came first. Returns el, to chain.
- */
-function gateAction(el, opId) {
-	if (!sessionMay(opId)) {
-		el.disabled = true;
-		el.title = sessionRefusal(opId);
-	}
-	return el;
-}
-
 function applySessionEligibility() {
 	for (const el of document.querySelectorAll("[data-op]")) {
 		const may = sessionMay(el.dataset.op);
@@ -1166,6 +1150,8 @@ function applySessionEligibility() {
 		el.disabled = !may;
 		el.title = may ? "" : sessionRefusal(el.dataset.op);
 	}
+	/* And every button drawn inside a list or a page (gateAction()). */
+	regateActions(document);
 	const banner = document.getElementById("login-required-banner");
 
 	if (banner)
@@ -8451,8 +8437,8 @@ function renderDiskRoleTab(d, role) {
 		delBtn.className = "button-danger";
 		delBtn.textContent = "Delete this partition";
 		delBtn.disabled = e.delDisabled;
-		gateAction(delBtn, "deleteStoragePartition");
 		delBtn.title = e.delDisabled ? "Unmount it first." : "";
+		gateAction(delBtn, "deleteStoragePartition");
 		delBtn.addEventListener("click", () => deletePartition(d.parent_disk, d.name));
 		actions.appendChild(delBtn);
 	}

@@ -33749,12 +33749,12 @@ static int login_group_named(const char *group, char *who, size_t who_size)
 
 	for (i = 0; i < lc->login_allow_group_count; i++)
 		if (strcmp(lc->login_allow_groups[i], group) == 0) {
-			snprintf(who, who_size, "the host's login_allow_groups");
+			snprintf(who, who_size, "the host's login_allow_groups (Default login groups, in the LDAP config)");
 			return 1;
 		}
 	for (i = 0; i < lc->login_deny_group_count; i++)
 		if (strcmp(lc->login_deny_groups[i], group) == 0) {
-			snprintf(who, who_size, "the host's login_deny_groups");
+			snprintf(who, who_size, "the host's login_deny_groups (Default denied groups, in the LDAP config)");
 			return 1;
 		}
 	n = containerdef_list_names(names, CONTAINERDEF_MAX);

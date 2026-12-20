@@ -6,6 +6,13 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A button drawn before the dashboard knew its session is enabled once it does, and field help starts with the help (#819, 0.3.0-8)
+
+- **A row's button no longer stays greyed out after a login.** `gateAction()` decided once, when the button was drawn, and a list whose data has not changed is not drawn again. A list read that landed before the page knew its session left every Remove and Edit in it disabled until a reload. The operation now stays on the control, and `regateActions()` asks again on every session change. A button disabled for a reason of its own stays disabled.
+- **A field's help skips the reference its description opens with.** "Default denied groups" had "ADR-0414." as its whole help text, and about twenty other fields were the same.
+- **A group a login list names** is refused with the name of the setting and where it is, not only the API's field name.
+- **Gate:** `test_web_form` covers both dashboard fixes.
+
 ### One source's cached or partial download can be dropped, a leaked port can be removed, and held interfaces have a tested builder (#808, #803, #793, 0.3.0-7)
 
 - **`DELETE /v1/pkg/cache/sources`** (`cixctl pkg cache sources drop --recipe=NAME --version=V` or `--sha256=HEX`) removes the files one recipe's fetch left, partial or complete, and the source-cache entries its sources declare, or the one entry a sha256 names (#808). It answers with every file removed, 404 when nothing matched, and 409 while a package job may be writing them. Every declared source is covered: the first version stopped at 16, where a recipe may declare 8192.

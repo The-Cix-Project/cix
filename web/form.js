@@ -163,6 +163,47 @@ const FORMAT_WORD = {
 };
 
 /*
+ * #548: a control the dashboard builds at render time names the
+ * operation it performs here, the way a static one carries data-op.
+ * Only ever DISABLES, with sessionRefusal() as its reason, so a control
+ * already disabled for its own reason (a stopped container's service
+ * buttons, a mounted partition's delete) stays disabled. Returns el, to
+ * chain.
+ *
+ * What the session may do changes after a control is drawn: a list read
+ * can land before whoami answers, or a login can follow. An unchanged
+ * list is not drawn again, so a row's Remove used to stay greyed out for
+ * a session that had become allowed. So the operation stays on the
+ * control, and regateActions() asks again on every session change. It
+ * enables only what the session itself had disabled: a control's own
+ * reason is set BEFORE this is called, and is never lifted here.
+ */
+function gateAction(el, opId) {
+	el.dataset.gateOp = opId;
+	regateAction(el);
+	return el;
+}
+
+function regateAction(el) {
+	const may = sessionMay(el.dataset.gateOp);
+
+	if (!may && !el.disabled) {
+		el.disabled = true;
+		el.dataset.gateTitle = el.title || "";
+		el.title = sessionRefusal(el.dataset.gateOp);
+	} else if (may && el.dataset.gateTitle !== undefined) {
+		el.disabled = false;
+		el.title = el.dataset.gateTitle;
+		delete el.dataset.gateTitle;
+	}
+}
+
+function regateActions(root) {
+	for (const el of root.querySelectorAll("[data-gate-op]"))
+		regateAction(el);
+}
+
+/*
  * ONE SENTENCE, not the reference paragraph.
  *
  * The contract's `description` is API documentation -- 214 characters
@@ -191,7 +232,12 @@ const HINT_ABBREV = ["e.g.", "i.e.", "cf.", "vs.", "approx.", "etc."];
 function fieldHint(f) {
 	if (f.description === undefined)
 		return "";
-	const text = f.description.replace(/\s+/g, " ").trim();
+	/* A reference that opens the description ("ADR-0414. The ...",
+	 * "ADR-0275 (#388): the ...") is for whoever maintains the field,
+	 * and taken as the first sentence it was the whole hint. */
+	const whole = f.description.replace(/\s+/g, " ").trim();
+	const said = whole.replace(/^(ADR-\d{4}|#\d+)( \([^)]*\))?[.:] /, "");
+	const text = said === whole ? whole : said.charAt(0).toUpperCase() + said.slice(1);
 	let at = 0;
 
 	for (;;) {
