@@ -317,6 +317,9 @@ Stated by the owner on 2026-09-26: *"I think it's 0.2.57 release 358, right? But
 
   The recipe passes `${version}-${release}` and not `${version}`, because the latter reports `0.3.0` for every release in the line and makes two builds indistinguishable in `cixctl boot`.
 
+- **A release is tagged, then its recipe names that tag's public archive, whoever writes the recipe, Worca included.** The order is: compile probe green, tag pushed, recipe with `https://github.com/The-Cix-Project/cix/archive/<version>-<release>.tar.gz`. 0.3.0-5 and 0.3.0-6 were published on 2026-12-19 with no tag and a private forge's url, so nobody outside could rebuild them; both were tagged afterwards. `test_release_source` in cix-recipes refuses it now.
+- **A commit subject and a CHANGELOG entry here are public.** An automated landing copies its ticket's title into both, so a ticket on this repository never names a network, container, disk UUID or person of a site. Entries go at the top of CHANGELOG.md, whole, never cut to a length.
+
 - **cix is an ordinary package in this respect.** All CPDL recipes carry `version` + `release` (477 when this was written; 1476 package files on 2026-10-22, and still every one). Since ADR-0423 its release also restarts with its version, as every other package's does; under ADR-0312 alone it was a counter only because the version never moved.
 
 - **The leading 0 is a claim, and it is true.** Cix has not shipped a stable interface, so it has not shipped a 1.0. The scheme this replaced (`v2.57.358`) asserted two major generations of one. Raising the major is a deliberate act — it changes this section, the README, the Makefile block and `test_versioning` together, and it needs a reason beyond "it has been a while".
