@@ -7476,3 +7476,12 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
 - A pin from November held the kernel at 7.3.5. With it lifted, discovery wrote `kernel@7.3.10-1` from kernel.org's signed checksums within a minute, which is #814 working.
 - On 2026-12-20 a host roll rebooted the box from slot b to slot a, onto 0.3.0-7 and 7.3.10 together. It did not answer for 16 s, and all 35 running containers were ready within 50 s of it going down. Both vpns reached their dial tone.
 - On the box, no port on any network is unattributed. `network remove-port` and `pkg cache sources drop` each answer 404 for what does not exist. Neither has removed anything on a real host yet.
+
+## Part 405: a dashboard button follows the session (0.3.0-8)
+
+**What shipped.** `gateAction()` keeps the operation on the control and `regateActions()` asks again on every session change, so a button drawn before the page knew its session is enabled once the session may use it. A field's help skips the reference its description opens with, and a group named by a login list is refused with where that setting is (#819).
+
+**How it was verified.**
+- `test_web_form` drives a refused button through a login and a lapse, and one disabled for its own reason stays disabled. Compile probe `0.3.0-9` (57de5cd9) passed the full suite.
+- On 2026-12-20 a root-only roll switched the box in place from 0.3.0-7 to 0.3.0-8, with the kernel unchanged. The dashboard it serves carries the fix and renders signed in.
+- Not established: that this is what stopped the owner who reported it. The audit log shows only that no request of theirs reached the daemon.
