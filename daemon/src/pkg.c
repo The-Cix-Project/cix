@@ -23795,8 +23795,8 @@ int pkg_source_cache_drop(const char *name, const char *version, const char *sha
                           struct json_writer *w, char *err, size_t err_size)
 {
 	static struct pkg_recipe recipe; /* large; the loop is one thread */
-	char cached[PATH_MAX], sha_list[16][PKG_SHA256_MAX];
-	int nsha = 0, removed = 0, i, slot;
+	char cached[PATH_MAX], sha[PKG_SHA256_MAX];
+	int parsed, removed = 0, i, slot;
 	DIR *d;
 	struct dirent *de;
 
@@ -23841,12 +23841,8 @@ int pkg_source_cache_drop(const char *name, const char *version, const char *sha
 	}
 	if (d != NULL)
 		closedir(d);
-	if (find_recipe_path(name, version, cached, sizeof(cached)) == 0 &&
-	    parse_recipe_for(cached, name, &recipe) == 0) {
-		for (i = 0; i < recipe.source_count && nsha < 16; i++)
-			if (pkg_recipe_source(&recipe, i, 0, NULL, 0, sha_list[nsha], PKG_SHA256_MAX) == 0)
-				nsha++;
-	}
+	parsed = find_recipe_path(name, version, cached, sizeof(cached)) == 0 &&
+	         parse_recipe_for(cached, name, &recipe) == 0;
 	jw_obj_open(w);
 	jw_key(w, "removed");
 	jw_arr_open(w);
@@ -23856,8 +23852,10 @@ int pkg_source_cache_drop(const char *name, const char *version, const char *sha
 			removed += source_drop_one(w, g_sources_dir, de->d_name, "fetched");
 	if (d != NULL)
 		closedir(d);
-	for (i = 0; i < nsha; i++)
-		if (source_cache_path(sha_list[i], cached, sizeof(cached)) == 0)
+	/* Every source: a recipe may declare PKG_MAX_SOURCES of them. */
+	for (i = 0; parsed && i < recipe.source_count; i++)
+		if (pkg_recipe_source(&recipe, i, 0, NULL, 0, sha, sizeof(sha)) == 0 &&
+		    source_cache_path(sha, cached, sizeof(cached)) == 0)
 			removed += source_drop_one(w, g_source_cache_dir, strrchr(cached, '/') + 1,
 			                           "cached");
 	jw_arr_close(w);
