@@ -314,6 +314,17 @@ int main(void)
 	expect(&a, "PUT", "/v1/networks/rtnet",
 	       "{\"alloc_start\":\"192.0.2.101\",\"alloc_end\":\"192.0.2.110\"}", 200,
 	       "the network's allocation window");
+	/* ADR-0419: a declared DHCP range on it, disabled, so it needs no
+	 * registered server, and two reservations outside its pool. */
+	expect(&a, "PUT", "/v1/dhcp/networks/rtnet",
+	       "{\"enabled\":false,\"range_start\":\"192.0.2.120\",\"range_end\":\"192.0.2.130\","
+	       "\"lease_seconds\":7200,\"router\":\"192.0.2.1\",\"dns_servers\":[\"192.0.2.53\"]}",
+	       200, "a DHCP range");
+	expect(&a, "POST", "/v1/dhcp/static",
+	       "{\"mac\":\"02:00:00:00:00:01\",\"ip\":\"192.0.2.50\",\"hostname\":\"rtres\"}", 201,
+	       "a DHCP reservation with a hostname");
+	expect(&a, "POST", "/v1/dhcp/static", "{\"mac\":\"02:00:00:00:00:02\",\"ip\":\"192.0.2.51\"}",
+	       201, "a DHCP reservation without one");
 
 	memset(&r, 0, sizeof(r));
 	if (cix_client_request(&a, "GET", "/v1/config", NULL, &r) != 0 || r.status != 200 ||
@@ -358,6 +369,19 @@ int main(void)
 	          strstr(r.body, "\"alloc_end_host\":110") != NULL &&
 	          strstr(r.body, "\"address\":\"192.0.2.1\"") != NULL,
 	      "B has A's network, its address and its window (ADR-0419)");
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	check(cix_client_request(&b, "GET", "/v1/dhcp", NULL, &r) == 0 && r.status == 200 &&
+	          r.body != NULL &&
+	          strstr(r.body, "\"network\":\"rtnet\",\"enabled\":false,"
+	                         "\"range_start\":\"192.0.2.120\",\"range_end\":\"192.0.2.130\","
+	                         "\"lease_seconds\":7200,\"servers\":[],\"relays\":[],"
+	                         "\"router\":\"192.0.2.1\",\"dns_servers\":[\"192.0.2.53\"]") != NULL &&
+	          strstr(r.body, "{\"mac\":\"02:00:00:00:00:01\",\"ip\":\"192.0.2.50\","
+	                         "\"hostname\":\"rtres\"}") != NULL &&
+	          strstr(r.body, "{\"mac\":\"02:00:00:00:00:02\",\"ip\":\"192.0.2.51\","
+	                         "\"hostname\":null}") != NULL,
+	      "B has A's DHCP range and both reservations (ADR-0419)");
 	cix_response_free(&r);
 
 	/*
@@ -444,6 +468,36 @@ int main(void)
 		      "the dropped policy is gone and the other stays");
 		cix_response_free(&r);
 	}
+
+	/* DHCP update and removal (ADR-0419): null clears a range's start
+	 * and router; a reservation whose address and hostname changed is
+	 * removed and added again; the other is removed. Then both lists
+	 * go empty. */
+	expect(&b, "POST", "/v1/config",
+	       "{\"dhcp_ranges\":[{\"network\":\"rtnet\",\"enabled\":false,\"range_start\":null,"
+	       "\"range_end\":\"192.0.2.130\",\"lease_seconds\":7200,\"servers\":[],\"relays\":[],"
+	       "\"router\":null,\"dns_servers\":[]}],"
+	       "\"dhcp_reservations\":[{\"mac\":\"02:00:00:00:00:01\",\"ip\":\"192.0.2.52\","
+	       "\"hostname\":null}]}",
+	       200, "a document changing the DHCP range and reservations");
+	memset(&r, 0, sizeof(r));
+	check(cix_client_request(&b, "GET", "/v1/dhcp", NULL, &r) == 0 && r.status == 200 &&
+	          r.body != NULL &&
+	          strstr(r.body, "\"network\":\"rtnet\",\"enabled\":false,\"range_start\":null,"
+	                         "\"range_end\":\"192.0.2.130\",\"lease_seconds\":7200,"
+	                         "\"servers\":[],\"relays\":[],\"router\":null,"
+	                         "\"dns_servers\":[]") != NULL &&
+	          strstr(r.body, "\"static\":[{\"mac\":\"02:00:00:00:00:01\",\"ip\":\"192.0.2.52\","
+	                         "\"hostname\":null}]") != NULL,
+	      "null cleared the range's start and router, and the reservations follow the document");
+	cix_response_free(&r);
+	expect(&b, "POST", "/v1/config", "{\"dhcp_ranges\":[],\"dhcp_reservations\":[]}", 200,
+	       "a document with no DHCP range or reservation");
+	memset(&r, 0, sizeof(r));
+	check(cix_client_request(&b, "GET", "/v1/dhcp", NULL, &r) == 0 && r.body != NULL &&
+	          strstr(r.body, "\"networks\":[],\"static\":[]") != NULL,
+	      "the DHCP range and reservation are removed");
+	cix_response_free(&r);
 
 	/* Every write above, on either daemon, was announced (ADR-0339). */
 	check(test_assert_no_drift(&a, NULL) == 0, "A's reads were all announced");

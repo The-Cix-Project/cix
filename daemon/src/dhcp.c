@@ -1307,18 +1307,25 @@ void dhcp_network_write_json(const struct dhcp_network *cfg, struct json_writer 
 	jw_obj_close(w);
 }
 
-void dhcp_write_json(struct json_writer *w)
+/* The ranges, one per network, as a list. GET /v1/dhcp's `networks`
+ * and the configuration document's dhcp_ranges (ADR-0419) are both this. */
+void dhcp_ranges_write_json(struct json_writer *w)
 {
 	int i;
 
-	jw_obj_open(w);
-	jw_key(w, "networks");
 	jw_arr_open(w);
 	for (i = 0; i < DHCP_MAX_NETWORKS; i++)
 		if (g_networks[i].network[0] != '\0')
 			dhcp_network_write_json(&g_networks[i], w);
 	jw_arr_close(w);
-	jw_key(w, "static");
+}
+
+/* The reservations, one per MAC, as a list. GET /v1/dhcp's `static` and
+ * the configuration document's dhcp_reservations are both this. */
+void dhcp_reservations_write_json(struct json_writer *w)
+{
+	int i;
+
 	jw_arr_open(w);
 	for (i = 0; i < DHCP_MAX_STATIC; i++) {
 		char ip[16];
@@ -1339,6 +1346,15 @@ void dhcp_write_json(struct json_writer *w)
 		jw_obj_close(w);
 	}
 	jw_arr_close(w);
+}
+
+void dhcp_write_json(struct json_writer *w)
+{
+	jw_obj_open(w);
+	jw_key(w, "networks");
+	dhcp_ranges_write_json(w);
+	jw_key(w, "static");
+	dhcp_reservations_write_json(w);
 	jw_obj_close(w);
 }
 

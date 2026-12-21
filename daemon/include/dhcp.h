@@ -213,6 +213,9 @@ void dhcp_sync_all(char changed[][DHCP_SERVER_NAME_MAX], int max_changed,
 int dhcp_any_enabled(void);
 
 void dhcp_write_json(struct json_writer *w);
+/* GET /v1/dhcp's two lists, each also a configuration section (ADR-0419). */
+void dhcp_ranges_write_json(struct json_writer *w);
+void dhcp_reservations_write_json(struct json_writer *w);
 void dhcp_network_write_json(const struct dhcp_network *cfg, struct json_writer *w);
 
 /* Called when a network is deleted, so its DHCP config cannot outlive

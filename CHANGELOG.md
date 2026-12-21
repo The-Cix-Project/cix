@@ -6,6 +6,15 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### DHCP's config sections apply (ADR-0419)
+
+- **Breaking: the `dhcp` config section is replaced by `dhcp_ranges` and `dhcp_reservations`.** Both are declared, where `dhcp` was state. A document still carrying `dhcp` is refused, naming it. `dhcp_ranges` is keyed by network and `dhcp_reservations` by MAC, and both follow `dhcp_servers` and `dhcp_relays`, which a range names. `GET /v1/dhcp` is unchanged, and it and the two sections render from the same two functions.
+- **A range applies through its own operations.** `PUT /v1/dhcp/networks/{network}` creates and updates it with every field the document holds, so a change restarts only the servers it changes, one pair member at a time, as before. `DELETE` removes it. A range whose network the same document removes goes with that network.
+- **A reservation has no update operation**, so a changed address or hostname is removed and added again.
+- **Breaking: `PUT /v1/dhcp/networks/{network}` answers 400 for an address that does not parse.** It used to ignore `range_start`, `range_end` or `router` when they did not parse, keeping the old value under a 200. Null, or `""`, now clears each of the three, as the read reports an unset one; omitting one still keeps it.
+- **What the plan does not see:** it checks each element's shape, not what the PUT decides when it runs (a range outside its subnet, a server that cannot hear the network). A refused PUT stops the apply, naming its cause. A pool grown over a reservation the same document drops is refused at the range, since ranges apply first: remove that reservation by its own operation first.
+- `test_dhcp` covers null clearing and the 400s; `test_config_roundtrip` carries a range and two reservations from one daemon to the other, then clears a range field with null, changes one reservation, drops the other, and empties both lists.
+
 ### The networks config section applies (ADR-0419)
 
 - **Breaking: `networks` is a declared section.** It used to be state, reported and never applied. A network is its name; `has_address` and `management` are observed, and the address and interfaces are declared. A config apply creates a network the document names, converges its allocation window (`alloc_start_host`, `alloc_end_host`, through `PUT /v1/networks/{name}`) and its interfaces (detaches before attaches), and removes one it omits.

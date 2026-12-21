@@ -196,6 +196,35 @@ int main(void)
 	        "{\"enabled\":true,\"range_start\":\"172.30.7.200\",\"range_end\":\"172.30.7.100\"}",
 	        400, "a range that runs backwards");
 
+	/* 2b. An address field: absent keeps, null clears, garbage is a 400
+	 * (ADR-0419). A disabled range is stored with no serving checks,
+	 * which is what lets a configuration document carry one. */
+	expect(&client, "PUT", "/v1/dhcp/networks/selftest-dhcp",
+	        "{\"enabled\":false,\"range_start\":\"172.30.7.100\",\"range_end\":\"172.30.7.110\","
+	        "\"router\":\"172.30.7.1\"}",
+	        200, "store a disabled range");
+	expect(&client, "PUT", "/v1/dhcp/networks/selftest-dhcp", "{\"router\":\"nonsense\"}", 400,
+	        "a router that is not an address");
+	expect(&client, "PUT", "/v1/dhcp/networks/selftest-dhcp", "{\"range_end\":7}", 400,
+	        "a range end that is not a string");
+	expect(&client, "PUT", "/v1/dhcp/networks/selftest-dhcp",
+	        "{\"range_start\":null,\"router\":null}", 200, "clear the start and router with null");
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "GET", "/v1/dhcp/networks/selftest-dhcp", NULL, &r) != 0 ||
+	    r.status != 200 || json_object_get(r.json, "range_start") == NULL ||
+	    json_object_get(r.json, "range_start")->type != JSON_NULL ||
+	    json_object_get(r.json, "router") == NULL ||
+	    json_object_get(r.json, "router")->type != JSON_NULL ||
+	    json_as_string(json_object_get(r.json, "range_end")) == NULL ||
+	    strcmp(json_as_string(json_object_get(r.json, "range_end")), "172.30.7.110") != 0) {
+		fprintf(stderr, "FAIL: null did not clear range_start and router, or a field it "
+		                "did not name changed\n");
+		ok = 0;
+	}
+	cix_response_free(&r);
+	expect(&client, "DELETE", "/v1/dhcp/networks/selftest-dhcp", NULL, 204,
+	        "remove the disabled range again");
+
 	/* 3. Static reservations: shape enforced, and neither a MAC nor an
 	 * address may be claimed twice. */
 	expect(&client, "POST", "/v1/dhcp/static",

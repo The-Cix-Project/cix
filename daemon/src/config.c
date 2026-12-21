@@ -156,7 +156,8 @@ static void cfg_backup(struct json_writer *w)
 static void cfg_routes(struct json_writer *w) { routeconfig_write_json(w); }
 
 static void cfg_networks(struct json_writer *w) { network_write_json_list(w); }
-static void cfg_dhcp(struct json_writer *w) { dhcp_write_json(w); }
+static void cfg_dhcp_ranges(struct json_writer *w) { dhcp_ranges_write_json(w); }
+static void cfg_dhcp_reservations(struct json_writer *w) { dhcp_reservations_write_json(w); }
 static void cfg_dhcp_servers(struct json_writer *w) { dhcp_servers_write_json(w); }
 static void cfg_dhcp_relays(struct json_writer *w) { dhcp_relays_write_json(w); }
 

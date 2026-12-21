@@ -2035,6 +2035,107 @@ static const struct cfg_elem_ops cfg_ops_networks = { cfg_networks_create, cfg_n
                                                       cfg_networks_remove };
 
 /*
+ * ADR-0419: DHCP, declared (the owner, 2026-12-21), as two keyed lists
+ * in place of one `dhcp` object, so the one reconcile walk applies it.
+ *
+ * A range is its network. setDhcpNetwork both creates and updates one,
+ * so create and update send the same PUT with every field the document
+ * holds; null clears a field there (the range's start and end and the
+ * router), which is how a document says one is unset. A change restarts
+ * the servers whose rendered configuration it changes, one member of a
+ * pair at a time (ADR-0385), as the operation always has.
+ *
+ * A reservation is its MAC. There is no update operation, so a changed
+ * address or hostname is removed and added again; a null hostname is
+ * left out of the add, which is how the add says "none".
+ */
+#define CFG_DHCP_RANGE_FIELDS \
+	"enabled,range_start,range_end,lease_seconds,servers,relays,router,dns_servers"
+
+static int cfg_dhcp_range_put(const struct json_value *el, int dry_run, char *err, size_t errsz)
+{
+	const char *network;
+	char path[320];
+
+	if (need_string(el, "network", &network, err, errsz) != 0 ||
+	    cfg_named_path(path, sizeof(path), CIX_API_setDhcpNetwork, "network", network, err,
+	                   errsz) != 0)
+		return -1;
+	if (dry_run)
+		return 0;
+	return cfg_send_fields("PUT", path, el, CFG_DHCP_RANGE_FIELDS, err, errsz);
+}
+
+static int cfg_dhcp_ranges_create(const struct json_value *el, int dry_run, char *err,
+                                  size_t errsz)
+{
+	return cfg_dhcp_range_put(el, dry_run, err, errsz);
+}
+
+static int cfg_dhcp_ranges_update(const struct json_value *live_el,
+                                  const struct json_value *sup_el, int dry_run, char *err,
+                                  size_t errsz)
+{
+	(void)live_el;
+	return cfg_dhcp_range_put(sup_el, dry_run, err, errsz);
+}
+
+static int cfg_dhcp_ranges_remove(const struct json_value *el, int dry_run, char *err,
+                                  size_t errsz)
+{
+	const char *network;
+	char path[320];
+
+	if (need_string(el, "network", &network, err, errsz) != 0 ||
+	    cfg_named_path(path, sizeof(path), CIX_API_deleteDhcpNetwork, "network", network, err,
+	                   errsz) != 0)
+		return -1;
+	/* Deleting a network drops its range (dhcp_forget_network()), and
+	 * networks applies first, so a range the document removes along
+	 * with its network is already gone: nothing is left to remove. */
+	if (dry_run || dhcp_network_find(network) == NULL)
+		return 0;
+	return config_apply_run_op("DELETE", path, NULL, err, errsz);
+}
+
+static const struct cfg_elem_ops cfg_ops_dhcp_ranges = { cfg_dhcp_ranges_create,
+                                                         cfg_dhcp_ranges_update,
+                                                         cfg_dhcp_ranges_remove };
+
+static int cfg_dhcp_reservations_create(const struct json_value *el, int dry_run, char *err,
+                                        size_t errsz)
+{
+	const char *mac, *ip, *hostname;
+
+	if (need_string(el, "mac", &mac, err, errsz) != 0 ||
+	    need_string(el, "ip", &ip, err, errsz) != 0 ||
+	    need_string_or_null(el, "hostname", &hostname, err, errsz) != 0)
+		return -1;
+	if (dry_run)
+		return 0;
+	return cfg_send_fields("POST", CIX_API_addDhcpReservation, el,
+	                       hostname != NULL ? "mac,ip,hostname" : "mac,ip", err, errsz);
+}
+
+static int cfg_dhcp_reservations_remove(const struct json_value *el, int dry_run, char *err,
+                                        size_t errsz)
+{
+	const char *mac;
+	char path[320];
+
+	if (need_string(el, "mac", &mac, err, errsz) != 0 ||
+	    cfg_named_path(path, sizeof(path), CIX_API_deleteDhcpReservation, "reservation", mac,
+	                   err, errsz) != 0)
+		return -1;
+	if (dry_run)
+		return 0;
+	return config_apply_run_op("DELETE", path, NULL, err, errsz);
+}
+
+static const struct cfg_elem_ops cfg_ops_dhcp_reservations = { cfg_dhcp_reservations_create, NULL,
+                                                               cfg_dhcp_reservations_remove };
+
+/*
  * The table, generated. Same guard the replace appliers have: a
  * section the schema calls `reconcile` with no operations here does
  * not compile, and operations for a section that is no longer

@@ -583,11 +583,11 @@ is set through its section's own operation (`PUT /v1/pkg/sources/{name}`,
 `PUT /v1/ldap/config`).
 
 **Each section is declared or state** (ADR-0419). `replace` (11
-sections) means one setter replaces it whole. `reconcile` (17) means it
+sections) means one setter replaces it whole. `reconcile` (19) means it
 is applied element by element, each through the section's own
 operation: **what the document names is created or updated, and what it
 does not name is removed** -- the same thing `replace` already means for
-a list like `resolver.nameservers`. `state` (9) means it is reported
+a list like `resolver.nameservers`. `state` (8) means it is reported
 and never applied, and its schema description says why:
 
 - `packages`, `images`, `image_recipes`, `deployments` and `containers`
@@ -615,9 +615,19 @@ and never applied, and its schema description says why:
   refuse (the management network, one a container uses) is blocked in
   the plan. An interface moving between two networks moves in two
   applies.
-- `dhcp` and `ldap_users` were decided declared by the owner on
-  2026-12-21. Each becomes `reconcile` in the release that brings its
-  applier, and until then it is state.
+- DHCP is declared since the release after 0.3.0-12, as two lists in
+  place of one `dhcp` object (a document still carrying `dhcp` is
+  refused, naming it). `dhcp_ranges` is keyed by network and applied
+  through `PUT` and `DELETE /v1/dhcp/networks/{network}`, every field
+  sent, null clearing a range's start, end or router; a range whose
+  network the document removes goes with it. `dhcp_reservations` is
+  keyed by MAC; with no update operation, a changed one is removed and
+  added again. Both follow `dhcp_servers` and `dhcp_relays`. That PUT
+  now answers 400 for an address that does not parse, which it used to
+  ignore while keeping the old value.
+- `ldap_users` was decided declared by the owner on 2026-12-21. It
+  becomes `reconcile` in the release that brings its applier, and until
+  then it is state.
 
 A state section's differences are shown with `"appliable": false` and a
 `reason`, are counted in `summary.state_differs`, and **never refuse the

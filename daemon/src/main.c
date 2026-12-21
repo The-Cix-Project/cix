@@ -28560,20 +28560,44 @@ static void handle_network_dhcp_put(int fd, const char *network, const char *bod
 	jen = json_object_get(root, "enabled");
 	if (jen != NULL && jen->type == JSON_BOOL)
 		cfg.enabled = jen->u.boolean;
-	s = json_as_string(json_object_get(root, "range_start"));
-	if (s != NULL && inet_pton(AF_INET, s, &addr) == 1)
-		cfg.range_start_be = addr.s_addr;
-	s = json_as_string(json_object_get(root, "range_end"));
-	if (s != NULL && inet_pton(AF_INET, s, &addr) == 1)
-		cfg.range_end_be = addr.s_addr;
-	s = json_as_string(json_object_get(root, "router"));
-	/* "" is "no router", the same as 0.0.0.0 (#592): it is what an
-	 * emptied field sends, and keeping the old router in answer to it
-	 * would be a 200 for a change that was not made. */
-	if (s != NULL && s[0] == '\0')
-		cfg.router_be = 0;
-	else if (s != NULL && inet_pton(AF_INET, s, &addr) == 1)
-		cfg.router_be = addr.s_addr;
+	/*
+	 * An address field absent keeps what is stored; null clears it, as
+	 * the read reports an unset one (ADR-0419: a configuration document
+	 * says null and must be able to mean it). An address that does not
+	 * parse is a 400: it used to be ignored, keeping the old value under
+	 * a 200 for a change that was not made. "" also clears it (#592):
+	 * it is what an emptied form field sends.
+	 */
+	{
+		static const char *const fields[] = { "range_start", "range_end", "router" };
+		uint32_t *const dst[] = { &cfg.range_start_be, &cfg.range_end_be, &cfg.router_be };
+		size_t k;
+
+		for (k = 0; k < sizeof(fields) / sizeof(fields[0]); k++) {
+			const struct json_value *v = json_object_get(root, fields[k]);
+			char msg[96];
+
+			if (v == NULL)
+				continue;
+			if (v->type == JSON_NULL) {
+				*dst[k] = 0;
+				continue;
+			}
+			s = json_as_string(v);
+			if (s != NULL && s[0] == '\0') {
+				*dst[k] = 0;
+				continue;
+			}
+			if (s == NULL || inet_pton(AF_INET, s, &addr) != 1) {
+				json_free(root);
+				snprintf(msg, sizeof(msg), "%s must be a dotted-quad IPv4 address or null",
+				         fields[k]);
+				respond_error(fd, 400, "Bad Request", msg);
+				return;
+			}
+			*dst[k] = addr.s_addr;
+		}
+	}
 	if (json_object_get(root, "lease_seconds") != NULL)
 		cfg.lease_seconds = (int)json_as_number(json_object_get(root, "lease_seconds"));
 	{

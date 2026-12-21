@@ -4651,13 +4651,21 @@ paths:
                 range_start:
                   type: string
                   format: ipv4
+                  nullable: true
                   title: Range start
-                  description: The first address handed out, inside the network's subnet.
+                  description: >
+                    The first address handed out, inside the network's
+                    subnet. Omitted keeps the stored one; null or ""
+                    clears it. An address that does not parse is a 400.
                 range_end:
                   type: string
                   format: ipv4
+                  nullable: true
                   title: Range end
-                  description: The last address handed out, inside the network's subnet.
+                  description: >
+                    The last address handed out, inside the network's
+                    subnet. Omitted keeps the stored one; null or ""
+                    clears it. An address that does not parse is a 400.
                 lease_seconds:
                   type: integer
                   minimum: 60
@@ -4667,14 +4675,16 @@ paths:
                   description: How long a lease lasts, from a minute to 30 days.
                 router:
                   type: string
+                  nullable: true
                   title: Router
                   description: >
                     The default route handed to clients on this network.
                     This PUT is a partial update over whatever is already
                     stored, so omitting it KEEPS the current value rather
-                    than clearing it; pass "" or "0.0.0.0" to say
+                    than clearing it; pass null, "" or "0.0.0.0" to say
                     explicitly that there is none, or simply never set one.
-                    With none, clients are sent no router.
+                    With none, clients are sent no router. An address that
+                    does not parse is a 400.
                 dns_servers:
                   type: array
                   maxItems: 4
@@ -18397,10 +18407,6 @@ components:
           x-cix-config-key: "dest,prefix,gateway"
           x-cix-config-apply: reconcile
           x-cix-config-state: "state"
-        dhcp:
-          description: "DHCP ranges and static reservations. State (ADR-0419): the owner decided on 2026-12-21 that both are declared; until that applier exists they change through their own operations."
-          x-cix-config-kind: object
-          x-cix-config-apply: state
         dhcp_servers:
           description: Containers registered as DHCP servers.
           x-cix-config-kind: array
@@ -18416,6 +18422,16 @@ components:
           x-cix-config-key: "container"
           x-cix-config-apply: reconcile
           x-cix-config-state: "running"
+        dhcp_ranges:
+          description: "DHCP ranges, one per network (ADR-0386), as GET /v1/dhcp lists them in `networks`. Declared (ADR-0419, the owner on 2026-12-21). After networks, dhcp_servers and dhcp_relays, which a range names. A range is created and updated by PUT /v1/dhcp/networks/{network} with every field the document holds, null clearing a field, and removed by DELETE; a range whose network the document also removes goes with that network. A change restarts the servers whose configuration it changes, one member of a pair at a time (ADR-0385). The plan validates the shape of each range, not what the operation decides when it runs (a range outside its subnet, a server that cannot hear the network): that is refused by the PUT at apply, naming the cause, and the apply stops there."
+          x-cix-config-kind: array
+          x-cix-config-key: "network"
+          x-cix-config-apply: reconcile
+        dhcp_reservations:
+          description: "Static DHCP reservations, one per MAC, as GET /v1/dhcp lists them in `static`. Declared (ADR-0419, the owner on 2026-12-21). After dhcp_ranges. There is no update operation, so a changed address or hostname is the reservation removed and added again. A reservation inside a range's pool is refused, and so is a range covering one; ranges apply first, so a document that grows a pool over a reservation it also drops is refused at the range. Remove that reservation by its own operation first, then apply."
+          x-cix-config-kind: array
+          x-cix-config-key: "mac"
+          x-cix-config-apply: reconcile
         dns_forwarders:
           description: Upstream resolvers the DNS servers forward to.
           x-cix-config-kind: array
