@@ -7523,3 +7523,26 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
 - On 2026-12-21 a root-only roll switched the box in place to 0.3.0-12.
 - The box's whole running configuration, planned against the box itself, reported `networks unchanged` and 37 sections, 0 changed, 0 blocked.
 - Not verified: an interface attach through the applier, since a build container has only virtual interfaces, which the attach refuses.
+
+## Part 410: DHCP's config sections apply (0.3.0-13, ADR-0419)
+
+**What shipped.** The configuration document's DHCP state is two declared sections: `dhcp_ranges` (by network) and `dhcp_reservations` (by MAC), replacing `dhcp`. Each change is the range's or reservation's own operation. The range `PUT` clears `range_start`, `range_end` and `router` with `null`, and refuses an address that does not parse.
+
+**How it was verified.**
+- Compile probe `0.3.0-20` (cff65992) passed the full suite. `test_dhcp` covers the clear and the refusal, and `test_config_roundtrip` carries a range and two reservations from one daemon to another, then changes and removes them by document.
+- 0.3.0-13 never ran on the box. Its switch was put off while probe builds were in flight, and 0.3.0-14 superseded it (Part 411 records that switch).
+- On 0.3.0-14 the box's own running configuration, planned against itself, reported `dhcp_ranges` (two served ranges) and `dhcp_reservations` unchanged, with 0 blocked.
+
+## Part 411: directory users are declared, and a kept route says whether it carries traffic (0.3.0-14, ADR-0419, #824)
+
+**What shipped.**
+- `ldap_users` is a declared config section. A user's password is a secret reported as `password_set` (renamed from `has_password` in every read). A container's own account is never changed by a document, and a change that would leave nobody holding `identity:write` is blocked in the plan.
+- A kept route reports `in_use`: the kernel's own answer to a route lookup (`RTM_GETROUTE` with `RTM_F_FIB_MATCH`) of an address inside its destination. It is `null` when the lookup lands on another table or a more specific route.
+
+**How it was verified.**
+- Compile probe `0.3.0-21` (ca38dc29) passed the full suite. `test_hostauth` refuses a document that removes the last holder of `identity:write`, and `test_config_roundtrip` carries a user across daemons with its password kept and refuses a document carrying one.
+- Compile probe `0.3.0-22` (52954eab) passed the full suite. `test_route_verdict` covers `route_carries()`, and `test_routes` holds two gateways for one destination and asserts that exactly one is in use.
+- On 2026-12-21 a root-only roll switched the box in place to 0.3.0-14.
+- The box's own running configuration, planned against itself, reported `ldap_users` (13 users), `routes` and the DHCP sections unchanged: 38 sections, 0 changed, 0 blocked.
+- `cixctl routes` on the box reads the kept default route as `applied in_use=yes`.
+- Not verified on the box: two routes to one destination, since adding a second gateway there would change the site's routing.
