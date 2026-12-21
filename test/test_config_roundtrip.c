@@ -368,7 +368,7 @@ int main(void)
 	memset(&r, 0, sizeof(r));
 	check(cix_client_request(&b, "GET", "/v1/system/routes", NULL, &r) == 0 && r.body != NULL &&
 	          strstr(r.body, "\"saved\":[{\"dest\":\"198.51.100.0\",\"prefix\":24,"
-	                         "\"gateway\":\"127.0.0.1\",\"state\":\"applied\"}]") != NULL,
+	                         "\"gateway\":\"127.0.0.1\",\"state\":\"applied\",\"in_use\":true}]") != NULL,
 	      "B keeps A's route, applied (ADR-0419)");
 	cix_response_free(&r);
 	memset(&r, 0, sizeof(r));

@@ -111,6 +111,7 @@ struct kernel_route {
 	int oif_index;
 	unsigned char protocol;
 	unsigned char scope;
+	uint32_t table; /* RTA_TABLE, or the header's rtm_table without one */
 };
 
 /*
@@ -126,6 +127,16 @@ struct kernel_route {
  * all of them." Returns -1 on any transport/parse failure.
  */
 int rtnl_route_dump_ipv4(int fd, struct kernel_route *out, int max, int *out_count);
+
+/*
+ * The route the kernel picks for dst_be (#824): RTM_GETROUTE with
+ * RTM_F_FIB_MATCH, which answers with the matched table entry -- its own
+ * prefix and gateway -- rather than the /32 result it would clone. Asked
+ * with no source, mark or incoming interface, so it is what the host's
+ * own traffic to dst_be takes under the ordinary rules. 0 with *out set;
+ * -1 with errno: the kernel's own error when no route reaches dst_be (EHOSTUNREACH, or the error of an unreachable or prohibit entry).
+ */
+int rtnl_route_lookup_ipv4(int fd, uint32_t dst_be, struct kernel_route *out);
 
 /* Deletes the named link. Deleting either end of a veth pair removes
  * both, kernel-side. */

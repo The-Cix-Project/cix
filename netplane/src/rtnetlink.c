@@ -451,6 +451,45 @@ int rtnl_route_del_ipv4(int fd, uint32_t dest_be, int dest_prefix_len, uint32_t 
 	return nl_msg_send_and_ack(fd, &m);
 }
 
+/* One RTM_NEWROUTE message as a kernel_route: the dump's entries and
+ * the lookup's answer are read by this one parser. -1 for a message
+ * that is not an IPv4 route. */
+static int route_from_msg(const struct nlmsghdr *rnh, struct kernel_route *kr)
+{
+	const struct rtmsg *r = (const struct rtmsg *)NLMSG_DATA(rnh);
+	const struct rtattr *rta;
+	int rtal;
+
+	if (r->rtm_family != AF_INET)
+		return -1;
+	memset(kr, 0, sizeof(*kr));
+	kr->dst_prefix_len = r->rtm_dst_len;
+	kr->protocol = r->rtm_protocol;
+	kr->scope = r->rtm_scope;
+	kr->table = r->rtm_table;
+	rta = (const struct rtattr *)RTM_RTA(r);
+	rtal = (int)RTM_PAYLOAD(rnh);
+	for (; RTA_OK(rta, rtal); rta = RTA_NEXT(rta, rtal)) {
+		switch (rta->rta_type) {
+		case RTA_DST:
+			memcpy(&kr->dst_be, RTA_DATA(rta), sizeof(kr->dst_be));
+			break;
+		case RTA_GATEWAY:
+			memcpy(&kr->gateway_be, RTA_DATA(rta), sizeof(kr->gateway_be));
+			break;
+		case RTA_OIF:
+			memcpy(&kr->oif_index, RTA_DATA(rta), sizeof(kr->oif_index));
+			break;
+		case RTA_TABLE:
+			memcpy(&kr->table, RTA_DATA(rta), sizeof(kr->table));
+			break;
+		default:
+			break;
+		}
+	}
+	return 0;
+}
+
 int rtnl_route_dump_ipv4(int fd, struct kernel_route *out, int max, int *out_count)
 {
 	struct nl_msg m;
@@ -532,9 +571,6 @@ int rtnl_route_dump_ipv4(int fd, struct kernel_route *out, int max, int *out_cou
 		rnh = (struct nlmsghdr *)rbuf;
 		len = (int)n;
 		for (; NLMSG_OK(rnh, len); rnh = NLMSG_NEXT(rnh, len)) {
-			struct rtmsg *r;
-			struct rtattr *rta;
-			int rtal;
 			struct kernel_route kr;
 
 			if (rnh->nlmsg_type == NLMSG_DONE) {
@@ -548,33 +584,8 @@ int rtnl_route_dump_ipv4(int fd, struct kernel_route *out, int max, int *out_cou
 			if (rnh->nlmsg_type != RTM_NEWROUTE)
 				continue;
 
-			r = (struct rtmsg *)NLMSG_DATA(rnh);
-			if (r->rtm_family != AF_INET)
+			if (route_from_msg(rnh, &kr) != 0)
 				continue;
-
-			memset(&kr, 0, sizeof(kr));
-			kr.dst_prefix_len = r->rtm_dst_len;
-			kr.protocol = r->rtm_protocol;
-			kr.scope = r->rtm_scope;
-
-			rta = (struct rtattr *)RTM_RTA(r);
-			rtal = (int)RTM_PAYLOAD(rnh);
-			for (; RTA_OK(rta, rtal); rta = RTA_NEXT(rta, rtal)) {
-				switch (rta->rta_type) {
-				case RTA_DST:
-					memcpy(&kr.dst_be, RTA_DATA(rta), sizeof(kr.dst_be));
-					break;
-				case RTA_GATEWAY:
-					memcpy(&kr.gateway_be, RTA_DATA(rta), sizeof(kr.gateway_be));
-					break;
-				case RTA_OIF:
-					memcpy(&kr.oif_index, RTA_DATA(rta), sizeof(kr.oif_index));
-					break;
-				default:
-					break;
-				}
-			}
-
 			if (count < max)
 				out[count] = kr;
 			count++;
@@ -582,6 +593,78 @@ int rtnl_route_dump_ipv4(int fd, struct kernel_route *out, int max, int *out_cou
 	}
 
 	*out_count = count;
+	rc = 0;
+out:
+	{
+		int saved = errno;
+
+		free(rbuf);
+		errno = saved;
+	}
+	return rc;
+}
+
+int rtnl_route_lookup_ipv4(int fd, uint32_t dst_be, struct kernel_route *out)
+{
+	struct nl_msg m;
+	struct nlmsghdr *nh, *rnh;
+	struct rtmsg *rtm;
+	char *rbuf;
+	ssize_t n, dgram;
+	int rc = -1;
+
+	nl_msg_init(&m);
+	nh = nl_msg_put(&m, sizeof(*nh));
+	rtm = nl_msg_put(&m, sizeof(*rtm));
+	if (nh == NULL || rtm == NULL)
+		return -1;
+	rtm->rtm_family = AF_INET;
+	rtm->rtm_dst_len = 32;
+	/* The FIB entry the lookup matched, with its own prefix, rather
+	 * than the /32 result the kernel would otherwise clone for it. */
+	rtm->rtm_flags = RTM_F_FIB_MATCH;
+	if (nl_msg_put_attr(&m, RTA_DST, &dst_be, sizeof(dst_be)) == NULL)
+		return -1;
+	nh->nlmsg_len = (uint32_t)m.len;
+	nh->nlmsg_type = RTM_GETROUTE;
+	nh->nlmsg_flags = NLM_F_REQUEST;
+	nh->nlmsg_seq = 1;
+	nh->nlmsg_pid = 0;
+
+	n = send(fd, m.buf, m.len, 0);
+	if (n < 0)
+		return -1;
+	if ((size_t)n != m.len) {
+		errno = EIO;
+		return -1;
+	}
+	/* Sized from the datagram, never from a guess (#341). */
+	dgram = recv(fd, NULL, 0, MSG_PEEK | MSG_TRUNC);
+	if (dgram < 0)
+		return -1;
+	rbuf = malloc(dgram > 0 ? (size_t)dgram : 1);
+	if (rbuf == NULL) {
+		errno = ENOMEM;
+		return -1;
+	}
+	n = recv(fd, rbuf, (size_t)dgram, 0);
+	if (n != dgram || !NLMSG_OK((struct nlmsghdr *)rbuf, (int)n)) {
+		errno = n < 0 ? errno : EBADMSG;
+		goto out;
+	}
+	rnh = (struct nlmsghdr *)rbuf;
+	if (rnh->nlmsg_type == NLMSG_ERROR) {
+		const struct nlmsgerr *e = (const struct nlmsgerr *)NLMSG_DATA(rnh);
+
+		/* No route is the kernel's own error (EHOSTUNREACH by default); a zero error here
+		 * would be an ack with no answer, which is a protocol fault. */
+		errno = e->error != 0 ? -e->error : EPROTO;
+		goto out;
+	}
+	if (rnh->nlmsg_type != RTM_NEWROUTE || route_from_msg(rnh, out) != 0) {
+		errno = EPROTO;
+		goto out;
+	}
 	rc = 0;
 out:
 	{

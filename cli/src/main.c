@@ -745,6 +745,7 @@ static void fmt_route_list(const struct json_value *v)
 		const char *dest = json_str_field(s, "dest");
 		const char *gateway = json_str_field(s, "gateway");
 		const char *state = json_str_field(s, "state");
+		const struct json_value *in_use = json_object_get(s, "in_use");
 		long prefix = (long)json_as_number(json_object_get(s, "prefix"));
 		char dest_buf[48];
 
@@ -752,8 +753,12 @@ static void fmt_route_list(const struct json_value *v)
 			snprintf(dest_buf, sizeof(dest_buf), "default");
 		else
 			snprintf(dest_buf, sizeof(dest_buf), "%s/%ld", dest != NULL ? dest : "", prefix);
-		printf("%-20s via %-16s %s\n", dest_buf, gateway != NULL ? gateway : "-",
-		       state != NULL ? state : "-");
+		/* #824: which of a destination's routes the kernel uses. */
+		printf("%-20s via %-16s %-8s in_use=%s\n", dest_buf, gateway != NULL ? gateway : "-",
+		       state != NULL ? state : "-",
+		       in_use == NULL || in_use->type != JSON_BOOL ? "unknown"
+		       : in_use->u.boolean                         ? "yes"
+		                                                   : "no");
 	}
 }
 

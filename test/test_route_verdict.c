@@ -89,6 +89,34 @@ int main(void)
 	expect(route_removal_cuts_peer(0, 0, 0, far, t, n),
 	       "a removal naming no gateway takes both default routes");
 
+	/* #824: which of a destination's routes carries it, from the entry
+	 * a lookup selected. 254 is the main table. */
+	{
+		struct kernel_route hit;
+
+		memset(&hit, 0, sizeof(hit));
+		hit.dst_be = ip("198.51.100.0");
+		hit.dst_prefix_len = 24;
+		hit.gateway_be = ip("192.0.2.250");
+		hit.table = 254;
+		expect(route_carries(ip("198.51.100.0"), 24, ip("192.0.2.250"), &hit, 254) == 1,
+		       "the selected entry's gateway is this route's: it carries");
+		expect(route_carries(ip("198.51.100.0"), 24, ip("192.0.2.254"), &hit, 254) == 0,
+		       "another gateway's entry was selected: a sibling carries");
+		hit.table = 100;
+		expect(route_carries(ip("198.51.100.0"), 24, ip("192.0.2.250"), &hit, 254) == -1,
+		       "an entry in another table says nothing about the main table");
+		hit.table = 254;
+		hit.dst_be = ip("198.51.100.128");
+		hit.dst_prefix_len = 25;
+		expect(route_carries(ip("198.51.100.0"), 24, ip("192.0.2.250"), &hit, 254) == -1,
+		       "a more specific entry says nothing about this prefix");
+		hit.dst_be = 0;
+		hit.dst_prefix_len = 0;
+		expect(route_carries(0, 0, ip("192.0.2.250"), &hit, 254) == 1,
+		       "a default route selected by a probe address carries");
+	}
+
 	if (g_failures != 0) {
 		fprintf(stderr, "ROUTE VERDICT: FAIL (%d)\n", g_failures);
 		return 1;

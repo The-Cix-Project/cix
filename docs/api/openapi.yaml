@@ -18406,7 +18406,7 @@ components:
           x-cix-config-kind: array
           x-cix-config-key: "dest,prefix,gateway"
           x-cix-config-apply: reconcile
-          x-cix-config-state: "state"
+          x-cix-config-state: "state,in_use"
         dhcp_servers:
           description: Containers registered as DHCP servers.
           x-cix-config-kind: array
@@ -25822,7 +25822,7 @@ components:
 
     SavedRoute:
       type: object
-      required: [dest, prefix, gateway, state]
+      required: [dest, prefix, gateway, state, in_use]
       description: >
         A route this host keeps and puts back (ADR-0387), added through
         POST /system/routes.
@@ -25845,6 +25845,22 @@ components:
             applied: the kernel has it. waiting: the kernel refuses it for
             now, almost always because its gateway is not reachable yet,
             and it is tried again every few seconds.
+        in_use:
+          type: boolean
+          nullable: true
+          title: In use
+          description: >
+            Whether this is the route carrying the destination's traffic
+            (#824). A destination can hold a route per gateway, and both
+            read applied; the kernel uses one. Asked of the kernel at
+            every read: a route lookup (RTM_GETROUTE, RTM_F_FIB_MATCH) of
+            an address inside the destination -- for the default route,
+            an address only a default can carry -- answers which entry
+            it selects. true: this one; false: another gateway's route
+            to the same destination, or the route is waiting. null: the
+            lookup landed on a more specific route or on another table
+            by a policy rule, so it cannot say. The answer is the
+            ordinary rules' (no source, mark or incoming interface).
 
     RouteMutationRequest:
       type: object

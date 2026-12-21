@@ -201,7 +201,7 @@ int main(void)
 	if (ok && (cix_client_request(&client, "GET", "/v1/system/routes", NULL, &r) != 0 ||
 	           r.status != 200 || r.body == NULL ||
 	           strstr(r.body, "\"saved\":[{\"dest\":\"" TEST_DEST "\",\"prefix\":24,\"gateway\":\""
-	                          TEST_GATEWAY "\",\"state\":\"applied\"}]") == NULL)) {
+	                          TEST_GATEWAY "\",\"state\":\"applied\",\"in_use\":true}]") == NULL)) {
 		fprintf(stderr, "FAIL: the added route is not listed as kept and applied: %s\n",
 		        r.body != NULL ? r.body : "(no body)");
 		ok = 0;
@@ -251,6 +251,27 @@ int main(void)
 		        r.body != NULL ? r.body : "(no body)");
 		ok = 0;
 	}
+	/* #824: both read applied, and the kernel's lookup says which one
+	 * carries the destination: exactly one is in use. */
+	if (ok) {
+		const struct json_value *saved = json_object_get(r.json, "saved");
+		size_t k;
+		int yes = 0, no = 0;
+
+		for (k = 0; saved != NULL && saved->type == JSON_ARRAY && k < saved->u.array.count;
+		     k++) {
+			const struct json_value *u = json_object_get(saved->u.array.items[k], "in_use");
+
+			if (u != NULL && u->type == JSON_BOOL)
+				u->u.boolean ? yes++ : no++;
+		}
+		if (yes != 1 || no != 1) {
+			fprintf(stderr, "FAIL: #824 of two routes to one destination, %d read in use and "
+			                "%d not: %s\n",
+			        yes, no, r.body != NULL ? r.body : "(no body)");
+			ok = 0;
+		}
+	}
 	cix_response_free(&r);
 
 	/* 4d. Removing the first by its gateway leaves the second, in the
@@ -277,7 +298,7 @@ int main(void)
 	           strstr(r.body, "{\"dest\":\"" TEST_DEST "\",\"prefix\":24,\"gateway\":\"" TEST_GATEWAY2
 	                          "\",\"interface\"") == NULL ||
 	           strstr(r.body, "\"saved\":[{\"dest\":\"" TEST_DEST "\",\"prefix\":24,\"gateway\":\""
-	                          TEST_GATEWAY2 "\",\"state\":\"applied\"}]") == NULL)) {
+	                          TEST_GATEWAY2 "\",\"state\":\"applied\",\"in_use\":true}]") == NULL)) {
 		fprintf(stderr, "FAIL: removing one gateway's route did not leave exactly the other: %s\n",
 		        r.body != NULL ? r.body : "(no body)");
 		ok = 0;

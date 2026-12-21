@@ -12831,6 +12831,7 @@ function savedRouteColumns() {
 		{ label: "Destination", text: routeDestText },
 		"gateway",
 		"state",
+		"in_use",
 		{ label: "", actions: routeRemoveAction },
 	];
 }

@@ -6,6 +6,14 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A kept route says whether it carries its destination (#824)
+
+- **A kept route has `in_use`** in `GET /v1/system/routes`. A destination can hold a route per gateway, and both read `applied`; the kernel uses one. At every read cixd asks the kernel which: a route lookup (`RTM_GETROUTE` with `RTM_F_FIB_MATCH`, `rtnl_route_lookup_ipv4()`) of an address inside the destination returns the entry it selects, and `route_carries()` compares it with the kept route. For the default route the address is one only a default can carry (the first of a few spread unicast addresses whose lookup lands on a /0 entry); nothing is sent to it.
+- `true` is this route, `false` another gateway's route to the same destination (or the route is waiting), and `null` that the lookup landed on a more specific route or, by a policy rule, on another table, so it cannot say. It is the answer of the ordinary rules, with no source, mark or incoming interface.
+- cixctl's `routes ls` prints it as `in_use=yes|no|unknown`, and the dashboard's kept routes have an In use column. In the configuration document `in_use` is observed, never compared.
+- The dump and the lookup read a route through one parser, which now also reads the route's table.
+- `test_route_verdict` covers `route_carries()`; `test_routes` adds a second gateway for one destination and asserts that exactly one of the two is in use.
+
 ### Directory users are a declared config section (ADR-0419)
 
 - **Breaking: `ldap_users` is declared.** It used to be state. A user is its name. Each change is the user's own operation (`POST`, `PUT`, `DELETE /v1/ldap/users`), run as the caller, so every identity guard holds (ADR-0370, ADR-0411, ADR-0412, ADR-0413). The section follows `ldap_groups`, which a user's groups name. With this, every section the owner decided on 2026-12-21 is applied or state as decided.

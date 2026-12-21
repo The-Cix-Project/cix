@@ -3,6 +3,9 @@
 #include "logstore.h"
 #include "persist.h"
 #include "rtnetlink.h"
+#include "route_verdict.h"
+
+#include <linux/rtnetlink.h>
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -250,10 +253,49 @@ int routeconfig_apply(int *changed)
 	return waiting;
 }
 
+/*
+ * #824: which of a destination's kept routes carries traffic, asked of
+ * the kernel (route_carries()). A lookup goes through the policy rules
+ * and cannot be pinned to the main table, so it is asked of an address
+ * inside the destination: its own address for a destination with a
+ * prefix, and for the default route the first of a few spread unicast
+ * addresses whose lookup lands on a /0 entry -- an address only a
+ * default can carry. Nothing is sent to any of them; each is a question
+ * to the local routing table. 1 carries, 0 a sibling does, -1 the
+ * lookups could not tell (a more specific route or another table took
+ * every address asked about), which the read reports as null.
+ */
+static int route_in_use(int fd, const struct route_saved *r)
+{
+	static const char *const default_probes[] = { "1.0.0.1", "64.0.0.1", "128.0.0.1",
+		                                      "200.0.0.1" };
+	struct kernel_route hit;
+	struct in_addr a;
+	size_t k;
+	int verdict;
+
+	if (fd < 0 || !r->applied)
+		return r->applied ? -1 : 0;
+	if (r->prefix > 0) {
+		if (rtnl_route_lookup_ipv4(fd, r->dest_be & route_mask_be(r->prefix), &hit) != 0)
+			return -1;
+		return route_carries(r->dest_be, r->prefix, r->gateway_be, &hit, RT_TABLE_MAIN);
+	}
+	for (k = 0; k < sizeof(default_probes) / sizeof(default_probes[0]); k++) {
+		if (inet_pton(AF_INET, default_probes[k], &a) != 1 ||
+		    rtnl_route_lookup_ipv4(fd, a.s_addr, &hit) != 0)
+			continue;
+		verdict = route_carries(0, 0, r->gateway_be, &hit, RT_TABLE_MAIN);
+		if (verdict >= 0)
+			return verdict;
+	}
+	return -1;
+}
+
 void routeconfig_write_json(struct json_writer *w)
 {
 	char ip[INET_ADDRSTRLEN];
-	int i;
+	int i, fd = g_count > 0 ? rtnl_open() : -1;
 
 	jw_arr_open(w);
 	for (i = 0; i < g_count; i++) {
@@ -272,7 +314,21 @@ void routeconfig_write_json(struct json_writer *w)
 		}
 		jw_key(w, "state");
 		jw_str(w, g_routes[i].applied ? "applied" : "waiting");
+		jw_key(w, "in_use");
+		switch (route_in_use(fd, &g_routes[i])) {
+		case 1:
+			jw_bool(w, 1);
+			break;
+		case 0:
+			jw_bool(w, 0);
+			break;
+		default:
+			jw_null(w);
+			break;
+		}
 		jw_obj_close(w);
 	}
 	jw_arr_close(w);
+	if (fd >= 0)
+		rtnl_close(fd);
 }

@@ -73,4 +73,23 @@ static inline int route_removal_cuts_peer(uint32_t dst_be, int prefix, uint32_t 
 	return matched > 0 && left == 0;
 }
 
+/*
+ * #824: whether a kept route (dst_be, prefix, gw_be) is the one carrying
+ * traffic, from the kernel's answer to a lookup of an address inside it
+ * (rtnl_route_lookup_ipv4(), the entry the lookup selected). 1: the
+ * lookup landed on this destination and prefix in the main table, the
+ * table kept routes are added to, by this gateway. 0: it landed there by
+ * another gateway, so a sibling route carries it. -1: it landed
+ * elsewhere -- a more specific route, or another table by a policy
+ * rule -- so this lookup cannot say which sibling the main table picks.
+ */
+static inline int route_carries(uint32_t dst_be, int prefix, uint32_t gw_be,
+                                const struct kernel_route *hit, uint32_t main_table)
+{
+	if (hit->table != main_table || hit->dst_prefix_len != prefix ||
+	    (hit->dst_be & route_mask_be(prefix)) != (dst_be & route_mask_be(prefix)))
+		return -1;
+	return hit->gateway_be == gw_be;
+}
+
 #endif
