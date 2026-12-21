@@ -446,7 +446,7 @@ int main(void)
 		cix_response_free(&r);
 
 		/* 15. real user create, with a password -- passbcrypt must
-		 * never come back over the API (only has_password). Also
+		 * never come back over the API (only password_set). Also
 		 * carries a real ssh_public_key (ADR-0144 task #838) to prove
 		 * it renders as glauth's own real `sshkeys = [...]` array. */
 		memset(&r, 0, sizeof(r));
@@ -460,9 +460,9 @@ int main(void)
 			fprintf(stderr, "FAIL: create user j_doe, status=%d\n", r.status);
 			ok = 0;
 		}
-		jval = r.json != NULL ? (struct json_value *)json_object_get(r.json, "has_password") : NULL;
+		jval = r.json != NULL ? (struct json_value *)json_object_get(r.json, "password_set") : NULL;
 		if (jval == NULL || jval->type != JSON_BOOL || !jval->u.boolean) {
-			fprintf(stderr, "FAIL: create user j_doe did not report has_password=true\n");
+			fprintf(stderr, "FAIL: create user j_doe did not report password_set=true\n");
 			ok = 0;
 		}
 		cix_response_free(&r);
@@ -921,7 +921,7 @@ int main(void)
 		cix_response_free(&r);
 
 		/* 23. the auto-created service account: owner==container name,
-		 * primarygroup resolved, can_search granted, has_password */
+		 * primarygroup resolved, can_search granted, password_set */
 		memset(&r, 0, sizeof(r));
 		if (cix_client_request(&client, "GET", "/v1/ldap/users/provtest", NULL, &r) != 0 ||
 		    r.status != 200 || !str_eq(json_str_field(r.json, "owner"), "provtest") ||
@@ -930,11 +930,11 @@ int main(void)
 			ok = 0;
 		} else {
 			const struct json_value *jsearch = json_object_get(r.json, "can_search");
-			const struct json_value *jpass = json_object_get(r.json, "has_password");
+			const struct json_value *jpass = json_object_get(r.json, "password_set");
 
 			if (jsearch == NULL || jsearch->type != JSON_BOOL || !jsearch->u.boolean ||
 			    jpass == NULL || jpass->type != JSON_BOOL || !jpass->u.boolean) {
-				fprintf(stderr, "FAIL: provtest ldap user missing can_search/has_password\n");
+				fprintf(stderr, "FAIL: provtest ldap user missing can_search/password_set\n");
 				ok = 0;
 			}
 		}

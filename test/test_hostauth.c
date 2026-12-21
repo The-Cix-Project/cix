@@ -577,6 +577,32 @@ static int test_permission_mapping(void)
 	                    "{\"name\":\"keeper\",\"uidnumber\":7311,\"primarygroup\":7303,"
 	                    "\"disabled\":true}",
 	                    409, "disabling the only holder of identity:write");
+	/* ADR-0419: a configuration document reaches the same rule. One
+	 * listing no users would remove keeper, so its plan is blocked and
+	 * nothing is touched; keepers holds config:write for the length of
+	 * this check only. */
+	ok &= expect_status(&c, ktok, "PUT", "/v1/system/hostauth/permissions/keepers",
+	                    "{\"permissions\":[\"identity:read\",\"identity:write\",\"config:write\"]}",
+	                    200, "ADR-0419 let keepers apply a configuration document");
+	{
+		struct cix_response ar;
+
+		memset(&ar, 0, sizeof(ar));
+		if (request_with_token(&c, "POST", "/v1/config", ktok, "{\"ldap_users\":[]}", &ar) != 0 ||
+		    ar.status != 400 || ar.body == NULL || strstr(ar.body, "identity:write") == NULL ||
+		    strstr(ar.body, "\\\"keeper\\\"") == NULL) {
+			fprintf(stderr, "FAIL: ADR-0419 a document removing the only holder of "
+			                "identity:write was not refused naming it: %d %.300s\n",
+			        ar.status, ar.body != NULL ? ar.body : "");
+			ok = 0;
+		}
+		cix_response_free(&ar);
+	}
+	ok &= expect_status(&c, ktok, "GET", "/v1/ldap/users/keeper", NULL, 200,
+	                    "ADR-0419 the refused document removed nothing");
+	ok &= expect_status(&c, ktok, "PUT", "/v1/system/hostauth/permissions/keepers",
+	                    "{\"permissions\":[\"identity:read\",\"identity:write\"]}", 200,
+	                    "ADR-0419 keepers back to its own grants");
 	ok &= expect_status(&c, ktok, "PUT", "/v1/system/hostauth/config",
 	                    "{\"admin_groups\":[],\"idle_timeout_seconds\":900}", 200,
 	                    "clearing admin_groups when the grantor is not in a full group");
@@ -2445,7 +2471,7 @@ int main(void)
 							    strcmp(s, "/usr/bin/bash") != 0 ||
 							    (s = json_as_string(json_object_get(u.json, "mail"))) == NULL ||
 							    strcmp(s, "q@example.com") != 0 ||
-							    (v = json_object_get(u.json, "has_password")) == NULL ||
+							    (v = json_object_get(u.json, "password_set")) == NULL ||
 							    v->type != JSON_BOOL || !v->u.boolean) {
 								fprintf(stderr, "FAIL: ADR-0420 a one-field patch must change "
 								                "the mail and keep the given name, shell and "

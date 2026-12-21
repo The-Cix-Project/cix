@@ -6,6 +6,16 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### Directory users are a declared config section (ADR-0419)
+
+- **Breaking: `ldap_users` is declared.** It used to be state. A user is its name. Each change is the user's own operation (`POST`, `PUT`, `DELETE /v1/ldap/users`), run as the caller, so every identity guard holds (ADR-0370, ADR-0411, ADR-0412, ADR-0413). The section follows `ldap_groups`, which a user's groups name. With this, every section the owner decided on 2026-12-21 is applied or state as decided.
+- **Breaking: a user's `has_password` is now `password_set`** in every read (`GET /v1/ldap/users`, one user, the config document, cixctl, the dashboard). apigen requires a secret's marker to be named `<field>_set`, as `token_set` and `bind_password_set` already are.
+- **The password is a secret.** A document never carries one; one that does is refused, naming the field. A user an apply creates has no password and cannot bind until one is set through its own operation (#784).
+- **An update keeps the password and every app password.** It is the full PUT with every field but the password. A renamed user is a removal and an addition, which loses both.
+- **The last holder of `identity:write` stays.** The plan asks the operations' own check (#370) for each update and removal, so a document that would remove, disable or regroup the last holder is blocked before anything runs. Several removals that together take every holder pass the plan one by one, and the operation refuses the last, mid-apply, naming it.
+- **A container's own account (ADR-0389) is never changed by a document.** It is made and removed with its container, so the plan refuses to create, change or remove one, naming the container. One the document leaves as it is, is untouched.
+- `test_config_roundtrip` carries a user with a password to the other daemon, where it arrives without one; an update there keeps the password set there; a document carrying a password is refused; and a removal runs. `test_hostauth` applies a document listing no users while one user holds `identity:write`, and it is refused with nothing removed.
+
 ### DHCP's config sections apply (ADR-0419)
 
 - **Breaking: the `dhcp` config section is replaced by `dhcp_ranges` and `dhcp_reservations`.** Both are declared, where `dhcp` was state. A document still carrying `dhcp` is refused, naming it. `dhcp_ranges` is keyed by network and `dhcp_reservations` by MAC, and both follow `dhcp_servers` and `dhcp_relays`, which a range names. `GET /v1/dhcp` is unchanged, and it and the two sections render from the same two functions.

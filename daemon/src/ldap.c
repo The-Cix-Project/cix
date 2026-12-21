@@ -322,7 +322,7 @@ int ldap_groupname_is_valid(const char *name)
 /*
  * Persisted-state serialization for users -- deliberately distinct
  * from ldap_user_write_json_one() (the public REST-response writer,
- * which omits passsha256 entirely and reports only "has_password").
+ * which omits passsha256 entirely and reports only "password_set").
  * The persisted copy is never sent over the API and needs the real
  * hash so a restart doesn't silently forget every credential.
  */
@@ -2952,7 +2952,7 @@ void ldap_user_write_json_one(const struct ldap_user *u, struct json_writer *w)
 	jw_str(w, u->loginshell);
 	jw_key(w, "homedirectory");
 	jw_str(w, u->homedirectory);
-	jw_key(w, "has_password");
+	jw_key(w, "password_set");
 	jw_bool(w, u->passbcrypt[0] != '\0');
 	jw_key(w, "disabled");
 	jw_bool(w, u->disabled != 0);

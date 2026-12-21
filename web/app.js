@@ -9306,7 +9306,7 @@ function editLdapUser(user) {
 /*
  * Generated (#592). The two "set"/"unset" columns become yes/no, which
  * is what every other boolean in the dashboard says, and they now say
- * the same thing as each other: `has_password` is a boolean the
+ * the same thing as each other: `password_set` is a boolean the
  * contract already answers that way, and the SSH column is asking the
  * same yes/no question.
  *
@@ -9323,7 +9323,7 @@ function renderLdapUsers(users) {
 		{ field: "primarygroup", label: "Primary group" },
 		{ field: "secondary_groups", label: "Secondary groups" },
 		{ field: "mail", label: "Mail" },
-		{ field: "has_password", label: "Password" },
+		{ field: "password_set", label: "Password" },
 		"disabled",
 		{ label: "SSH key", text: (u) => (u.ssh_public_key ? "yes" : "no") },
 		{ label: "", actions: (u) => {

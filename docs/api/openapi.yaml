@@ -11167,7 +11167,7 @@ paths:
         A profile per account rather than a list of names --
         `mail`, `givenname`/`sn`, `homedirectory`, `loginshell`,
         `ssh_public_key`, `primarygroup`, `secondary_groups`,
-        `has_password`, `disabled`.
+        `password_set`, `disabled`.
 
 
         **Requires a login** (#490, ADR-0317). Since ADR-0317 every read on
@@ -11213,7 +11213,7 @@ paths:
         Create an LDAP user. Same durable-record-store + write-through model
         as groups. password, if given, is hashed with bcrypt (ADR-0144;
         glauth's own "passbcrypt" field) -- never stored or echoed in
-        plaintext, and never returned by any GET (only a has_password
+        plaintext, and never returned by any GET (only a password_set
         boolean is). The hash costs about 350 ms, so it is made off the
         daemon's event loop and the request waits for it (ADR-0340, #610).
       operationId: createLdapUser
@@ -18471,11 +18471,12 @@ components:
           x-cix-config-key: "name"
           x-cix-config-apply: reconcile
         ldap_users:
-          description: "Directory users. Passwords are never rendered. State (ADR-0419): the owner decided on 2026-12-21 that users are declared, with the password a secret field; until that applier exists, with an in-place update and the identity guards, they change through their own operations."
+          description: "Directory users. Declared (ADR-0419, the owner on 2026-12-21), after ldap_groups, which a user's groups name. A user is its name; each change is the user's own operation, as the caller, so every identity guard holds (ADR-0370, ADR-0411, ADR-0412, ADR-0413), and so does #370's: the last user holding identity:write is never removed, disabled or regrouped, and the plan blocks a change that would. The password is a secret, reported as password_set and never carried; a user an apply creates has no password and cannot bind until one is set through its own operation. An update is the full PUT with every field but the password, which it keeps, with every app password. A renamed user is a removal and an addition, which loses both. App passwords are never in the document. An account a container owns (ADR-0389) is made and removed with its container: the plan refuses to create, change or remove one, naming the container."
           x-cix-config-kind: array
           x-cix-config-key: "name"
-          x-cix-config-apply: state
-          x-cix-config-state: "owner"
+          x-cix-config-apply: reconcile
+          x-cix-config-state: "owner,password_set"
+          x-cix-config-secret: "password"
         syslog_targets:
           description: Remote syslog destinations.
           x-cix-config-kind: array
@@ -25247,7 +25248,7 @@ components:
 
     LdapUser:
       type: object
-      required: [name, uidnumber, primarygroup, has_password, disabled]
+      required: [name, uidnumber, primarygroup, password_set, disabled]
       properties:
         name:
           type: string
@@ -25269,7 +25270,7 @@ components:
           type: string
         homedirectory:
           type: string
-        has_password:
+        password_set:
           type: boolean
           description: True iff a password has been set. The hash itself is never returned.
         ssh_public_key:

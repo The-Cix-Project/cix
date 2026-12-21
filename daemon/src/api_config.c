@@ -49,6 +49,7 @@
 #include "backupconfig.h"
 #include "dhcp.h"
 #include "diskrole.h"
+#include "hostauth.h"
 #include "kmod.h"
 #include "kmodconfig.h"
 #include "network.h"
@@ -1706,6 +1707,131 @@ static int cfg_ldap_groups_remove(const struct json_value *el, int dry_run, char
 static const struct cfg_elem_ops cfg_ops_ldap_groups = { cfg_ldap_groups_create,
                                                          cfg_ldap_groups_update,
                                                          cfg_ldap_groups_remove };
+
+/*
+ * ADR-0419: directory users, declared (the owner, 2026-12-21), after
+ * ldap_groups, which a user's groups name. Each change is the user's
+ * own operation, as the caller, so every refusal those make holds here:
+ * an app password writing identities (ADR-0370, ADR-0411), an owner's
+ * account (ADR-0412), a protected group's member (ADR-0413), and the
+ * last user holding identity:write (#370, #541).
+ *
+ * The password is a secret: the document reports password_set and never
+ * carries a password, so a user an apply creates has none and cannot
+ * bind until one is set through its own operation (#784). An update is
+ * the full-record PUT with every field but the password, which that PUT
+ * keeps when it is absent, so the password and every app password
+ * survive it. A renamed user is a removal and an addition, which loses
+ * both; the plan shows it as such.
+ *
+ * An account a container owns (ADR-0389's ldap_provision) is made and
+ * removed with that container. The operations cannot make one, and
+ * deleting it would take a running container's search account, so the
+ * applier creates, changes or removes none of them: the plan refuses,
+ * naming the container. One the document leaves as it is, is untouched.
+ */
+#define CFG_LDAP_USER_FIELDS                                                                \
+	"name,uidnumber,primarygroup,secondary_groups,givenname,sn,mail,loginshell,"         \
+	"homedirectory,ssh_public_key,can_search,disabled"
+
+static int cfg_ldap_user_owned(const struct json_value *el, const char *name, char *err,
+                               size_t errsz)
+{
+	const char *owner = json_as_string(json_object_get(el, "owner"));
+
+	if (owner == NULL || owner[0] == '\0')
+		return 0;
+	snprintf(err, errsz,
+	         "user \"%s\" is container \"%s\"'s own account (ADR-0389): it is made and "
+	         "removed with that container, never by a configuration document",
+	         name, owner);
+	return -1;
+}
+
+/* The plan asks the operation's own last-holder check (#370), against
+ * the record the element proposes; the operation asks it again when it
+ * runs, since earlier changes in the same apply may have moved it. */
+static int cfg_ldap_user_keeps_grantor(const char *name, const struct json_value *el,
+                                       int deleting, char *err, size_t errsz)
+{
+	int secondary[LDAP_USER_MAX_SECONDARY_GROUPS], n = 0, disabled = 0;
+	long long primary = 0;
+
+	if (!deleting) {
+		const struct json_value *sg = json_object_get(el, "secondary_groups");
+		size_t k;
+
+		if (need_int(el, "primarygroup", &primary, err, errsz) != 0 ||
+		    need_bool(el, "disabled", &disabled, err, errsz) != 0)
+			return -1;
+		if (sg == NULL || sg->type != JSON_ARRAY ||
+		    sg->u.array.count > LDAP_USER_MAX_SECONDARY_GROUPS) {
+			snprintf(err, errsz, "user \"%s\": secondary_groups must be a list of at most %d "
+			         "group numbers", name, LDAP_USER_MAX_SECONDARY_GROUPS);
+			return -1;
+		}
+		for (k = 0; k < sg->u.array.count; k++)
+			secondary[n++] = (int)json_as_number(sg->u.array.items[k]);
+	}
+	if (hostauth_user_change_keeps_grantor(name, (int)primary, secondary, n, disabled,
+	                                       deleting))
+		return 0;
+	snprintf(err, errsz,
+	         "user \"%s\" is the only user holding identity:write -- %s it would turn off "
+	         "authentication for the whole API; grant it to another user first (#370)",
+	         name, deleting ? "removing" : "disabling or regrouping");
+	return -1;
+}
+
+static int cfg_ldap_users_create(const struct json_value *el, int dry_run, char *err,
+                                 size_t errsz)
+{
+	const char *name;
+
+	if (need_string(el, "name", &name, err, errsz) != 0 ||
+	    cfg_path_name_ok(name, err, errsz) != 0 || cfg_ldap_user_owned(el, name, err, errsz) != 0)
+		return -1;
+	if (dry_run)
+		return 0;
+	return cfg_send_fields("POST", CIX_API_createLdapUser, el, CFG_LDAP_USER_FIELDS, err,
+	                       errsz);
+}
+
+static int cfg_ldap_users_update(const struct json_value *live_el,
+                                 const struct json_value *sup_el, int dry_run, char *err,
+                                 size_t errsz)
+{
+	const char *name;
+	char path[256];
+
+	if (need_string(sup_el, "name", &name, err, errsz) != 0 ||
+	    cfg_path_name_ok(name, err, errsz) != 0 ||
+	    cfg_ldap_user_owned(live_el, name, err, errsz) != 0)
+		return -1;
+	if (dry_run)
+		return cfg_ldap_user_keeps_grantor(name, sup_el, 0, err, errsz);
+	snprintf(path, sizeof(path), CIX_API_updateLdapUser, name);
+	return cfg_send_fields("PUT", path, sup_el, CFG_LDAP_USER_FIELDS, err, errsz);
+}
+
+static int cfg_ldap_users_remove(const struct json_value *el, int dry_run, char *err,
+                                 size_t errsz)
+{
+	const char *name;
+	char path[256];
+
+	if (need_string(el, "name", &name, err, errsz) != 0 ||
+	    cfg_path_name_ok(name, err, errsz) != 0 || cfg_ldap_user_owned(el, name, err, errsz) != 0)
+		return -1;
+	if (dry_run)
+		return cfg_ldap_user_keeps_grantor(name, el, 1, err, errsz);
+	snprintf(path, sizeof(path), CIX_API_deleteLdapUser, name);
+	return config_apply_run_op("DELETE", path, NULL, err, errsz);
+}
+
+static const struct cfg_elem_ops cfg_ops_ldap_users = { cfg_ldap_users_create,
+                                                        cfg_ldap_users_update,
+                                                        cfg_ldap_users_remove };
 
 /*
  * ADR-0419: the routes this host keeps (ADR-0387). A route is its

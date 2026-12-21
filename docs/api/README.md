@@ -583,11 +583,11 @@ is set through its section's own operation (`PUT /v1/pkg/sources/{name}`,
 `PUT /v1/ldap/config`).
 
 **Each section is declared or state** (ADR-0419). `replace` (11
-sections) means one setter replaces it whole. `reconcile` (19) means it
+sections) means one setter replaces it whole. `reconcile` (20) means it
 is applied element by element, each through the section's own
 operation: **what the document names is created or updated, and what it
 does not name is removed** -- the same thing `replace` already means for
-a list like `resolver.nameservers`. `state` (8) means it is reported
+a list like `resolver.nameservers`. `state` (7) means it is reported
 and never applied, and its schema description says why:
 
 - `packages`, `images`, `image_recipes`, `deployments` and `containers`
@@ -625,9 +625,18 @@ and never applied, and its schema description says why:
   added again. Both follow `dhcp_servers` and `dhcp_relays`. That PUT
   now answers 400 for an address that does not parse, which it used to
   ignore while keeping the old value.
-- `ldap_users` was decided declared by the owner on 2026-12-21. It
-  becomes `reconcile` in the release that brings its applier, and until
-  then it is state.
+- `ldap_users` is declared since the release after 0.3.0-13, after
+  `ldap_groups`. A user is its name, and each change is the user's own
+  operation as the caller, so every identity guard holds, and the last
+  user holding `identity:write` is never removed, disabled or regrouped:
+  the plan blocks that change. The password is a secret, reported as
+  `password_set` (renamed from `has_password` in every read) and never
+  carried, so a user an apply creates cannot bind until a password is
+  set. An update is the full PUT without the password, which keeps it
+  and every app password; a renamed user is a removal and an addition,
+  which loses both. An account a container owns (ADR-0389) is never
+  created, changed or removed by a document; the plan names the
+  container.
 
 A state section's differences are shown with `"appliable": false` and a
 `reason`, are counted in `summary.state_differs`, and **never refuse the
@@ -2631,7 +2640,7 @@ POST /v1/ldap/users
 - Group `name`/user `name` follow POSIX-ish username rules (lowercase letters/digits/`_`/`-`, must start with a letter or `_`).
 - A user's `primarygroup` must name an existing group's `gidnumber` (`404`-equivalent `LDAP_RECORD_ERR_GROUP_NOT_FOUND` otherwise) — create the group first.
 - A `uidnumber` or `gidnumber` already used by another user or group is refused with `409` (#720), on create and on update.
-- `password`, if given, is hashed with bcrypt (ADR-0144) and rendered hex-encoded into glauth's own `passbcrypt` config field (glauth's own config-backend bind path expects it hex-encoded, then decodes it back before comparing — see `daemon/src/ldap.c`'s `render_users_groups_toml()`) — never stored or echoed in plaintext, and never returned by any `GET` (only a `has_password` boolean is). Omitting `password` on `PUT .../users/{name}` leaves the existing credential unchanged. A password is at most 511 bytes; a longer one is a `400`. **A user with no main password is rendered with `passbcrypt = "00"`**, because glauth would otherwise bind that user with any password; app passwords keep working (#784).
+- `password`, if given, is hashed with bcrypt (ADR-0144) and rendered hex-encoded into glauth's own `passbcrypt` config field (glauth's own config-backend bind path expects it hex-encoded, then decodes it back before comparing — see `daemon/src/ldap.c`'s `render_users_groups_toml()`) — never stored or echoed in plaintext, and never returned by any `GET` (only a `password_set` boolean is). Omitting `password` on `PUT .../users/{name}` leaves the existing credential unchanged. A password is at most 511 bytes; a longer one is a `400`. **A user with no main password is rendered with `passbcrypt = "00"`**, because glauth would otherwise bind that user with any password; app passwords keep working (#784).
 - **The hash is made off the event loop** ([ADR-0340](../adr/0340-a-credential-is-checked-off-the-loop-and-the-request-waits-for-it.md) phase 2, #610), the same way a login's check is. The request waits for it, and every other request is served meanwhile. An app password's secret is made with its hash, in the same helper. If no hash can start, the request is answered `503` with `Retry-After: 1` and nothing changes. The two hashes cixd makes for itself, with no request to wait — a container's `ldap_provision` secret and the service bind account's — are made on the loop (#611).
 - `secondary_groups` (ADR-0144) is an optional array of additional `gidnumber`s, each validated the same way `primarygroup` is; rendered as glauth's own `othergroups` array.
 - `can_search` (ADR-0144 task #838) grants glauth's own minimal "search" capability (object `"*"`) — off by default. A real bind/service account (an `nslcd` `binddn`, a live `AuthorizedKeysCommand`'s own search bind) needs this to search the directory at all; ordinary user accounts don't. Settable directly on `POST`/`PUT` like any other field; the auto-provisioned service accounts below (task #727) set it too.

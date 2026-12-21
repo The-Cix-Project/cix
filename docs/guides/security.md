@@ -198,7 +198,7 @@ cixctl ldap group add --name=superheros --gidnumber=5501
 cixctl ldap user add --name=j_doe --primarygroup=5501 --mail=j.doe@cix.internal --password=dogood
 ```
 
-`uidnumber`/`gidnumber` are optional — auto-allocated from a configurable floor (`cixctl ldap config show`/`set --start-uid=N --start-gid=N`, default `10000`, changing it only affects future allocations). A password, if given, is bcrypt-hashed on the daemon side (ADR-0144) — never stored or returned in plaintext, only a `has_password` boolean is exposed.
+`uidnumber`/`gidnumber` are optional — auto-allocated from a configurable floor (`cixctl ldap config show`/`set --start-uid=N --start-gid=N`, default `10000`, changing it only affects future allocations). A password, if given, is bcrypt-hashed on the daemon side (ADR-0144) — never stored or returned in plaintext, only a `password_set` boolean is exposed.
 
 ### Real SSH accounts on a jump box (ADR-0144 task #838)
 

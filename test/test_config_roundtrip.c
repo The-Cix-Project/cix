@@ -325,6 +325,14 @@ int main(void)
 	       "a DHCP reservation with a hostname");
 	expect(&a, "POST", "/v1/dhcp/static", "{\"mac\":\"02:00:00:00:00:02\",\"ip\":\"192.0.2.51\"}",
 	       201, "a DHCP reservation without one");
+	/* ADR-0419: a directory user with a password, whose password the
+	 * document never carries, in a group the document also carries. */
+	expect(&a, "POST", "/v1/ldap/groups", "{\"name\":\"rtgroup\",\"gidnumber\":7701}", 201,
+	       "a directory group");
+	expect(&a, "POST", "/v1/ldap/users",
+	       "{\"name\":\"rtuser\",\"uidnumber\":7711,\"primarygroup\":7701,"
+	       "\"givenname\":\"Round\",\"password\":\"never in the document\"}",
+	       201, "a directory user with a password");
 
 	memset(&r, 0, sizeof(r));
 	if (cix_client_request(&a, "GET", "/v1/config", NULL, &r) != 0 || r.status != 200 ||
@@ -382,6 +390,13 @@ int main(void)
 	          strstr(r.body, "{\"mac\":\"02:00:00:00:00:02\",\"ip\":\"192.0.2.51\","
 	                         "\"hostname\":null}") != NULL,
 	      "B has A's DHCP range and both reservations (ADR-0419)");
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	check(cix_client_request(&b, "GET", "/v1/ldap/users/rtuser", NULL, &r) == 0 &&
+	          r.status == 200 && r.body != NULL &&
+	          strstr(r.body, "\"givenname\":\"Round\"") != NULL &&
+	          strstr(r.body, "\"password_set\":false") != NULL,
+	      "B has A's user, without the password the document never carried (ADR-0419)");
 	cix_response_free(&r);
 
 	/*
@@ -498,6 +513,32 @@ int main(void)
 	          strstr(r.body, "\"networks\":[],\"static\":[]") != NULL,
 	      "the DHCP range and reservation are removed");
 	cix_response_free(&r);
+
+	/* A user's update keeps the password set on this host; a removal
+	 * goes through the user's own DELETE (ADR-0419). */
+	expect(&b, "PUT", "/v1/ldap/users/rtuser",
+	       "{\"name\":\"rtuser\",\"uidnumber\":7711,\"primarygroup\":7701,"
+	       "\"givenname\":\"Round\",\"password\":\"set on B\"}",
+	       200, "B gives its copy of the user a password");
+	expect(&b, "POST", "/v1/config",
+	       "{\"ldap_users\":[{\"name\":\"rtuser\",\"uidnumber\":7711,\"primarygroup\":7701,"
+	       "\"secondary_groups\":[],\"givenname\":\"Trip\",\"sn\":\"\",\"mail\":\"\","
+	       "\"loginshell\":\"\",\"homedirectory\":\"\",\"ssh_public_key\":\"\","
+	       "\"can_search\":false,\"disabled\":false}]}",
+	       200, "a document changing the user's given name");
+	memset(&r, 0, sizeof(r));
+	check(cix_client_request(&b, "GET", "/v1/ldap/users/rtuser", NULL, &r) == 0 &&
+	          r.status == 200 && r.body != NULL &&
+	          strstr(r.body, "\"givenname\":\"Trip\"") != NULL &&
+	          strstr(r.body, "\"password_set\":true") != NULL,
+	      "the update changed the user in place and kept B's password");
+	cix_response_free(&r);
+	expect(&b, "POST", "/v1/config",
+	       "{\"ldap_users\":[{\"name\":\"rtuser\",\"password\":\"x\"}]}", 400,
+	       "a document carrying a user's password is refused");
+	expect(&b, "POST", "/v1/config", "{\"ldap_users\":[]}", 200,
+	       "a document with no directory user");
+	expect(&b, "GET", "/v1/ldap/users/rtuser", NULL, 404, "the user is removed");
 
 	/* Every write above, on either daemon, was announced (ADR-0339). */
 	check(test_assert_no_drift(&a, NULL) == 0, "A's reads were all announced");

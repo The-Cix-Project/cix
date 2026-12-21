@@ -1341,12 +1341,12 @@ static void fmt_ldap_user_line(const struct json_value *v)
 	long uidnumber = (long)json_as_number(json_object_get(v, "uidnumber"));
 	long primarygroup = (long)json_as_number(json_object_get(v, "primarygroup"));
 	const char *ssh_public_key = json_str_field(v, "ssh_public_key");
-	const struct json_value *jhas_password = json_object_get(v, "has_password");
+	const struct json_value *jpassword_set = json_object_get(v, "password_set");
 	const struct json_value *jdisabled = json_object_get(v, "disabled");
 	const struct json_value *jsecondary = json_object_get(v, "secondary_groups");
 	const struct json_value *jcan_search = json_object_get(v, "can_search");
-	int has_password = jhas_password != NULL && jhas_password->type == JSON_BOOL &&
-	                    jhas_password->u.boolean;
+	int password_set = jpassword_set != NULL && jpassword_set->type == JSON_BOOL &&
+	                    jpassword_set->u.boolean;
 	int disabled = jdisabled != NULL && jdisabled->type == JSON_BOOL && jdisabled->u.boolean;
 	int has_ssh_key = ssh_public_key != NULL && ssh_public_key[0] != '\0';
 	int can_search = jcan_search != NULL && jcan_search->type == JSON_BOOL && jcan_search->u.boolean;
@@ -1369,7 +1369,7 @@ static void fmt_ldap_user_line(const struct json_value *v)
 	printf("%-20s uid=%-6ld gid=%-6ld secondary_gids=%-12s mail=%-30s password=%-4s disabled=%-4s "
 	       "ssh_key=%-6s can_search=%s\n",
 	       name, uidnumber, primarygroup, secondary_buf[0] != '\0' ? secondary_buf : "-",
-	       mail != NULL ? mail : "", has_password ? "set" : "unset", disabled ? "yes" : "no",
+	       mail != NULL ? mail : "", password_set ? "set" : "unset", disabled ? "yes" : "no",
 	       has_ssh_key ? "set" : "unset", can_search ? "yes" : "no");
 }
 
