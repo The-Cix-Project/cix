@@ -7485,3 +7485,22 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
 - `test_web_form` drives a refused button through a login and a lapse, and one disabled for its own reason stays disabled. Compile probe `0.3.0-9` (57de5cd9) passed the full suite.
 - On 2026-12-20 a root-only roll switched the box in place from 0.3.0-7 to 0.3.0-8, with the kernel unchanged. The dashboard it serves carries the fix and renders signed in.
 - Not established: that this is what stopped the owner who reported it. The audit log shows only that no request of theirs reached the daemon.
+
+## Part 406: help for every command, and the host configuration round-trips (0.3.0-9, #820-#822, ADR-0419 stage 2)
+
+**What shipped.** `cixctl help` answers for every command and `pkg hostbuild --deploy` is gone (#820, #821, #822). Every configuration section is declared or state: `manual` is refused by `apigen`, a state section never refuses the rest of a document, and a secret is named in the schema and reported only as its `_set` marker.
+
+**How it was verified.**
+- Compile probe `0.3.0-13` (f882e8a2) passed the full suite, `test_config_roundtrip` applying a whole exported document from one daemon to another.
+- On 2026-12-21 a root-only roll switched the box in place from 0.3.0-8 to 0.3.0-9, kernel unchanged; the new cixd took over 36 containers, and vpn-1 and vpn-2 kept their pids.
+
+## Part 407: kept routes are a declared config section, and a route removal never cuts off its caller (0.3.0-10, ADR-0419)
+
+**What shipped.** The configuration document's `routes` section is ADR-0387's kept routes, keyed by destination, prefix and gateway, and applies through the route operations. `DELETE /v1/system/routes` refuses with 409 a removal that would leave no route to the destination carrying the caller, unless the body says `"force": true` (the owner's choice); a config apply is forced only by `?force=true` (the owner's choice). A destination keeps a route per gateway, so a gateway changes by add-then-remove with no force. #823's premise (an `NLM_F_EXCL` add) was measured false, and the `conflict` state built on it was removed before release.
+
+**How it was verified.**
+- Measured on the box before the correction: two adds of a documentation-range destination by two gateways both answered 204, and the kernel's table held both routes.
+- Compile probe `0.3.0-17` (b3ec423b) passed the full suite: `test_route_verdict`, `test_routes` (two gateways, then one removed by gateway with force), `test_config_roundtrip` and `test_clitree`.
+- On 2026-12-21 a root-only roll switched the box in place from 0.3.0-9 to 0.3.0-10, kernel unchanged, 36 containers taken over, vpn-1 and vpn-2 on the same pids.
+- Live on 0.3.0-10: a /32 for this client's own address via the box's existing default gateway was added; removing it without force answered 409 naming the client's address, and with force 204.
+- Not verified live: the sibling rule (removing one of two routes to the caller's destination), which would have needed a route to this client by another gateway. The dashboard does not yet list kept routes.
