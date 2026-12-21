@@ -461,7 +461,15 @@
 			</div>
 <div class="tab-panel" data-tab="routes" hidden>
 			<div class="view-list">
-				<p class="hint">The box's own real kernel IPv4 routing table (ADR-0066) -- not a persisted Cix resource; a route added or removed here is gone on the next reboot unless re-applied by whatever set it up in the first place. Add one via the "+ Create" menu above.</p>
+				<p class="hint">A route added here is kept and put back at every start (ADR-0387). Add one via the "+ Create" menu above. A destination can have a route per gateway, so a gateway is changed by adding the new route and then removing the old one.</p>
+				<h3>Kept routes</h3>
+				<table id="routes-saved">
+					<tbody id="routes-saved-body">
+						<tr><td colspan="4" class="empty">Reading&hellip;</td></tr>
+					</tbody>
+				</table>
+				<h3>Kernel routing table</h3>
+				<p class="hint">Every IPv4 route the kernel has now, kept or not (ADR-0066).</p>
 				<table id="routes">
 					<tbody id="routes-body">
 						<tr><td colspan="4" class="empty">Reading&hellip;</td></tr>

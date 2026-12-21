@@ -6,6 +6,12 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### The dashboard lists kept routes, and Remove takes only the route it is on (ADR-0387, ADR-0419)
+
+- **The Routes tab shows the kept routes** (destination, gateway, `applied` or `waiting`) above the kernel's table. Before this the dashboard showed only the kernel's table, so a kept route still waiting for its gateway was not visible anywhere in it.
+- **Remove names the row's gateway.** Since 0.3.0-10 a removal naming no gateway takes every route to the destination, so a Remove on one of two routes to a destination would have taken both. A network's own Routes tab shares the same action.
+- **The tab's hint was false since ADR-0387**: it said a route added there is gone at the next reboot. It now says a route is kept, and how a gateway is changed.
+
 ### Kept routes are a declared config section, and a route removal never cuts off its caller (ADR-0419)
 
 - **Breaking: a route removal that would cut off the request asking for it is a 409** unless the body says `"force": true`. This is the owner's choice of 2026-12-21, recorded in ADR-0419. It is refused when it would remove the destination the kernel's longest-prefix match picks for the caller's address and leave no route to it (`route_removal_cuts_peer()`). A removal that leaves another route to that destination is never refused, so a gateway is changed by adding the new route and then removing the old one by its gateway, with no force. `cixctl routes rm` gains `--gateway=` and `--force=true|false`; the dashboard asks a second time and retries with force.

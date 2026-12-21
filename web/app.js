@@ -77,6 +77,7 @@ const cache = {
 	hostauthPermissions: null, /* #544: GET /v1/system/hostauth/permissions */
 	networks: [],
 	routes: [],
+	savedRoutes: [], /* ADR-0387: GET /v1/system/routes' saved */
 	images: [],
 	devices: [],
 	deviceMaps: [],
@@ -12780,14 +12781,28 @@ async function refreshRoutes() {
 		const r = await apiRequest("GET", CIX_API.getSystemRoutes());
 
 		cache.routes = r.routes;
+		cache.savedRoutes = r.saved;
 	} catch (e) {
-		/* Best-effort -- cache.routes just stays at whatever was last shown. */
+		/* Best-effort -- the caches stay at whatever was last shown. */
 	}
 }
 
-/* Renders one route row into tbody, with Remove wired to DELETE
- * /v1/system/routes -- shared by the full table (renderRoutesList())
- * and the per-network filtered sub-table (renderNetworkDetail()). */
+/* The default route is "default" in the kernel's table and 0.0.0.0/0
+ * in the kept list; an operator looks for it by name in both. */
+function routeDestText(r) {
+	return r.dest === "default" || r.prefix === 0 ? "default" : r.dest + "/" + r.prefix;
+}
+
+function routeRemoveAction(r) {
+	const rm = document.createElement("button");
+
+	rm.textContent = "Remove";
+	rm.className = "button-danger";
+	gateAction(rm, "deleteSystemRoute");
+	rm.addEventListener("click", () => removeRoute(r));
+	return [rm];
+}
+
 /*
  * A kernel route, as columns -- the box's routing table and a
  * network's own routes tab are the same rows filtered differently, so
@@ -12802,27 +12817,38 @@ async function refreshRoutes() {
  */
 function routeColumns() {
 	return [
-		{ label: "Destination", text: (r) => (r.dest === "default"
-			? "default" : r.dest + "/" + r.prefix) },
+		{ label: "Destination", text: routeDestText },
 		"gateway",
 		"interface",
-		{ label: "", actions: (r) => {
-			const rm = document.createElement("button");
-
-			rm.textContent = "Remove";
-			rm.className = "button-danger";
-			gateAction(rm, "deleteSystemRoute");
-			rm.addEventListener("click", () => removeRoute(r));
-			return [rm];
-		} },
+		{ label: "", actions: routeRemoveAction },
 	];
 }
 
-async function removeRoute(route) {
-	const body = route.dest === "default" ? {} : { dest: route.dest, prefix: route.prefix };
-	const which = route.dest === "default" ? "the default route" : route.dest + "/" + route.prefix;
+/* A kept route (ADR-0387): what the host puts back at every start, and
+ * whether the kernel has it now. */
+function savedRouteColumns() {
+	return [
+		{ label: "Destination", text: routeDestText },
+		"gateway",
+		"state",
+		{ label: "", actions: routeRemoveAction },
+	];
+}
 
-	if (!confirm("Remove " + which + " from the host's routing table?"))
+/*
+ * The body names the row's gateway, so Remove takes that one route and
+ * not every route to the destination, which is what a body with no
+ * gateway means (ADR-0419): a destination can have a route per gateway.
+ */
+async function removeRoute(route) {
+	const isDefault = route.dest === "default" || route.prefix === 0;
+	const body = isDefault ? {} : { dest: route.dest, prefix: route.prefix };
+	const which = (isDefault ? "the default route" : route.dest + "/" + route.prefix) +
+	    (route.gateway ? " via " + route.gateway : "");
+
+	if (route.gateway)
+		body.gateway = route.gateway;
+	if (!confirm("Remove " + which + "? It is removed from the kernel and no longer kept."))
 		return;
 
 	try {
@@ -12851,6 +12877,9 @@ async function removeRoute(route) {
  * are the renderer's now rather than a guard and an empty row of its
  * own. */
 function renderRoutesList() {
+	renderTable(document.getElementById("routes-saved"), "SavedRoute", cache.savedRoutes,
+	    savedRouteColumns(), { op: "getSystemRoutes", what: "kept routes",
+	    empty: "No kept routes." });
 	renderTable(document.getElementById("routes"), "KernelRoute", cache.routes,
 	    routeColumns(), { op: "getSystemRoutes", what: "routes", empty: "No routes." });
 }
