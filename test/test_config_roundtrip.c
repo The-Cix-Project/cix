@@ -303,6 +303,17 @@ int main(void)
 	expect(&a, "POST", "/v1/system/routes",
 	       "{\"dest\":\"198.51.100.0\",\"prefix\":24,\"gateway\":\"127.0.0.1\"}", 204,
 	       "a kept route");
+	/* ADR-0419: a declared network, with an allocation window. Both
+	 * daemons share this host's kernel and a network is a bridge named
+	 * after it, so A's is removed once exported (below), before B
+	 * creates it from the document. */
+	expect(&a, "POST", "/v1/networks",
+	       "{\"name\":\"rtnet\",\"subnet\":\"192.0.2.0\",\"prefix_len\":24,"
+	       "\"address\":\"192.0.2.1\"}",
+	       201, "a network");
+	expect(&a, "PUT", "/v1/networks/rtnet",
+	       "{\"alloc_start\":\"192.0.2.101\",\"alloc_end\":\"192.0.2.110\"}", 200,
+	       "the network's allocation window");
 
 	memset(&r, 0, sizeof(r));
 	if (cix_client_request(&a, "GET", "/v1/config", NULL, &r) != 0 || r.status != 200 ||
@@ -321,6 +332,8 @@ int main(void)
 		dropped = subset(r.json, drop);
 	}
 	cix_response_free(&r);
+	expect(&a, "DELETE", "/v1/networks/rtnet", NULL, 204,
+	       "A's network leaves the shared kernel before B creates it");
 	check(doc != NULL && dropped != NULL, "the converted sections can be written out");
 	if (doc == NULL || dropped == NULL)
 		goto out;
@@ -338,6 +351,13 @@ int main(void)
 	          strstr(r.body, "\"saved\":[{\"dest\":\"198.51.100.0\",\"prefix\":24,"
 	                         "\"gateway\":\"127.0.0.1\",\"state\":\"applied\"}]") != NULL,
 	      "B keeps A's route, applied (ADR-0419)");
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	check(cix_client_request(&b, "GET", "/v1/networks/rtnet", NULL, &r) == 0 && r.status == 200 &&
+	          r.body != NULL && strstr(r.body, "\"alloc_start_host\":101") != NULL &&
+	          strstr(r.body, "\"alloc_end_host\":110") != NULL &&
+	          strstr(r.body, "\"address\":\"192.0.2.1\"") != NULL,
+	      "B has A's network, its address and its window (ADR-0419)");
 	cix_response_free(&r);
 
 	/*
@@ -429,6 +449,13 @@ int main(void)
 	check(test_assert_no_drift(&a, NULL) == 0, "A's reads were all announced");
 	check(test_assert_no_drift(&b, NULL) == 0, "B's reads were all announced");
 
+	/* The declared network leaves the shared kernel too. */
+	memset(&r, 0, sizeof(r));
+	(void)cix_client_request(&b, "DELETE", "/v1/networks/rtnet", NULL, &r);
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	(void)cix_client_request(&a, "DELETE", "/v1/networks/rtnet", NULL, &r);
+	cix_response_free(&r);
 	/* The kept route leaves the shared kernel and both lists. */
 	memset(&r, 0, sizeof(r));
 	(void)cix_client_request(&a, "DELETE", "/v1/system/routes",

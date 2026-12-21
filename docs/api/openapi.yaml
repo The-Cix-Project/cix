@@ -18386,11 +18386,11 @@ components:
           x-cix-config-kind: object
           x-cix-config-apply: replace
         networks:
-          description: "Virtual networks. Before containers, which attach to them. State (ADR-0419): the owner decided on 2026-12-21 that networks are declared; until that applier exists they change through their own operations."
+          description: "Virtual networks. Before containers, which attach to them. Declared (ADR-0419, the owner on 2026-12-21). A network is its name; its subnet, prefix_len and address cannot change, so a document that changes one is refused naming the field rather than applied by removing and recreating the network. The allocation window (alloc_start_host, alloc_end_host, as host parts) is set through PUT /v1/networks/{name}, and the interfaces through attach and detach, detaches first. A removal the delete would refuse (the management network, one a container uses) is blocked in the plan. An interface moving between two networks is moved in two applies, since the second network's attach is refused while the first still holds it. has_address and management are observed."
           x-cix-config-kind: array
           x-cix-config-key: "name"
-          x-cix-config-apply: state
-          x-cix-config-state: "has_address,address,interfaces"
+          x-cix-config-apply: reconcile
+          x-cix-config-state: "has_address,management"
         routes:
           description: "The routes this host keeps and puts back at every start (ADR-0387), as GET /v1/system/routes lists them in `saved` -- never the kernel's table, which that read reports beside them. Declared (ADR-0419, the owner on 2026-12-21). A route is its destination, prefix and gateway, so a changed gateway is a new route and the old one's removal: the new one is added first, beside the old one, then the old one removed, so a route to the destination is in the kernel throughout and the removal guard does not refuse it. A removal that would cut off the apply's own connection (no route to that destination left) is refused unless the apply says `force=true`, as DELETE /v1/system/routes refuses it. `state` is observed."
           x-cix-config-kind: array

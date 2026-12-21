@@ -583,11 +583,11 @@ is set through its section's own operation (`PUT /v1/pkg/sources/{name}`,
 `PUT /v1/ldap/config`).
 
 **Each section is declared or state** (ADR-0419). `replace` (11
-sections) means one setter replaces it whole. `reconcile` (16) means it
+sections) means one setter replaces it whole. `reconcile` (17) means it
 is applied element by element, each through the section's own
 operation: **what the document names is created or updated, and what it
 does not name is removed** -- the same thing `replace` already means for
-a list like `resolver.nameservers`. `state` (10) means it is reported
+a list like `resolver.nameservers`. `state` (9) means it is reported
 and never applied, and its schema description says why:
 
 - `packages`, `images`, `image_recipes`, `deployments` and `containers`
@@ -606,8 +606,17 @@ and never applied, and its schema description says why:
   unless the apply is sent as `POST /v1/config?force=true`
   (`cixctl config apply --force=true`), the owner's choice of
   2026-12-21.
-- `networks`, `dhcp` and `ldap_users` were decided declared by the owner
-  on 2026-12-21. Each becomes `reconcile` in the release that brings its
+- `networks` is declared since the release after 0.3.0-10. A network is
+  its name. Its subnet, prefix and address cannot change, so a document
+  that changes one is refused naming the field; the network is never
+  removed and recreated to apply it. The allocation window (as host
+  parts, as the read reports it) and the attached interfaces converge
+  through the network's own operations. A removal the delete would
+  refuse (the management network, one a container uses) is blocked in
+  the plan. An interface moving between two networks moves in two
+  applies.
+- `dhcp` and `ldap_users` were decided declared by the owner on
+  2026-12-21. Each becomes `reconcile` in the release that brings its
   applier, and until then it is state.
 
 A state section's differences are shown with `"appliable": false` and a

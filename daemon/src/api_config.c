@@ -44,12 +44,14 @@
 #include "api_config.h"
 
 #include "apiresp.h"
+#include "api_network.h"
 #include "api_storage.h"
 #include "backupconfig.h"
 #include "dhcp.h"
 #include "diskrole.h"
 #include "kmod.h"
 #include "kmodconfig.h"
+#include "network.h"
 #include "pkgpolicy.h"
 #include "registry.h"
 #include "syslogfwd.h"
@@ -1787,6 +1789,250 @@ static int cfg_routes_remove(const struct json_value *el, int dry_run, char *err
 }
 
 static const struct cfg_elem_ops cfg_ops_routes = { cfg_routes_create, NULL, cfg_routes_remove };
+
+/*
+ * ADR-0419: networks, declared (the owner, 2026-12-21). A network is
+ * its name; its subnet, prefix and host address are what its bridge
+ * and every attached container's address are built on, and no operation
+ * changes them, so a document that changes one is refused at plan time
+ * naming the field, never applied by removing and recreating the
+ * network. What can change is the allocation window (updateNetwork)
+ * and the attached interfaces (attach/detachNetworkInterface), and
+ * create and update share one converge of both, so a create stopped
+ * halfway is finished by the next apply.
+ *
+ * The document carries the window as host parts, as the network read
+ * reports it; updateNetwork takes dotted addresses. cfg_network_host()
+ * is the one conversion, from the element's own subnet.
+ *
+ * A removal is decided by network_delete_verdict(), the delete's own
+ * check, so the management network or one a container uses is blocked
+ * in the plan rather than refused after earlier sections have applied.
+ * An interface moving between two networks is attached to the second
+ * while the first still holds it, and that attach is refused: move one
+ * in two applies.
+ */
+static int cfg_network_fields(const struct json_value *el, const char **name, char *err,
+                              size_t errsz)
+{
+	const char *subnet, *address;
+	const struct json_value *ifs;
+	long long prefix;
+	struct in_addr a;
+	size_t i;
+
+	if (need_string(el, "name", name, err, errsz) != 0 ||
+	    need_string(el, "subnet", &subnet, err, errsz) != 0 ||
+	    need_int(el, "prefix_len", &prefix, err, errsz) != 0 ||
+	    need_string_or_null(el, "address", &address, err, errsz) != 0)
+		return -1;
+	if (inet_pton(AF_INET, subnet, &a) != 1 ||
+	    (address != NULL && inet_pton(AF_INET, address, &a) != 1)) {
+		snprintf(err, errsz, "network \"%s\": subnet and address are dotted-quad IPv4", *name);
+		return -1;
+	}
+	ifs = json_object_get(el, "interfaces");
+	if (ifs != NULL && ifs->type != JSON_ARRAY) {
+		snprintf(err, errsz, "network \"%s\": \"interfaces\" must be a list", *name);
+		return -1;
+	}
+	for (i = 0; ifs != NULL && i < ifs->u.array.count; i++) {
+		const char *ifname;
+		long long vlan;
+
+		if (need_object(ifs->u.array.items[i], "an interface", err, errsz) != 0 ||
+		    need_string(ifs->u.array.items[i], "ifname", &ifname, err, errsz) != 0 ||
+		    need_int(ifs->u.array.items[i], "vlan_id", &vlan, err, errsz) != 0)
+			return -1;
+	}
+	return 0;
+}
+
+/* A window bound, host part to dotted address within the element's own
+ * subnet; null stays null. 0, or -1 with err set. */
+static int cfg_network_host(const struct json_value *el, const char *field, char *out,
+                            size_t out_size, int *is_null, char *err, size_t errsz)
+{
+	const struct json_value *v = json_object_get(el, field);
+	struct in_addr a;
+	long long host, prefix;
+
+	*is_null = v == NULL || v->type == JSON_NULL;
+	if (*is_null)
+		return 0;
+	if (need_int(el, field, &host, err, errsz) != 0 ||
+	    need_int(el, "prefix_len", &prefix, err, errsz) != 0)
+		return -1;
+	if (prefix < 1 || prefix > 32 || host < 0 ||
+	    (unsigned long long)host >= (1ull << (32 - prefix)) ||
+	    inet_pton(AF_INET, json_as_string(json_object_get(el, "subnet")), &a) != 1) {
+		snprintf(err, errsz, "\"%s\" is not a host part of this network's subnet", field);
+		return -1;
+	}
+	a.s_addr = htonl(ntohl(a.s_addr) + (uint32_t)host);
+	if (inet_ntop(AF_INET, &a, out, (socklen_t)out_size) == NULL) {
+		snprintf(err, errsz, "\"%s\" could not be written as an address", field);
+		return -1;
+	}
+	return 0;
+}
+
+static int cfg_network_has_interface(const struct json_value *el, const struct json_value *itf)
+{
+	const struct json_value *ifs = json_object_get(el, "interfaces");
+	size_t i;
+
+	for (i = 0; ifs != NULL && ifs->type == JSON_ARRAY && i < ifs->u.array.count; i++)
+		if (jsondiff_equal(ifs->u.array.items[i], itf))
+			return 1;
+	return 0;
+}
+
+/* The window, then the interfaces: detaches before attaches, so an
+ * interface re-attached with another VLAN is free when it is attached. */
+static int cfg_network_converge(const struct json_value *cur, const struct json_value *el,
+                                const char *name, int dry_run, char *err, size_t errsz)
+{
+	const struct json_value *ifs;
+	char path[320], start[INET_ADDRSTRLEN], end[INET_ADDRSTRLEN];
+	int start_null, end_null;
+	size_t i;
+
+	if (cfg_network_host(el, "alloc_start_host", start, sizeof(start), &start_null, err,
+	                     errsz) != 0 ||
+	    cfg_network_host(el, "alloc_end_host", end, sizeof(end), &end_null, err, errsz) != 0)
+		return -1;
+	if (dry_run)
+		return 0;
+	if (cur == NULL ? !(start_null && end_null)
+	                : changed(cur, el, "alloc_start_host") || changed(cur, el, "alloc_end_host")) {
+		struct json_writer w;
+		char *body;
+		int rc;
+
+		if (cfg_named_path(path, sizeof(path), CIX_API_updateNetwork, "network", name, err,
+		                   errsz) != 0)
+			return -1;
+		jw_init(&w);
+		jw_obj_open(&w);
+		jw_key(&w, "alloc_start");
+		if (start_null)
+			jw_null(&w);
+		else
+			jw_str(&w, start);
+		jw_key(&w, "alloc_end");
+		if (end_null)
+			jw_null(&w);
+		else
+			jw_str(&w, end);
+		jw_obj_close(&w);
+		body = w.buf != NULL ? strndup(w.buf, w.len) : NULL;
+		jw_free(&w);
+		if (body == NULL) {
+			snprintf(err, errsz, "out of memory");
+			return -1;
+		}
+		rc = config_apply_run_op("PUT", path, body, err, errsz);
+		free(body);
+		if (rc != 0)
+			return -1;
+	}
+	ifs = cur != NULL ? json_object_get(cur, "interfaces") : NULL;
+	for (i = 0; ifs != NULL && ifs->type == JSON_ARRAY && i < ifs->u.array.count; i++) {
+		const struct json_value *itf = ifs->u.array.items[i];
+		const char *ifname = json_as_string(json_object_get(itf, "ifname"));
+
+		if (cfg_network_has_interface(el, itf))
+			continue;
+		if (ifname == NULL || cfg_segment_ok("interface", ifname, err, errsz) != 0 ||
+		    cfg_segment_ok("network", name, err, errsz) != 0)
+			return -1;
+		if ((size_t)snprintf(path, sizeof(path), CIX_API_detachNetworkInterface, name,
+		                     ifname) >= sizeof(path)) {
+			snprintf(err, errsz, "interface \"%s\" is too long", ifname);
+			return -1;
+		}
+		if (config_apply_run_op("DELETE", path, NULL, err, errsz) != 0)
+			return -1;
+	}
+	ifs = json_object_get(el, "interfaces");
+	for (i = 0; ifs != NULL && ifs->type == JSON_ARRAY && i < ifs->u.array.count; i++) {
+		const struct json_value *itf = ifs->u.array.items[i];
+
+		if (cur != NULL && cfg_network_has_interface(cur, itf))
+			continue;
+		if (cfg_named_path(path, sizeof(path), CIX_API_attachNetworkInterface, "network", name,
+		                   err, errsz) != 0 ||
+		    cfg_send_fields("POST", path, itf, "ifname,vlan_id", err, errsz) != 0)
+			return -1;
+	}
+	return 0;
+}
+
+static int cfg_networks_create(const struct json_value *el, int dry_run, char *err, size_t errsz)
+{
+	const char *name;
+
+	if (cfg_network_fields(el, &name, err, errsz) != 0 ||
+	    cfg_segment_ok("network", name, err, errsz) != 0)
+		return -1;
+	if (!dry_run) {
+		/* An absent address is an L2 network; null is how the read
+		 * says so, and the create takes it as absent. */
+		const char *fields = json_object_get(el, "address") != NULL &&
+		                             json_object_get(el, "address")->type == JSON_STRING
+		                         ? "name,subnet,prefix_len,address"
+		                         : "name,subnet,prefix_len";
+
+		if (cfg_send_fields("POST", CIX_API_createNetwork, el, fields, err, errsz) != 0)
+			return -1;
+	}
+	return cfg_network_converge(NULL, el, name, dry_run, err, errsz);
+}
+
+static int cfg_networks_update(const struct json_value *live_el, const struct json_value *sup_el,
+                               int dry_run, char *err, size_t errsz)
+{
+	static const char *const fixed[] = { "subnet", "prefix_len", "address" };
+	const char *name;
+	size_t i;
+
+	if (cfg_network_fields(sup_el, &name, err, errsz) != 0)
+		return -1;
+	for (i = 0; i < sizeof(fixed) / sizeof(fixed[0]); i++)
+		if (changed(live_el, sup_el, fixed[i])) {
+			snprintf(err, errsz,
+			         "network \"%s\": its %s cannot change -- a network's subnet, prefix "
+			         "and address are what its bridge and its containers' addresses are "
+			         "built on, and no operation changes them",
+			         name, fixed[i]);
+			return -1;
+		}
+	return cfg_network_converge(live_el, sup_el, name, dry_run, err, errsz);
+}
+
+static int cfg_networks_remove(const struct json_value *el, int dry_run, char *err, size_t errsz)
+{
+	const char *name, *why;
+	char path[320];
+	enum network_error v;
+
+	if (need_string(el, "name", &name, err, errsz) != 0 ||
+	    cfg_named_path(path, sizeof(path), CIX_API_deleteNetwork, "network", name, err, errsz) != 0)
+		return -1;
+	v = network_delete_verdict(name);
+	if (v != NETWORK_OK && v != NETWORK_ERR_NOT_FOUND) {
+		(void)network_error_to_status(v, &why);
+		snprintf(err, errsz, "network \"%s\" cannot be removed: %s", name, why);
+		return -1;
+	}
+	if (dry_run)
+		return 0;
+	return config_apply_run_op("DELETE", path, NULL, err, errsz);
+}
+
+static const struct cfg_elem_ops cfg_ops_networks = { cfg_networks_create, cfg_networks_update,
+                                                      cfg_networks_remove };
 
 /*
  * The table, generated. Same guard the replace appliers have: a

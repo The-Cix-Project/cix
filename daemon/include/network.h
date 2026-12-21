@@ -181,6 +181,12 @@ enum network_error network_create(const char *name, const char *subnet_str, int 
  */
 enum network_error network_delete(const char *name);
 
+/* What network_delete() would refuse, deciding nothing else and
+ * touching nothing: NOT_FOUND, IS_MANAGEMENT, IN_USE, or NETWORK_OK.
+ * network_delete() asks it first, and a config apply's plan asks it so
+ * a removal it would refuse is blocked before anything runs (ADR-0419). */
+enum network_error network_delete_verdict(const char *name);
+
 struct network_def *network_find(const char *name);
 
 /*

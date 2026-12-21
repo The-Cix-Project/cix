@@ -594,11 +594,9 @@ enum network_error network_create(const char *name, const char *subnet_str, int 
 	return NETWORK_OK;
 }
 
-enum network_error network_delete(const char *name)
+enum network_error network_delete_verdict(const char *name)
 {
 	struct network_def *e = network_find(name);
-	int fd;
-	int i;
 
 	if (e == NULL)
 		return NETWORK_ERR_NOT_FOUND;
@@ -606,6 +604,18 @@ enum network_error network_delete(const char *name)
 		return NETWORK_ERR_IS_MANAGEMENT;
 	if (registry_network_in_use(name))
 		return NETWORK_ERR_IN_USE;
+	return NETWORK_OK;
+}
+
+enum network_error network_delete(const char *name)
+{
+	struct network_def *e = network_find(name);
+	enum network_error v = network_delete_verdict(name);
+	int fd;
+	int i;
+
+	if (v != NETWORK_OK)
+		return v;
 
 	fd = rtnl_open();
 	if (fd < 0)

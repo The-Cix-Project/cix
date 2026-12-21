@@ -6,6 +6,13 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### The networks config section applies (ADR-0419)
+
+- **Breaking: `networks` is a declared section.** It used to be state, reported and never applied. A network is its name; `has_address` and `management` are observed, and the address and interfaces are declared. A config apply creates a network the document names, converges its allocation window (`alloc_start_host`, `alloc_end_host`, through `PUT /v1/networks/{name}`) and its interfaces (detaches before attaches), and removes one it omits.
+- **A changed subnet, prefix or address is refused** at plan time, naming the field. No operation re-addresses a network, and removing and recreating one to apply it is not done.
+- **A removal the delete would refuse is blocked in the plan**: the management network, or one a container uses. `network_delete_verdict()` is that one check, asked by the delete and by the plan. So a document from another host that leaves out this host's management network refuses the whole apply before anything runs.
+- **Gates:** `test_config_roundtrip` creates a network with an allocation window on one daemon, exports it, removes it there (the two daemons share one kernel, and a network is a bridge named after it), applies the whole document to the other, and reads back its address and window. Only empty interface lists are gated, since a build container has only virtual interfaces, which the attach refuses.
+
 ### The dashboard lists kept routes, and Remove takes only the route it is on (ADR-0387, ADR-0419)
 
 - **The Routes tab shows the kept routes** (destination, gateway, `applied` or `waiting`) above the kernel's table. Before this the dashboard showed only the kernel's table, so a kept route still waiting for its gateway was not visible anywhere in it.
