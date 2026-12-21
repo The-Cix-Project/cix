@@ -15128,7 +15128,7 @@ paths:
               $ref: "#/components/schemas/PkgCancelRequest"
       responses:
         "200":
-          description: The build was cancelled; the entry is now failed with kind "cancelled"
+          description: The build was cancelled; the entry is recorded at stage "build" with status "cancelled"
           content:
             application/json:
               schema:
@@ -16693,7 +16693,7 @@ paths:
         restart or recreate replays the original definition unchanged with
         no memory of this write. The durable "this change should survive a
         recreate" path is a deployment (ADR-0151, POST
-        /deployments/{name}/apply) instead -- edit the recipe,
+        /deployments/{name}/apply) instead -- change the deployment,
         re-apply it.
 
 
