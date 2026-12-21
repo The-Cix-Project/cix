@@ -327,40 +327,57 @@ int routeconfig_apply(int *changed)
 	return i < g_count ? g_count : waiting;
 }
 
-void routeconfig_write_json(struct json_writer *w)
+/* One kept route, as GET /v1/system/routes lists it (SavedRoute). */
+static void route_write_one(struct json_writer *w, const struct route_saved *r)
 {
 	char ip[INET_ADDRSTRLEN];
-	int i;
 
-	jw_arr_open(w);
-	for (i = 0; i < g_count; i++) {
-		jw_obj_open(w);
-		jw_key(w, "dest");
-		ip_str(g_routes[i].dest_be, ip, sizeof(ip));
+	jw_obj_open(w);
+	jw_key(w, "dest");
+	ip_str(r->dest_be, ip, sizeof(ip));
+	jw_str(w, ip);
+	jw_key(w, "prefix");
+	jw_int(w, r->prefix);
+	jw_key(w, "gateway");
+	if (r->gateway_be != 0) {
+		ip_str(r->gateway_be, ip, sizeof(ip));
 		jw_str(w, ip);
-		jw_key(w, "prefix");
-		jw_int(w, g_routes[i].prefix);
-		jw_key(w, "gateway");
-		if (g_routes[i].gateway_be != 0) {
-			ip_str(g_routes[i].gateway_be, ip, sizeof(ip));
+	} else {
+		jw_null(w);
+	}
+	jw_key(w, "state");
+	jw_str(w, r->state == ROUTE_SAVED_APPLIED    ? "applied"
+	         : r->state == ROUTE_SAVED_CONFLICT ? "conflict"
+	                                            : "waiting");
+	if (r->state == ROUTE_SAVED_CONFLICT) {
+		jw_key(w, "kernel_gateway");
+		if (r->kernel_gw_be != 0) {
+			ip_str(r->kernel_gw_be, ip, sizeof(ip));
 			jw_str(w, ip);
 		} else {
 			jw_null(w);
 		}
-		jw_key(w, "state");
-		jw_str(w, g_routes[i].state == ROUTE_SAVED_APPLIED    ? "applied"
-		         : g_routes[i].state == ROUTE_SAVED_CONFLICT ? "conflict"
-		                                                     : "waiting");
-		if (g_routes[i].state == ROUTE_SAVED_CONFLICT) {
-			jw_key(w, "kernel_gateway");
-			if (g_routes[i].kernel_gw_be != 0) {
-				ip_str(g_routes[i].kernel_gw_be, ip, sizeof(ip));
-				jw_str(w, ip);
-			} else {
-				jw_null(w);
-			}
-		}
-		jw_obj_close(w);
 	}
+	jw_obj_close(w);
+}
+
+void routeconfig_write_json(struct json_writer *w)
+{
+	int i;
+
+	jw_arr_open(w);
+	for (i = 0; i < g_count; i++)
+		route_write_one(w, &g_routes[i]);
 	jw_arr_close(w);
+}
+
+int routeconfig_write_route_json(struct json_writer *w, uint32_t dest_be, int prefix,
+                                 uint32_t gateway_be)
+{
+	int i = route_find(dest_be, prefix, gateway_be);
+
+	if (i < 0)
+		return -1;
+	route_write_one(w, &g_routes[i]);
+	return 0;
 }

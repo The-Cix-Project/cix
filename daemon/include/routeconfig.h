@@ -81,4 +81,9 @@ int routeconfig_apply(int *changed);
  * "kernel_gateway" (conflict only)}] */
 void routeconfig_write_json(struct json_writer *w);
 
+/* One kept route in the same shape (a POST's 202 answer). -1 when no
+ * kept route matches exactly. */
+int routeconfig_write_route_json(struct json_writer *w, uint32_t dest_be, int prefix,
+                                 uint32_t gateway_be);
+
 #endif

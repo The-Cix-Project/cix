@@ -33,6 +33,7 @@ extern char **environ;
  * run can never collide with it. */
 #define TEST_DEST "203.0.113.0"
 #define TEST_GATEWAY "127.0.0.1" /* always resolvable/on-link in any sandbox -- loopback */
+#define TEST_GATEWAY2 "127.0.0.2" /* a second loopback gateway, for #823's conflict */
 
 static char g_data_dir[PATH_MAX];
 
@@ -226,23 +227,43 @@ int main(void)
 
 	/* 4c. #823: the same destination by another gateway is not the
 	 * route the kernel has, though the kernel's add answers EEXIST for
-	 * it. Refused with 409 naming the gateway in force, and kept
-	 * nowhere: the saved list still holds only the first route. */
+	 * it. It is kept as "conflict", answered 202 with the kept route,
+	 * naming the gateway the kernel uses. */
 	memset(&r, 0, sizeof(r));
 	if (ok && (cix_client_request(&client, "POST", "/v1/system/routes",
-	                              "{\"dest\":\"" TEST_DEST "\",\"prefix\":24,\"gateway\":\"127.0.0.2\"}",
+	                              "{\"dest\":\"" TEST_DEST "\",\"prefix\":24,\"gateway\":\"" TEST_GATEWAY2
+	                              "\"}",
 	                              &r) != 0 ||
-	           r.status != 409 || r.body == NULL || strstr(r.body, TEST_GATEWAY) == NULL ||
-	           strstr(r.body, "#823") == NULL)) {
-		fprintf(stderr, "FAIL: a route by another gateway expected 409 naming %s, got %d: %s\n",
+	           r.status != 202 || r.body == NULL ||
+	           strstr(r.body, "\"state\":\"conflict\",\"kernel_gateway\":\"" TEST_GATEWAY "\"") ==
+	               NULL)) {
+		fprintf(stderr, "FAIL: a route by another gateway expected 202 in conflict via %s, got %d: %s\n",
 		        TEST_GATEWAY, r.status, r.body != NULL ? r.body : "(no body)");
+		ok = 0;
+	}
+	cix_response_free(&r);
+
+	/* 4d. Removing the route in force puts the kept one in at once: the
+	 * remote way to change a gateway, add then remove. The removal names
+	 * its gateway and says "force", so the parse of both is exercised
+	 * (this peer is loopback, carried by its /32, so force changes no
+	 * outcome here; test_route_verdict covers the refusal itself). */
+	memset(&r, 0, sizeof(r));
+	if (ok && (cix_client_request(&client, "DELETE", "/v1/system/routes",
+	                              "{\"dest\":\"" TEST_DEST "\",\"prefix\":24,\"gateway\":\"" TEST_GATEWAY
+	                              "\",\"force\":true}",
+	                              &r) != 0 ||
+	           r.status != 204)) {
+		fprintf(stderr, "FAIL: removing the route in force expected 204, got %d\n", r.status);
 		ok = 0;
 	}
 	cix_response_free(&r);
 	memset(&r, 0, sizeof(r));
 	if (ok && (cix_client_request(&client, "GET", "/v1/system/routes", NULL, &r) != 0 ||
-	           r.status != 200 || r.body == NULL || strstr(r.body, "127.0.0.2") != NULL)) {
-		fprintf(stderr, "FAIL: a refused conflicting route was kept: %s\n",
+	           r.status != 200 || r.body == NULL ||
+	           strstr(r.body, "\"saved\":[{\"dest\":\"" TEST_DEST "\",\"prefix\":24,\"gateway\":\""
+	                          TEST_GATEWAY2 "\",\"state\":\"applied\"}]") == NULL)) {
+		fprintf(stderr, "FAIL: the kept replacement did not go in when the old route left: %s\n",
 		        r.body != NULL ? r.body : "(no body)");
 		ok = 0;
 	}

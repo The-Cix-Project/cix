@@ -2383,9 +2383,12 @@ paths:
         that is a container's address is reachable only once that
         container runs). A route the kernel already has, gateway
         included, is kept too and answers 204. The same destination and
-        prefix by another gateway is a 409 naming the gateway in force,
-        and is kept nowhere (#823): the kernel answers EEXIST for it
-        whatever the gateway, so the table decides. Scoped to exactly what that primitive supports --
+        prefix by another gateway is kept as `conflict` and answers 202
+        with the kept route, naming the gateway in force (#823): the
+        kernel answers EEXIST for it whatever the gateway, so the table
+        decides. It goes in as soon as that other route is removed, which
+        is how a gateway is changed from across the network: add the new
+        route, then remove the old one. Scoped to exactly what that primitive supports --
         no interface/RTA_OIF binding, no route-replace semantics beyond
         plain NLM_F_CREATE.
       operationId: postSystemRoute
@@ -2402,14 +2405,15 @@ paths:
       responses:
         "204":
           description: Route added (or already present) and kept
-        "409":
+        "202":
           description: >
-            The kernel already routes this destination and prefix by
-            another gateway (#823); the message names it. Nothing is kept.
+            Kept, but not in force: the kernel routes this destination
+            and prefix by another gateway (#823). The body is the kept
+            route, `state` "conflict" with `kernel_gateway`.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                $ref: "#/components/schemas/SavedRoute"
         "400":
           description: >
             Invalid JSON body, prefix out of [0, 32], dest missing/invalid
@@ -2441,8 +2445,9 @@ paths:
         the route the kernel's longest-prefix match picks for the
         caller's address -- is a 409 unless the body says
         `"force": true` (ADR-0419, the owner's choice of 2026-12-21). A
-        caller on a connected network or on the host itself is never
-        refused.
+        removal of a less specific route than the one carrying the
+        caller (a default route, for a caller on a connected network
+        or on the host itself) is never refused.
       operationId: deleteSystemRoute
       x-cix-invalidates: [getSystemRoutes]
       x-cix-permission: networks:write

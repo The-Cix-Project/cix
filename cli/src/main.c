@@ -611,6 +611,25 @@ static void fmt_added(const struct json_value *v)
 	printf("added\n");
 }
 
+/* POST /v1/system/routes: 204 is "added"; a 202 carries the kept route,
+ * which is not in force yet (#823). */
+static void fmt_route_added(const struct json_value *v)
+{
+	const char *state = json_str_field(v, "state");
+	const char *kgw = json_str_field(v, "kernel_gateway");
+
+	if (state == NULL) {
+		printf("added\n");
+		return;
+	}
+	if (strcmp(state, "conflict") == 0)
+		printf("kept, not in force: the kernel routes it via %s -- remove that route and "
+		       "this one goes in (#823)\n",
+		       kgw != NULL ? kgw : "on-link");
+	else
+		printf("kept, %s\n", state);
+}
+
 static void fmt_swap(const struct json_value *v)
 {
 	int enabled = json_object_get(v, "enabled") != NULL &&
@@ -1610,7 +1629,7 @@ static int cmd_routes_add(const struct cix_client *c, int json_mode, int argc, c
 	}
 	jw_free(&w);
 
-	return emit(&r, json_mode, fmt_added);
+	return emit(&r, json_mode, fmt_route_added);
 }
 
 static int cmd_routes_rm(const struct cix_client *c, int json_mode, int argc, char **argv)

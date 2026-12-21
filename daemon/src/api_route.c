@@ -155,21 +155,25 @@ void handle_route_add(int fd, const char *body, size_t body_len)
 	 * cause.
 	 *
 	 * #823: EEXIST names the destination and prefix, never the gateway,
-	 * so it is not evidence of this route. The table decides: the same
-	 * gateway is the route already there; another gateway is a conflict,
-	 * refused and kept nowhere, naming the route in force, since keeping
-	 * it would report a route the host does not use.
+	 * so it is not evidence of this route. The table decides. The same
+	 * gateway is the route already there: 204. Another gateway is a
+	 * conflict: the route is kept, answered 202 with the kept route
+	 * (state "conflict", kernel_gateway), and goes in as soon as the
+	 * other route is removed. Keeping it is what lets an operator change
+	 * a gateway from across the network: add the new one, then remove
+	 * the old, and the removal puts the new one in at once.
 	 */
 	{
 		enum route_saved_state state = ROUTE_SAVED_APPLIED;
 		uint32_t kgw = 0;
 
 		if (rtnl_route_add_ipv4(rtfd, dest_be, prefix_len, gateway_be) != 0) {
-			char msg[200];
 			int err = errno;
 
 			rtnl_close(rtfd);
 			if (err != EEXIST) {
+				char msg[160];
+
 				snprintf(msg, sizeof(msg), "the kernel refused the route: %s%s", strerror(err),
 				         err == ENETUNREACH
 				             ? " -- no network this host is on contains the gateway"
@@ -182,27 +186,28 @@ void handle_route_add(int fd, const char *body, size_t body_len)
 				              "could not read the kernel routing table");
 				return;
 			}
-			if (state == ROUTE_SAVED_CONFLICT) {
-				char via[INET_ADDRSTRLEN];
-				struct in_addr a;
-
-				a.s_addr = kgw;
-				if (kgw == 0 || inet_ntop(AF_INET, &a, via, sizeof(via)) == NULL)
-					snprintf(via, sizeof(via), "on-link");
-				snprintf(msg, sizeof(msg),
-				         "the kernel already routes this destination via %s -- delete that "
-				         "route first (#823)",
-				         via);
-				respond_error(fd, 409, "Conflict", msg);
-				return;
-			}
 		} else {
 			rtnl_close(rtfd);
 		}
-		if (routeconfig_add(dest_be, prefix_len, gateway_be, state, 0) != 0) {
+		if (routeconfig_add(dest_be, prefix_len, gateway_be, state, kgw) != 0) {
 			respond_error(fd, 500, "Internal Server Error",
-			              "the route is in the kernel, but could not be saved, so it will not "
-			              "survive a reboot");
+			              state == ROUTE_SAVED_APPLIED
+			                  ? "the route is in the kernel, but could not be saved, so it will "
+			                    "not survive a reboot"
+			                  : "the route could not be saved");
+			return;
+		}
+		if (state != ROUTE_SAVED_APPLIED) {
+			struct json_writer w;
+
+			jw_init(&w);
+			if (routeconfig_write_route_json(&w, dest_be, prefix_len, gateway_be) != 0) {
+				jw_free(&w);
+				respond_error(fd, 500, "Internal Server Error", "the kept route vanished");
+				return;
+			}
+			respond_json(fd, 202, "Accepted", &w);
+			jw_free(&w);
 			return;
 		}
 	}
@@ -332,6 +337,15 @@ void handle_route_del(int fd, const char *body, size_t body_len, const char *pee
 		if (!in_kernel && !was_kept) {
 			respond_error(fd, 404, "Not Found", "no matching route to delete");
 			return;
+		}
+		/* #823: a kept route waiting on the one just removed (in
+		 * conflict with it) goes in now, not at the next pass, so a
+		 * gateway changed by add-then-remove leaves no gap to wait
+		 * through. */
+		if (in_kernel) {
+			int changed;
+
+			(void)routeconfig_apply(&changed);
 		}
 	}
 
