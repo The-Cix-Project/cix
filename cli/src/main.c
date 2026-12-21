@@ -18700,13 +18700,9 @@ static int cmd_show(const struct cix_client *c, int json_mode, int argc, char **
  * decided, the same posture `show running-config` already has -- the
  * text below is presentation and is never parsed back by anything.
  *
- * --section= is not a convenience. The document mixes configuration
- * with running state (a container's pid, a volume's creation time), so
- * a whole document sent back can differ from live for reasons that
- * have nothing to do with configuration, and one unappliable section
- * refuses the request. Sending only the sections being changed is the
- * normal way to use this, and this flag is what makes that one step
- * rather than hand-editing JSON.
+ * --section= narrows a document to the sections being changed. A whole
+ * document applies too: its state sections (ADR-0419) are shown and
+ * never applied, and its observed fields are never compared.
  */
 static void plan_print_value(const struct json_value *v)
 {
@@ -18746,12 +18742,15 @@ static void fmt_config_plan(const struct json_value *v)
 		const char *reason = json_str_field(sec, "reason");
 		const char *error = json_str_field(sec, "error");
 		const char *positional = json_str_field(sec, "compared_by_position");
+		const char *mode = json_str_field(sec, "apply");
 		const char *verdict;
 
-		if (applied != NULL && applied->type == JSON_BOOL)
-			verdict = applied->u.boolean ? "applied" : "NOT APPLIED";
-		else if (status != NULL && strcmp(status, "unchanged") == 0)
+		if (status != NULL && strcmp(status, "unchanged") == 0)
 			verdict = "";
+		else if (mode != NULL && strcmp(mode, "state") == 0)
+			verdict = "state, not applied";
+		else if (applied != NULL && applied->type == JSON_BOOL)
+			verdict = applied->u.boolean ? "applied" : "NOT APPLIED";
 		else if (appliable != NULL && appliable->type == JSON_BOOL && appliable->u.boolean)
 			verdict = "appliable";
 		else
@@ -18784,11 +18783,12 @@ static void fmt_config_plan(const struct json_value *v)
 	}
 	if (summary == NULL)
 		return;
-	printf("%lld supplied, %lld changed, %lld appliable, %lld blocked\n",
+	printf("%lld supplied, %lld changed, %lld appliable, %lld blocked, %lld state differ\n",
 	       (long long)json_as_number(json_object_get(summary, "sections_supplied")),
 	       (long long)json_as_number(json_object_get(summary, "sections_changed")),
 	       (long long)json_as_number(json_object_get(summary, "appliable")),
-	       (long long)json_as_number(json_object_get(summary, "blocked")));
+	       (long long)json_as_number(json_object_get(summary, "blocked")),
+	       (long long)json_as_number(json_object_get(summary, "state_differs")));
 }
 
 #define CLI_CONFIG_MAX_SECTIONS 64

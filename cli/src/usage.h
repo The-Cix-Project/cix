@@ -689,11 +689,11 @@ static const char USAGE_TEXT[] =
 	        "               as one ordered document (ADR-0206). Secrets are never in it.\n"
 	        "  config diff --file=PATH [--section=NAME ...]  -- what that document would\n"
 	        "               change if applied, computed by the daemon, changing nothing\n"
-	        "  config apply --file=PATH [--section=NAME ...]  -- apply it. Send only the\n"
-	        "               sections you are changing: the document also carries running\n"
-	        "               state (a container's pid, a volume's creation time), so a\n"
-	        "               whole one sent back can differ for reasons that are not\n"
-	        "               configuration -- and one unappliable section refuses the lot\n";
+	        "  config apply --file=PATH [--section=NAME ...]  -- apply it. A whole\n"
+	        "               document applies: state sections (packages, images,\n"
+	        "               containers ...) are shown and never applied, and a secret\n"
+	        "               is never in it, so the stored one is kept. --section=NAME\n"
+	        "               narrows it to the sections being changed (ADR-0419)\n";
 
 /* An entry begins on a line indented by exactly two spaces (#438). */
 static int usage_is_entry_start(const char *line)

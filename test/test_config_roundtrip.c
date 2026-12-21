@@ -14,9 +14,14 @@
  * policy for as long as it existed: its applier read
  * pkgpolicy_kind_parse()'s 0-on-success the wrong way round.
  *
- * The sections here are the ones ADR-0419 stage 1 has moved onto their
- * own operations. A section joins SECTIONS when its applier does.
+ * Stage 2: the document applied is the WHOLE export, every section the
+ * generated table names, so a section is round-tripped by being in the
+ * contract and never by being added to a list here. A state section is
+ * shown and never applied and never refuses the rest; a secret field is
+ * never in the document, a document that carries one is refused, and an
+ * apply leaves a stored secret as it is.
  */
+#include "generated/config_sections.h"
 #include "httpclient.h"
 #include "json.h"
 #include "test_image_fixture.h"
@@ -35,11 +40,15 @@ extern char **environ;
 #define PORT_A 7862
 #define PORT_B 7863
 
-static const char *const SECTIONS[] = {
-	"site",          "resolver",        "time",           "backup",
-	"dns_forwarders", "dns_records",    "package_policies", "package_sources",
-	"package_repositories", "storage_quota", "sysctl", "kernel_modules", "daemon",
+/* Every section of the contract, and how it is applied, from the same
+ * generated table the daemon's renderer and applier read. */
+struct section_row {
+	const char *name;
+	const char *mode;
 };
+#define X(name, kind, key, mode, state, secret) { #name, #mode },
+static const struct section_row SECTIONS[] = { CIX_CONFIG_SECTIONS(X) };
+#undef X
 #define N_SECTIONS ((int)(sizeof(SECTIONS) / sizeof(SECTIONS[0])))
 
 static int g_failures;
@@ -124,7 +133,7 @@ static int dropped_name(const char *n, const char *const *drop)
 }
 
 /*
- * The converted sections of `doc`, as a document of their own, leaving
+ * Every section of `doc`, as a document of its own, leaving
  * out every array element whose "name" is in `drop` (NULL-terminated,
  * or NULL for none).
  */
@@ -137,16 +146,16 @@ static char *subset(const struct json_value *doc, const char *const *drop)
 	jw_init(&w);
 	jw_obj_open(&w);
 	for (i = 0; i < N_SECTIONS; i++) {
-		const struct json_value *v = json_object_get(doc, SECTIONS[i]);
+		const struct json_value *v = json_object_get(doc, SECTIONS[i].name);
 		size_t k;
 
 		if (v == NULL)
 			continue;
-		jw_key(&w, SECTIONS[i]);
+		jw_key(&w, SECTIONS[i].name);
 		/* The daemon section carries A's own listening port; B keeps
 		 * its own, as an operator moving a document between two hosts
 		 * on different ports would. Every other field goes as it is. */
-		if (strcmp(SECTIONS[i], "daemon") == 0 && v->type == JSON_OBJECT) {
+		if (strcmp(SECTIONS[i].name, "daemon") == 0 && v->type == JSON_OBJECT) {
 			jw_obj_open(&w);
 			for (k = 0; k < v->u.object.count; k++) {
 				jw_key(&w, v->u.object.keys[k]);
@@ -245,6 +254,11 @@ int main(void)
 	       201, "a recipe source");
 	expect(&a, "POST", "/v1/pkg/repositories",
 	       "{\"name\":\"rtrepo\",\"url\":\"http://192.0.2.80:8080\"}", 201, "a repository");
+	/* A secret (ADR-0419): the export reports token_set, never the token. */
+	expect(&a, "PUT", "/v1/pkg/sources/rtsrc",
+	       "{\"url\":\"https://git.example.test/o/r\",\"kind\":\"gitea\",\"ref\":\"main\","
+	       "\"token\":\"rt-not-a-real-token\"}",
+	       200, "a source's token");
 	/* The quota mode only persists (ADR-0359): flip A to whichever mode
 	 * it is not in, so the test does not depend on the default. */
 	memset(&r, 0, sizeof(r));
@@ -313,6 +327,75 @@ int main(void)
 	      "after the apply, a diff of A's document against B finds nothing (ADR-0419)");
 	expect(&b, "GET", "/v1/pkg/policies", NULL, 200, "B's policies read back");
 	expect(&b, "GET", "/v1/dns/records/rt1.example.test", NULL, 200, "B has A's record");
+
+	/*
+	 * ADR-0419 stage 2. Every state section of the whole document is in
+	 * the plan as "state", and none of them refused the apply above.
+	 */
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&b, "POST", "/v1/config/diff", doc, &r) == 0 && r.status == 200) {
+		const struct json_value *secs = json_object_get(r.json, "sections");
+		int k, states = 0, seen = 0;
+
+		for (k = 0; k < N_SECTIONS; k++) {
+			size_t e;
+
+			if (strcmp(SECTIONS[k].mode, "CONFIG_APPLY_STATE") != 0)
+				continue;
+			states++;
+			for (e = 0; secs != NULL && secs->type == JSON_ARRAY && e < secs->u.array.count; e++) {
+				const struct json_value *s = secs->u.array.items[e];
+				const char *nm = json_as_string(json_object_get(s, "name"));
+				const char *ap = json_as_string(json_object_get(s, "apply"));
+
+				if (nm != NULL && strcmp(nm, SECTIONS[k].name) == 0 && ap != NULL &&
+				    strcmp(ap, "state") == 0)
+					seen++;
+			}
+		}
+		check(states > 0 && seen == states,
+		      "every state section of the whole document is planned as state");
+		check(json_as_number(json_object_get(json_object_get(r.json, "summary"), "blocked")) ==
+		          0,
+		      "no section of the whole document is blocked");
+	} else {
+		check(0, "the whole document diffs against B");
+	}
+	cix_response_free(&r);
+
+	/* The token stayed on A: B has the source, without a token. */
+	memset(&r, 0, sizeof(r));
+	check(cix_client_request(&b, "GET", "/v1/pkg/sources", NULL, &r) == 0 && r.body != NULL &&
+	          strstr(r.body, "rt-not-a-real-token") == NULL &&
+	          strstr(r.body, "\"rtsrc\"") != NULL,
+	      "B has A's source and no token, which the document never carried");
+	cix_response_free(&r);
+
+	/* A document that carries a secret is refused, naming it. */
+	memset(&r, 0, sizeof(r));
+	check(cix_client_request(&b, "POST", "/v1/config",
+	                         "{\"package_sources\":[{\"name\":\"rtsrc\",\"url\":"
+	                         "\"https://git.example.test/o/r\",\"kind\":\"gitea\",\"ref\":\"main\","
+	                         "\"write\":false,\"trust_keys\":false,\"catalogue_key\":\"\","
+	                         "\"token\":\"x\"}]}",
+	                         &r) == 0 &&
+	          r.status == 400 && r.body != NULL && strstr(r.body, "\"token\"") != NULL &&
+	          strstr(r.body, "ADR-0419") != NULL,
+	      "a document carrying a token is refused, naming the field");
+	cix_response_free(&r);
+
+	/* An apply that changes A's source keeps A's stored token. */
+	expect(&a, "POST", "/v1/config",
+	       "{\"package_sources\":[{\"name\":\"rtsrc\",\"url\":\"https://git.example.test/o/r\","
+	       "\"kind\":\"gitea\",\"ref\":\"dev\",\"write\":false,\"trust_keys\":false,"
+	       "\"catalogue_key\":\"\"}]}",
+	       200, "changing A's source through the document");
+	memset(&r, 0, sizeof(r));
+	check(cix_client_request(&a, "GET", "/v1/pkg/sources", NULL, &r) == 0 && r.body != NULL &&
+	          strstr(r.body, "\"ref\":\"dev\"") != NULL &&
+	          strstr(r.body, "\"token_set\":true") != NULL,
+	      "A's source changed and kept its token");
+	cix_response_free(&r);
 
 	/* Removals go through their own DELETE operations. */
 	{

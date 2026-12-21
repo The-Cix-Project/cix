@@ -46,14 +46,11 @@ enum config_apply_mode {
 	 * or updated, and what it does not name is removed. */
 	CONFIG_APPLY_RECONCILE,
 	/*
-	 * Rendered for reading, changed through the section's own
-	 * endpoints. Either deleting an element destroys something this
-	 * document cannot describe well enough to recreate (a volume's
-	 * data, a container's processes), or the section is an
-	 * observation with no setter at all (`routes` is the kernel's own
-	 * table).
+	 * ADR-0419: reported and never applied. Its differences are shown
+	 * and never refuse the rest of the document. Why each section is
+	 * state is in its schema description.
 	 */
-	CONFIG_APPLY_MANUAL
+	CONFIG_APPLY_STATE
 };
 
 int config_section_count(void);
@@ -77,6 +74,14 @@ enum config_apply_mode config_section_apply_mode(int i);
  * the whole request.
  */
 const char *config_section_state_fields(int i);
+
+/*
+ * ADR-0419: the section's SECRET fields, comma-separated, or "". The
+ * document never carries one: each is reported as its observed marker
+ * <field>_set, a supplied section that carries the field itself is
+ * refused, and an apply leaves the stored secret as it is.
+ */
+const char *config_section_secret_fields(int i);
 
 /* Writes just section `i`'s value -- the same bytes
  * config_write_document() would put under that key. */

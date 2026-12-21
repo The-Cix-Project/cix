@@ -857,8 +857,8 @@ $(BUILD)/run_child: test/run_child.c | $(BUILD)
 $(BUILD)/test_factory_reset: test/test_factory_reset.c test/test_image_fixture.c test/test_drift.c $(CLIENT_SRCS) | $(BUILD)
 	$(CC) $(CLIENT_CFLAGS) $^ -o $@
 
-$(BUILD)/test_config_roundtrip: test/test_config_roundtrip.c test/test_image_fixture.c test/test_drift.c $(CLIENT_SRCS) | $(BUILD)
-	$(CC) $(CLIENT_CFLAGS) $^ -o $@
+$(BUILD)/test_config_roundtrip: test/test_config_roundtrip.c test/test_image_fixture.c test/test_drift.c $(CLIENT_SRCS) $(BUILD)/generated/config_sections.h | $(BUILD)
+	$(CC) $(CLIENT_CFLAGS) -I$(BUILD) $(filter %.c,$^) -o $@
 
 $(BUILD)/test_volume: test/test_volume.c test/test_image_fixture.c test/test_drift.c $(CLIENT_SRCS) | $(BUILD)
 	$(CC) $(CLIENT_CFLAGS) $^ -o $@

@@ -210,6 +210,7 @@ struct config_section {
 	const char *key;
 	enum config_apply_mode apply_mode;
 	const char *state_fields;
+	const char *secret_fields;
 	void (*render)(struct json_writer *w);
 };
 
@@ -221,7 +222,7 @@ struct config_section {
  * same schema property, so the differ and the applier cannot be
  * working from a different idea of a section's shape than the renderer.
  */
-#define X(name, kind, key, mode, state) { #name, kind, key, mode, state, cfg_##name },
+#define X(name, kind, key, mode, state, secret) { #name, kind, key, mode, state, secret, cfg_##name },
 static const struct config_section g_sections[] = { CIX_CONFIG_SECTIONS(X) };
 #undef X
 
@@ -285,6 +286,11 @@ enum config_apply_mode config_section_apply_mode(int i)
 const char *config_section_state_fields(int i)
 {
 	return g_sections[i].state_fields;
+}
+
+const char *config_section_secret_fields(int i)
+{
+	return g_sections[i].secret_fields;
 }
 
 void config_render_section(int i, const char *containers_dir, struct json_writer *w)

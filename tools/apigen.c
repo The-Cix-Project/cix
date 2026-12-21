@@ -3693,8 +3693,10 @@ static void scalar_value(const char *line, char *out, size_t out_size)
  *
  *   x-cix-config-kind   object | array
  *   x-cix-config-key    arrays only -- the identity field(s)
- *   x-cix-config-apply  replace | reconcile | manual
+ *   x-cix-config-apply  replace | reconcile | state (ADR-0419)
  *   x-cix-config-state  optional -- the members that are OBSERVED
+ *   x-cix-config-secret optional -- the fields that hold a secret, each
+ *                       reported as its observed marker <field>_set
  *
  * The first three are REQUIRED, and anything else under a section is a
  * hard error. x-cix-config-state is optional because "this section
@@ -4079,6 +4081,25 @@ static void emit_mcp(const char *out_path, const char *spec)
 	fclose(o);
 }
 
+/* Whether the comma-separated list `csv` names `want` exactly. */
+static int csv_has(const char *csv, const char *want)
+{
+	size_t wn = strlen(want);
+	const char *p = csv;
+
+	while (*p != '\0') {
+		const char *e = strchr(p, ',');
+		size_t n = e != NULL ? (size_t)(e - p) : strlen(p);
+
+		if (n == wn && strncmp(p, want, n) == 0)
+			return 1;
+		p += n;
+		if (*p == ',')
+			p++;
+	}
+	return 0;
+}
+
 static void emit_config_sections(const char *out_path, const char *spec)
 {
 	FILE *f = fopen(spec, "r");
@@ -4089,6 +4110,7 @@ static void emit_config_sections(const char *out_path, const char *spec)
 	char keys[256][128];
 	char modes[256][16];
 	char states[256][320];
+	char secrets[256][128];
 	int has_key[256];
 	int count = 0;
 	int lineno = 0;
@@ -4150,6 +4172,10 @@ static void emit_config_sections(const char *out_path, const char *spec)
 				scalar_value(line, states[count - 1], sizeof(states[0]));
 				continue;
 			}
+			if (strcmp(key, "x-cix-config-secret") == 0) {
+				scalar_value(line, secrets[count - 1], sizeof(secrets[0]));
+				continue;
+			}
 			die_at(spec, lineno,
 			       "unrecognised attribute \"%s\" under config section \"%s\"", key,
 			       names[count - 1]);
@@ -4172,6 +4198,7 @@ static void emit_config_sections(const char *out_path, const char *spec)
 		keys[count][0] = '\0';
 		modes[count][0] = '\0';
 		states[count][0] = '\0';
+		secrets[count][0] = '\0';
 		has_key[count] = 0;
 		count++;
 	}
@@ -4192,10 +4219,46 @@ static void emit_config_sections(const char *out_path, const char *spec)
 			       "config section \"%s\": x-cix-config-kind must be \"object\" or "
 			       "\"array\" (got \"%s\")", names[i], kinds[i]);
 		if (strcmp(modes[i], "replace") != 0 && strcmp(modes[i], "reconcile") != 0 &&
-		    strcmp(modes[i], "manual") != 0)
+		    strcmp(modes[i], "state") != 0)
 			die_at(spec, 0,
 			       "config section \"%s\": x-cix-config-apply must be \"replace\", "
-			       "\"reconcile\" or \"manual\" (got \"%s\")", names[i], modes[i]);
+			       "\"reconcile\" or \"state\" (got \"%s\") -- ADR-0419: every section is "
+			       "declared or state, and none is \"manual\"", names[i], modes[i]);
+		if (secrets[i][0] != '\0') {
+			/*
+			 * ADR-0419: a secret is never in the document. What the
+			 * document carries instead is the observed marker
+			 * <field>_set, so each secret must have its marker in
+			 * the section's state list -- one spelling, derived
+			 * from the mark, never a second list to keep in step.
+			 */
+			const char *p = secrets[i];
+
+			if (strcmp(modes[i], "state") == 0)
+				die_at(spec, 0,
+				       "config section \"%s\" is state, so it is never applied and "
+				       "x-cix-config-secret means nothing for it", names[i]);
+			while (*p != '\0') {
+				char want[160];
+				const char *e = strchr(p, ',');
+				size_t n = e != NULL ? (size_t)(e - p) : strlen(p);
+
+				if (n == 0 || n + 5 > sizeof(want))
+					die_at(spec, 0, "config section \"%s\": x-cix-config-secret has "
+					       "an empty or overlong field name", names[i]);
+				memcpy(want, p, n);
+				memcpy(want + n, "_set", 5);
+				if (!csv_has(states[i], want))
+					die_at(spec, 0,
+					       "config section \"%s\": secret field \"%.*s\" needs its "
+					       "observed marker \"%s\" in x-cix-config-state -- the "
+					       "document reports that a secret is set, never the secret",
+					       names[i], (int)n, p, want);
+				p += n;
+				if (*p == ',')
+					p++;
+			}
+		}
 		if (is_array && !has_key[i])
 			die_at(spec, 0,
 			       "config section \"%s\" is an array and must declare "
@@ -4220,17 +4283,19 @@ static void emit_config_sections(const char *out_path, const char *spec)
 	fprintf(o, "#ifndef CIX_GENERATED_CONFIG_SECTIONS_H\n");
 	fprintf(o, "#define CIX_GENERATED_CONFIG_SECTIONS_H\n\n");
 	fprintf(o, "/* Section order is the contract: a section never depends on one\n");
-	fprintf(o, " * below it. The last field is the section's OBSERVED members --\n");
-	fprintf(o, " * what the host reports rather than what it was told. See the\n");
-	fprintf(o, " * ConfigDocument schema for why both are declared there. */\n");
+	fprintf(o, " * below it. The last two fields are the section's OBSERVED members\n");
+	fprintf(o, " * (what the host reports rather than what it was told) and its\n");
+	fprintf(o, " * SECRET fields (never in the document, ADR-0419). See the\n");
+	fprintf(o, " * ConfigDocument schema for why each is declared there. */\n");
 	fprintf(o, "#define CIX_CONFIG_SECTIONS(X) \\\n");
 	for (i = 0; i < count; i++)
-		fprintf(o, "\tX(%s, CONFIG_KIND_%s, \"%s\", CONFIG_APPLY_%s, \"%s\")%s\n", names[i],
+		fprintf(o, "\tX(%s, CONFIG_KIND_%s, \"%s\", CONFIG_APPLY_%s, \"%s\", \"%s\")%s\n",
+		        names[i],
 		        strcmp(kinds[i], "array") == 0 ? "ARRAY" : "OBJECT", keys[i],
 		        strcmp(modes[i], "replace") == 0     ? "REPLACE"
 		        : strcmp(modes[i], "reconcile") == 0 ? "RECONCILE"
-		                                             : "MANUAL",
-		        states[i],
+		                                             : "STATE",
+		        states[i], secrets[i],
 		        i + 1 < count ? " \\" : "");
 	fprintf(o, "\n/* The sections one setter can replace outright. Expanded on its\n");
 	fprintf(o, " * own so the apply functions are declared, defined and tabulated\n");

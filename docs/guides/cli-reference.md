@@ -120,7 +120,7 @@ cixctl config apply --file=c.json [--section=NAME ...]   # change it
 
 Both take the document `cixctl --json show running-config` writes, so the workflow is fetch, edit, send back ([ADR-0292](../adr/0292-configuration-applies-section-by-section.md)). `diff` changes nothing.
 
-**Send only the sections you changed.** The document carries running state alongside configuration (a container's `pid`, a volume's creation time), and one unappliable section refuses the whole request. `--section=NAME` sends only the named sections.
+**A whole document applies** ([ADR-0419](../adr/0419-the-host-configuration-round-trips.md)). Running state in it is either an observed field, never compared, or in a state section, shown and never applied. `--section=NAME` sends only the named sections.
 
 ```
 $ cixctl --json show running-config > c.json
@@ -128,11 +128,11 @@ $ vi c.json
 $ cixctl config diff --file=c.json --section=resolver
 resolver             changed    appliable
   replace  nameservers[1]               192.0.2.53 -> 9.9.9.9
-1 supplied, 1 changed, 1 appliable, 0 blocked
+1 supplied, 1 changed, 1 appliable, 0 blocked, 0 state differ
 $ cixctl config apply --file=c.json --section=resolver
 ```
 
-Eleven sections are replaced whole, the ones a single setter owns: site, daemon, resolver, time, zswap, wireless, storage_quota, swap, backup, dns_forwarders, ldap. Lists keyed by a name -- among them package_sources and package_repositories (ADR-0324) -- are reconciled element by element. The rest show in a diff and refuse an apply; use their own commands (`container`, `network`, `dns`, `pkg`, …). A section is replaced whole, so send back every field it renders. Secrets cannot be set this way: the document never carries them, and applying a section leaves its secret untouched.
+Eleven sections are replaced whole, the ones a single setter owns: site, daemon, resolver, time, zswap, wireless, storage_quota, swap, backup, dns_forwarders, ldap. Lists keyed by a name -- among them package_sources and package_repositories (ADR-0324) -- are reconciled element by element. A replaced section is sent back with every field it renders. The other eleven are state: a diff shows them as `state, not applied`, and they change through their own commands (`container`, `network`, `dhcp`, `pkg`, …). A secret (a source's token, the directory's bind password) is never in the document: a document carrying one is refused, and an apply keeps the stored one.
 
 ## Session and identity
 

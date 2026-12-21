@@ -106,6 +106,84 @@ static void expect_refusal(const char *what, const char *body, const char *must_
 }
 
 /*
+ * The real contract with one exact substring replaced must be refused
+ * by the config-section pass, naming `must_mention`. A minimal fixture
+ * cannot reach that pass, which runs after the whole contract has been
+ * read, so the contract itself is the fixture: one edit away from
+ * valid is the precise thing being tested.
+ */
+static void expect_config_mutation_refused(const char *what, const char *from, const char *to,
+                                           const char *must_mention)
+{
+	FILE *f = fopen("docs/api/openapi.yaml", "r");
+	char *spec = NULL, *hit, *mutated;
+	size_t len = 0, cap = 0, got;
+	char path[256], hdr[256], extra[300];
+	char out[4096];
+	int status;
+
+	if (f == NULL) {
+		fail("%s: cannot read docs/api/openapi.yaml", what);
+		return;
+	}
+	for (;;) {
+		if (len + 65536 > cap) {
+			char *grown = realloc(spec, cap + 1048576);
+
+			if (grown == NULL) {
+				fclose(f);
+				free(spec);
+				fail("%s: out of memory", what);
+				return;
+			}
+			spec = grown;
+			cap += 1048576;
+		}
+		got = fread(spec + len, 1, cap - len - 1, f);
+		if (got == 0)
+			break;
+		len += got;
+	}
+	fclose(f);
+	spec[len] = '\0';
+	hit = strstr(spec, from);
+	if (hit == NULL) {
+		fail("%s: the contract no longer contains \"%s\" -- this check must follow it",
+		     what, from);
+		free(spec);
+		return;
+	}
+	mutated = malloc(len + strlen(to) + 1);
+	if (mutated == NULL) {
+		free(spec);
+		fail("%s: out of memory", what);
+		return;
+	}
+	memcpy(mutated, spec, (size_t)(hit - spec));
+	strcpy(mutated + (hit - spec), to);
+	strcat(mutated, hit + strlen(from));
+	free(spec);
+	if (write_spec(path, sizeof(path), mutated) != 0) {
+		free(mutated);
+		fail("could not write the %s fixture", what);
+		return;
+	}
+	free(mutated);
+	snprintf(hdr, sizeof(hdr), "/tmp/apigen_cfgmut_%d.h", (int)getpid());
+	snprintf(extra, sizeof(extra), "--emit-config-sections %s", hdr);
+	status = run_apigen(path, extra, out, sizeof(out));
+	unlink(path);
+	unlink(hdr);
+	if (status == 0) {
+		fail("%s was ACCEPTED", what);
+		return;
+	}
+	if (strstr(out, must_mention) == NULL)
+		fail("%s was refused but the message does not mention \"%s\": %.300s", what,
+		     must_mention, out);
+}
+
+/*
  * The contract must be valid YAML, and apigen is not the judge of that.
  *
  * apigen has its own parser, which tolerated two descriptions carrying
@@ -1303,6 +1381,24 @@ int main(void)
 				     "is empty, which no schema in this repo should produce");
 		}
 	}
+
+	/*
+	 * ADR-0419 stage 2: every section is declared or state, so
+	 * "manual" is refused; and a secret field must have its observed
+	 * marker <field>_set, the only form in which the document reports
+	 * one.
+	 */
+	expect_config_mutation_refused("a config section declared manual",
+	                               "          x-cix-config-apply: state\n",
+	                               "          x-cix-config-apply: manual\n", "ADR-0419");
+	expect_config_mutation_refused("a secret field without its _set marker",
+	                               "x-cix-config-state: \"listeners_managed,bind_password_set\"",
+	                               "x-cix-config-state: \"listeners_managed\"",
+	                               "bind_password_set");
+	expect_config_mutation_refused("a secret field on a state section",
+	                               "          x-cix-config-apply: state\n          x-cix-config-state: \"created_at,backup_last_at,host_path\"\n",
+	                               "          x-cix-config-apply: state\n          x-cix-config-state: \"created_at,backup_last_at,host_path,x_set\"\n          x-cix-config-secret: \"x\"\n",
+	                               "means nothing");
 
 	{
 		char hdr_path[256];

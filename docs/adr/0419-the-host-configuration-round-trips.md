@@ -4,6 +4,8 @@
 
 Accepted by the owner on 2026-12-06 for decisions 1, 2, 4 and 5; decision 3 is open. The owner said of the Cisco-style configuration *"it's not coherent, and not usable that way, we either remove it, park it, or fix it"* and chose **fix** over removing or parking apply. It supersedes [ADR-0292](0292-configuration-applies-section-by-section.md) and amends [ADR-0206](0206-configuration-as-a-first-class-document.md), whose text was "deliberately not a contract". It is decided beside [ADR-0418](0418-the-cli-is-derived-from-the-contract-and-a-resource-family-is-one-name.md), because both shape one surface across the API, the CLI, the dashboard and the MCP tools.
 
+**The six sections decided one at a time, decided by the owner on 2026-12-21** (asked with a recommendation for each, and validated against the maxims before any code): `volumes` and `pki` are **state**; `routes`, `networks`, `dhcp` and `ldap_users` are **declared**. Stage 2 shipped the same day: `manual` is gone from the vocabulary and the eleven are `state`, each with its reason in its schema description, and the three secret fields are marked. The four declared sections stay `state` until the release that brings each one's applier, because a section marked declared with nothing to apply it would be a placeholder. They move in that order: routes, networks, dhcp, users. See "Stage 2 and the four declared sections" below.
+
 ## Context
 
 **What exists, measured on 2026-12-06 from the tree.**
@@ -75,3 +77,16 @@ Accepted by the owner on 2026-12-06 for decisions 1, 2, 4 and 5; decision 3 is o
 - **Remove apply and keep a read-only view.** Recommended in the first draft; the owner chose to fix apply.
 - **Park it.** Code kept but unreachable is a placeholder with no end date.
 - **Fix apply without moving it into git.** That would leave the document as a second declarative system beside the site repository, which *One Source of Truth* rules out. Decision 3 is what makes "fix" consistent with the maxims.
+
+## Stage 2 and the four declared sections
+
+Recorded on 2026-12-21, with the owner's answers to decision 1's six open sections.
+
+- **The vocabulary is `replace | reconcile | state`.** `apigen` refuses `manual`. A state section's differences are shown, counted in the plan's `state_differs`, and never refuse the rest of the document, so a whole document from one host applies to another.
+- **A secret field is named in the schema** (`x-cix-config-secret`): `token` on `package_sources` and `package_repositories`, `bind_password` on `ldap`. The document reports each only as `<field>_set`, which is an observed field, and `apigen` refuses a secret without that marker in `x-cix-config-state`. A document that carries a secret field is refused, naming it. An apply leaves a stored secret as it is. This replaces ADR-0292's refusal of a changed marker: the marker is an observation now, and the mark says what it observes.
+- **`test_config_roundtrip` takes every section from the generated table** and applies the whole export, so a section is covered by being in the contract.
+- **`volumes` is state.** A volume holds data the document cannot describe; a document that left one out must never remove it, which ADR-0390 already forbids for an adopted one.
+- **`pki` is state.** A certificate is issued with a private key the document never holds.
+- **`routes` will be declared as the routes an operator keeps** (ADR-0387's `saved`), never the kernel's table. Mixing what was told with what was observed in one list would be two truths in it. Before its applier: whether a kept default route can clash with the installer's gateway, and what an apply that omits the route its own request arrived over does.
+- **`networks` and `dhcp` will be declared.** A network's address and interfaces become declared fields, or a network recreated from the document comes back without its uplink. `dhcp` splits into keyed lists (ranges by network, reservations by MAC) so the one reconcile walk applies it, and it moves below `dhcp_servers` and `dhcp_relays`, which its ranges name. Decision 3 is not settled by this: the document stays an input, never a second stored copy.
+- **`ldap_users` will be declared, last,** with the password a secret field. Its applier needs an in-place update, since removing and recreating a user would lose the password and every app password, and an apply with a short user list must not remove the last holder of `identity:write`. Any gap there is ticketed and fixed first.

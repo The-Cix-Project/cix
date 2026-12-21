@@ -547,14 +547,14 @@ once, as the endpoint does (#789). An applied
 apply runs other operations itself, it is not an MCP tool; `getConfig` and
 `diffConfig` are.
 
-**Send only the sections you are changing.** That is a real constraint,
-not tidiness. The document carries running state alongside configuration
--- a container's `pid` and `status`, a volume's `created_at`, a
-network's current `address`, a DHCP server's `running` -- so a whole
-document fetched a minute ago can differ from live for reasons that have
-nothing to do with what you edited. `--section=NAME` rebuilds the body
-with just those sections; a name that is not in the file is an error
-rather than a silently narrower request.
+**A whole document applies** (ADR-0419). Running state in it -- a
+container's `pid`, a volume's `created_at`, a DHCP server's `running`
+-- is either an observed field, which is never compared, or in a state
+section, which is shown and never applied, so a document fetched a
+minute ago, or from another host, does not refuse for what moved since.
+`--section=NAME` narrows the body to the sections being changed; a name
+that is not in the file is an error rather than a silently narrower
+request.
 
 **A section is replaced whole.** Every field it renders must be present
 and nothing else may be. An absent field is an error, never "leave this
@@ -572,40 +572,57 @@ unusable, and a hand-written section need not recite fields the kernel
 decides. The plan reports them as `observed_fields`, so "no
 changes" is never read as "nothing here moved".
 
-A **redaction marker** is different and is still refused: a stale
-observation means nothing, but `auth_token_set: false` against a host
-that has a token reads as an instruction to clear it, and quietly doing
-nothing about that would be worse than saying no.
+**A secret is never in the document** (ADR-0419). The schema names each
+secret field (`x-cix-config-secret`): a source's or repository's
+`token`, the directory's `bind_password`. The document reports one only
+as its observed marker, `token_set` or `bind_password_set`, which is
+never compared. A document that carries the field itself is refused,
+naming it. An apply leaves the stored secret as it is, so a document
+moved to a fresh host brings the source and not its token, and a secret
+is set through its section's own operation (`PUT /v1/pkg/sources/{name}`,
+`PUT /v1/ldap/config`).
 
-**Each section declares how it may be written.** `replace` (11
+**Each section is declared or state** (ADR-0419). `replace` (11
 sections) means one setter replaces it whole. `reconcile` (15) means it
-is applied element by element: **what the document names is created or
-updated, and what it does not name is removed** -- the same thing
-`replace` already means for a list like `resolver.nameservers`. `manual`
-(11) means it is changed through its own endpoints only: removing an
-element there would destroy something this document cannot describe
-well enough to recreate (a volume's data, a container's processes), or
-the section is an observation with no setter at all (`routes` is the
-kernel's own table), or git already distributes it (`image_recipes`,
-`deployments`). `ldap_users` is `manual` because a password renders as a
-marker, so a user created from this document would be one nobody can log
-in as.
+is applied element by element, each through the section's own
+operation: **what the document names is created or updated, and what it
+does not name is removed** -- the same thing `replace` already means for
+a list like `resolver.nameservers`. `state` (11) means it is reported
+and never applied, and its schema description says why:
 
-A `manual` section carrying real changes **refuses the whole request**
-with nothing touched. The plan comes back with the refusal, so the
-reason arrives with the evidence for it:
+- `packages`, `images`, `image_recipes`, `deployments` and `containers`
+  already have their own git-first declaration (recipes in a source,
+  deployments in the site's repository), and declaring them here would
+  be a second route.
+- `volumes` hold data a document cannot describe, so a document that
+  leaves one out must never remove it; `pki` certificates carry private
+  keys the document never holds.
+- `routes`, `networks`, `dhcp` and `ldap_users` were decided declared by
+  the owner on 2026-12-21. Each becomes `reconcile` in the release that
+  brings its applier, and until then it is state.
+
+A state section's differences are shown with `"appliable": false` and a
+`reason`, are counted in `summary.state_differs`, and **never refuse the
+rest of the document**. So the whole document from one host can be
+applied to another: its declared sections apply and its state is
+reported.
 
 ```json
 {
   "sections": [
-    { "name": "containers", "apply": "manual", "status": "changed",
+    { "name": "containers", "apply": "state", "status": "changed",
       "appliable": false,
-      "reason": "\"containers\" is changed through its own endpoints, not through this document -- see ADR-0292 for why this section in particular",
+      "reason": "\"containers\" is state: reported and never applied -- its schema description says why (ADR-0419)",
       "changes": [ { "path": "[web].image", "op": "replace", "from": "base", "to": "dev" } ] }
   ],
-  "summary": { "sections_supplied": 1, "sections_changed": 1, "appliable": 0, "blocked": 1 }
+  "summary": { "sections_supplied": 1, "sections_changed": 0, "state_differs": 1,
+               "appliable": 0, "blocked": 0 }
 }
 ```
+
+A declared section whose changes cannot be applied is `blocked`, and
+any blocked section refuses the whole request with nothing touched. The
+plan comes back with the refusal.
 
 An array element is named by its identity key (`[web]`) rather than its
 index, because comparing by position reports one insertion at the front
@@ -614,15 +631,9 @@ name the elements in the document at hand, the comparison falls back to
 position and says so in `compared_by_position` rather than answering
 confidently from a wrong pairing.
 
-**Secrets cannot be set here.** The document never carried the value, so
-there is no spelling for one -- sending back a `..._set` marker that
-differs from live is refused by name. Applying a section that has a
-secret behind it (the repo URL, the artifact base URL, the LDAP client
-settings) leaves that secret exactly as it was.
-
 **What `appliable` promises, precisely.** It comes from running the real
 apply code in dry-run, so it checks the document's shape: fields present,
-types right, nothing derived or redacted being changed. It cannot check
+types right, no secret carried. It cannot check
 whether a subsystem will accept the *values*, because none of them offer
 a way to ask without doing. So an apply can still fail after its plan
 validated -- the response says per section what was applied and which one

@@ -215,27 +215,6 @@ static int require_whole_section(const struct json_value *live, const struct jso
 	return 0;
 }
 
-/*
- * A redaction marker: a field standing in for a secret this document
- * never carried, so there is no spelling of "set it" for it to be.
- *
- * Refused rather than ignored, which is the opposite of how an
- * OBSERVED field is treated a few lines below -- and the difference is
- * deliberate. Sending back a stale observation is an accident of
- * timing and means nothing, so it is ignored. Sending back
- * `auth_token_set: false` against a host that has a token looks like
- * an instruction to clear it, and quietly doing nothing about that
- * would be the worst of the three available behaviours.
- */
-static int require_unchanged(const struct json_value *live, const struct json_value *sup,
-                             const char *field, const char *why, char *err, size_t errsz)
-{
-	if (jsondiff_equal(json_object_get(live, field), json_object_get(sup, field)))
-		return 0;
-	snprintf(err, errsz, "\"%s\" %s", field, why);
-	return -1;
-}
-
 static int changed(const struct json_value *live, const struct json_value *sup, const char *field)
 {
 	return !jsondiff_equal(json_object_get(live, field), json_object_get(sup, field));
@@ -623,10 +602,6 @@ static int cfg_apply_ldap(const struct json_value *live, const struct json_value
 	int client_tls, server_plaintext, server_tls;
 
 	if (require_whole_section(live, sup, state_fields, err, errsz) != 0)
-		return -1;
-	if (require_unchanged(live, sup, "bind_password_set",
-	                      "is a redaction marker: this document never carried the password, "
-	                      "so it cannot set one -- use PUT /v1/ldap/config", err, errsz) != 0)
 		return -1;
 	if (need_int(sup, "start_uid", &start_uid, err, errsz) != 0 ||
 	    need_int(sup, "start_gid", &start_gid, err, errsz) != 0 ||
@@ -1305,10 +1280,11 @@ static const struct cfg_elem_ops cfg_ops_package_policies = { cfg_package_polici
                                                               cfg_package_policies_remove };
 
 /*
- * ADR-0324: one recipe source. The document carries no token -- token_set
- * is a marker for one it never held -- so a source added from it has
- * none, and a source's token is set with PUT /v1/pkg/sources/{name}.
- * Claiming a token the document cannot carry is refused, not ignored.
+ * ADR-0324: one recipe source. Its token is a secret field (ADR-0419):
+ * never in the document, reported as the observed marker token_set, and
+ * set with PUT /v1/pkg/sources/{name}. build_plan() refuses a document
+ * that carries a token, so nothing here sends one, a source added from
+ * the document has none, and an update leaves the stored one as it is.
  */
 static int cfg_package_sources_fields(const struct json_value *el, struct pkg_source *s,
                                       char *err, size_t errsz)
@@ -1339,18 +1315,9 @@ static int cfg_package_sources_create(const struct json_value *el, int dry_run, 
                                       size_t errsz)
 {
 	struct pkg_source s;
-	int token_set = 0;
 
-	if (cfg_package_sources_fields(el, &s, err, errsz) != 0 ||
-	    need_bool(el, "token_set", &token_set, err, errsz) != 0)
+	if (cfg_package_sources_fields(el, &s, err, errsz) != 0)
 		return -1;
-	if (token_set) {
-		snprintf(err, errsz,
-		         "source %s: token_set is a marker, this document never carries a token -- "
-		         "add the source without one, then PUT /v1/pkg/sources/%s",
-		         s.name, s.name);
-		return -1;
-	}
 	if (dry_run)
 		return 0;
 	return cfg_send_fields("POST", CIX_API_addPkgSource, el,
@@ -1362,21 +1329,12 @@ static int cfg_package_sources_update(const struct json_value *live_el,
                                       size_t errsz)
 {
 	struct pkg_source s;
-	int live_token = 0, sup_token = 0;
 	char path[320];
 
+	(void)live_el;
 	if (cfg_package_sources_fields(sup_el, &s, err, errsz) != 0 ||
-	    need_bool(sup_el, "token_set", &sup_token, err, errsz) != 0 ||
-	    need_bool(live_el, "token_set", &live_token, err, errsz) != 0 ||
 	    cfg_named_path(path, sizeof(path), CIX_API_updatePkgSource, "source", s.name, err, errsz) != 0)
 		return -1;
-	if (sup_token != live_token) {
-		snprintf(err, errsz,
-		         "source %s: token_set is a marker this document cannot change -- use "
-		         "PUT /v1/pkg/sources/%s",
-		         s.name, s.name);
-		return -1;
-	}
 	if (dry_run)
 		return 0;
 	/* No token: the document never carries one, and absent keeps it. */
@@ -1404,8 +1362,8 @@ static const struct cfg_elem_ops cfg_ops_package_sources = { cfg_package_sources
 
 /*
  * ADR-0324 step B: one package repository, the same reconcile shape as
- * a recipe source. The document carries no token -- token_set marks one
- * it never held -- so a token is given with PUT /v1/pkg/repositories/{name}.
+ * a recipe source, and the same secret token (ADR-0419), given with
+ * PUT /v1/pkg/repositories/{name}.
  */
 static int cfg_package_repositories_fields(const struct json_value *el, struct pkg_repository *r,
                                            char *err, size_t errsz)
@@ -1428,18 +1386,9 @@ static int cfg_package_repositories_create(const struct json_value *el, int dry_
                                            size_t errsz)
 {
 	struct pkg_repository r;
-	int token_set = 0;
 
-	if (cfg_package_repositories_fields(el, &r, err, errsz) != 0 ||
-	    need_bool(el, "token_set", &token_set, err, errsz) != 0)
+	if (cfg_package_repositories_fields(el, &r, err, errsz) != 0)
 		return -1;
-	if (token_set) {
-		snprintf(err, errsz,
-		         "repository %s: token_set is a marker, this document never carries a token -- "
-		         "add the repository without one, then PUT /v1/pkg/repositories/%s",
-		         r.name, r.name);
-		return -1;
-	}
 	if (dry_run)
 		return 0;
 	return cfg_send_fields("POST", CIX_API_addPkgRepository, el, "name,url,push", err, errsz);
@@ -1450,22 +1399,13 @@ static int cfg_package_repositories_update(const struct json_value *live_el,
                                            char *err, size_t errsz)
 {
 	struct pkg_repository r;
-	int live_token = 0, sup_token = 0;
 	char path[320];
 
+	(void)live_el;
 	if (cfg_package_repositories_fields(sup_el, &r, err, errsz) != 0 ||
-	    need_bool(sup_el, "token_set", &sup_token, err, errsz) != 0 ||
-	    need_bool(live_el, "token_set", &live_token, err, errsz) != 0 ||
 	    cfg_named_path(path, sizeof(path), CIX_API_updatePkgRepository, "repository", r.name, err,
 	                   errsz) != 0)
 		return -1;
-	if (sup_token != live_token) {
-		snprintf(err, errsz,
-		         "repository %s: token_set is a marker this document cannot change -- use "
-		         "PUT /v1/pkg/repositories/%s",
-		         r.name, r.name);
-		return -1;
-	}
 	if (dry_run)
 		return 0;
 	/* No token: the document never carries one, and absent keeps it. */
@@ -1849,6 +1789,43 @@ static struct json_value *render_live(int index, const char *containers_dir)
 }
 
 /*
+ * ADR-0419: the first secret field (x-cix-config-secret) the supplied
+ * section carries -- on the object, or on any element of an array -- or
+ * NULL. The document never holds a secret, so one present here is a
+ * mistake to name, never a value to send.
+ */
+static const char *section_carried_secret(int index, const struct json_value *sup)
+{
+	static char found[64];
+	const char *p = config_section_secret_fields(index);
+
+	while (*p != '\0') {
+		const char *e = strchr(p, ',');
+		size_t n = e != NULL ? (size_t)(e - p) : strlen(p);
+		size_t j;
+
+		if (n >= sizeof(found))
+			n = sizeof(found) - 1;
+		memcpy(found, p, n);
+		found[n] = '\0';
+		if (sup->type == JSON_OBJECT && json_object_get(sup, found) != NULL)
+			return found;
+		if (sup->type == JSON_ARRAY) {
+			for (j = 0; j < sup->u.array.count; j++) {
+				const struct json_value *el = sup->u.array.items[j];
+
+				if (el->type == JSON_OBJECT && json_object_get(el, found) != NULL)
+					return found;
+			}
+		}
+		p += n;
+		if (*p == ',')
+			p++;
+	}
+	return NULL;
+}
+
+/*
  * Builds one plan entry per supplied section, in schema order rather
  * than body order -- a section never depends on one below it, so
  * applying them in the order the document defines is the only order
@@ -1868,9 +1845,21 @@ static int build_plan(const struct json_value *doc, const char *containers_dir,
 		return -1;
 	}
 	for (i = 0; i < doc->u.object.count; i++) {
-		if (config_section_index(doc->u.object.keys[i]) < 0) {
+		int sidx = config_section_index(doc->u.object.keys[i]);
+		const char *secret;
+
+		if (sidx < 0) {
 			snprintf(err, errsz, "\"%s\" is not a configuration section",
 			         doc->u.object.keys[i]);
+			return -1;
+		}
+		secret = section_carried_secret(sidx, doc->u.object.values[i]);
+		if (secret != NULL) {
+			snprintf(err, errsz,
+			         "\"%s\" carries \"%s\", a secret this document never holds -- "
+			         "leave it out to keep the stored one, and set it through the "
+			         "section's own operation (ADR-0419)",
+			         doc->u.object.keys[i], secret);
 			return -1;
 		}
 	}
@@ -1908,23 +1897,16 @@ static int build_plan(const struct json_value *doc, const char *containers_dir,
 			p->appliable = 1;
 			continue;
 		}
-		if (config_section_apply_mode(idx) == CONFIG_APPLY_MANUAL) {
+		if (config_section_apply_mode(idx) == CONFIG_APPLY_STATE) {
 			/*
-			 * One sentence, because the reason differs per section
-			 * and belongs where it can be argued: removing an
-			 * element destroys state this document cannot describe
-			 * well enough to recreate (`volumes`, `containers`),
-			 * or the section is an observation with no setter
-			 * (`routes`), or the thing already has a better
-			 * distribution mechanism than this one
-			 * (`image_recipes`, `deployments`, which
-			 * `pkg sync` brings from git). The message used to
-			 * assert the first two reasons for all eleven, which
-			 * was simply untrue for the recipe sections.
+			 * ADR-0419: reported, never applied, and never a reason
+			 * to refuse the rest of the document. The reason it is
+			 * state differs per section, so it lives in the
+			 * section's schema description, where it can be argued.
 			 */
 			snprintf(p->reason, sizeof(p->reason),
-			         "\"%s\" is changed through its own endpoints, not through this "
-			         "document -- see ADR-0292 for why this section in particular",
+			         "\"%s\" is state: reported and never applied -- its schema "
+			         "description says why (ADR-0419)",
 			         config_section_name(idx));
 			continue;
 		}
@@ -1989,12 +1971,16 @@ static void write_change(struct json_writer *w, const struct jsondiff_change *c)
 static void write_plan(struct json_writer *w, const struct section_plan *plans, int n, int applying,
                        int applied_ok)
 {
-	int changed_count = 0, appliable_count = 0, blocked_count = 0;
+	int changed_count = 0, appliable_count = 0, blocked_count = 0, state_count = 0;
 	int i, j;
 
 	for (i = 0; i < n; i++) {
 		if (plans[i].diff.count == 0)
 			continue;
+		if (config_section_apply_mode(plans[i].index) == CONFIG_APPLY_STATE) {
+			state_count++;
+			continue;
+		}
 		changed_count++;
 		if (plans[i].appliable)
 			appliable_count++;
@@ -2016,7 +2002,7 @@ static void write_plan(struct json_writer *w, const struct section_plan *plans, 
 		jw_key(w, "apply");
 		jw_str(w, config_section_apply_mode(p->index) == CONFIG_APPLY_REPLACE ? "replace"
 		       : config_section_apply_mode(p->index) == CONFIG_APPLY_RECONCILE ? "reconcile"
-		                                                                       : "manual");
+		                                                                       : "state");
 		jw_key(w, "status");
 		jw_str(w, p->diff.count == 0 ? "unchanged" : "changed");
 		jw_key(w, "appliable");
@@ -2065,6 +2051,8 @@ static void write_plan(struct json_writer *w, const struct section_plan *plans, 
 	jw_int(w, n);
 	jw_key(w, "sections_changed");
 	jw_int(w, changed_count);
+	jw_key(w, "state_differs");
+	jw_int(w, state_count);
 	jw_key(w, "appliable");
 	jw_int(w, appliable_count);
 	jw_key(w, "blocked");
@@ -2139,7 +2127,8 @@ void handle_config_apply(int fd, const char *containers_dir, const char *body, s
 		return;
 	}
 	for (i = 0; i < n; i++) {
-		if (plans[i].diff.count != 0 && !plans[i].appliable)
+		if (plans[i].diff.count != 0 && !plans[i].appliable &&
+		    config_section_apply_mode(plans[i].index) != CONFIG_APPLY_STATE)
 			blocked = 1;
 	}
 	if (blocked) {
@@ -2161,7 +2150,8 @@ void handle_config_apply(int fd, const char *containers_dir, const char *body, s
 		struct section_plan *p = &plans[i];
 		const struct config_applier *ap;
 
-		if (p->diff.count == 0)
+		if (p->diff.count == 0 ||
+		    config_section_apply_mode(p->index) == CONFIG_APPLY_STATE)
 			continue;
 		if (config_section_apply_mode(p->index) == CONFIG_APPLY_RECONCILE) {
 			const struct cfg_elem_ops *ops = reconciler_for(config_section_name(p->index));

@@ -6,6 +6,14 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### Every config section is declared or state, and a secret is named in the schema (ADR-0419 stage 2)
+
+- **`manual` is gone.** The eleven sections that were `manual` are `state`: shown in a diff, counted in the plan's new `state_differs`, never applied, and they **never refuse the rest of the document**. So a whole exported document applies to another host: its declared sections apply and its state is reported. Each state section's schema description says why it is state. `apigen` refuses `manual`.
+- **The owner decided the six open sections** on 2026-12-21: `volumes` and `pki` are state; `routes`, `networks`, `dhcp` and `ldap_users` are declared. Each of the four stays `state` until the release that brings its applier, recorded in ADR-0419.
+- **Breaking:** a secret is named in the schema (`x-cix-config-secret`: a source's and a repository's `token`, the directory's `bind_password`). The document reports one only as its `<field>_set` marker, which is now an observed field. **A changed marker is no longer refused** (ADR-0292 refused it); a document carrying the secret field itself is refused, naming it, and an apply keeps the stored secret. A plan's `apply` reads `state` where it read `manual`, and `sections_changed` counts declared sections only.
+- **cixctl** shows a state section as `state, not applied` and the summary's state count.
+- **Gates:** `test_config_roundtrip` takes every section from the generated table and applies the whole export, checks that state never blocks, that a carried token is refused and that an apply keeps a stored one. `test_apigen` refuses `manual`, a secret without its marker, and a secret on a state section.
+
 ### `cixctl help` answers for every command, `pkg hostbuild --deploy` is gone, and the contract's descriptions say what is true now (#820, #821, #822)
 
 - **`cixctl help WORDS` finds every command cixctl runs** (#820). 136 of the command tree's 399 commands answered "no help", `pkg sync` and `schedule run` among them. Most were documented in an entry that names several commands (`schedule ls | actions | show N | ... | run N`), so the lookup now reads an entry's whole command part and, when no entry begins with all the words, prints the nearest parent's entries that name the rest. The 58 commands no entry named at all, most of them `pkg`, have entries now. The help text and its lookup moved to `cli/src/usage.h`, so the test reads the same text and asks the same lookup as cixctl.

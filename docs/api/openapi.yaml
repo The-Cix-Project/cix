@@ -18256,9 +18256,21 @@ components:
           `x-cix-config-apply` -- `replace` when one setter replaces
           the whole section, `reconcile` when applying it means
           creating, updating and deleting individual live resources,
-          and `manual` when only its own endpoints may change it. A
-          `manual` section with real changes refuses the whole request
-          rather than applying half of it.
+          each through the section's own operation, and `state` when
+          the section is reported and never applied (ADR-0419). A
+          state section's description says why it is state. Its
+          differences are shown and never refuse the rest of the
+          document.
+
+          `x-cix-config-state` (optional) -- the members that are
+          OBSERVED rather than configured. They are never compared.
+
+          `x-cix-config-secret` (optional) -- the fields that hold a
+          secret. The document never carries one: each is reported as
+          the observed marker `<field>_set`, a document that carries
+          the field itself is refused, and an apply leaves the stored
+          secret as it is. A secret is set through its section's own
+          operation.
       properties:
         site:
           description: Host identity -- instance, site, domain. First because everything else is named relative to it.
@@ -18328,31 +18340,31 @@ components:
           x-cix-config-apply: reconcile
           x-cix-config-state: "present,fs_type"
         volumes:
-          description: Named volumes containers mount.
+          description: "Named volumes containers mount. State (ADR-0419): a volume holds data the document cannot describe, so a document that left one out must never remove it. A volume is made, resized and backed up through its own operations."
           x-cix-config-kind: array
           x-cix-config-key: "name"
-          x-cix-config-apply: manual
+          x-cix-config-apply: state
           x-cix-config-state: "created_at,backup_last_at,host_path"
         backup:
           description: Backup destination and schedule (ADR-0141), not the backup contents.
           x-cix-config-kind: object
           x-cix-config-apply: replace
         routes:
-          description: Host routing table entries.
+          description: "The kernel's routing table. State (ADR-0419): the owner decided on 2026-12-21 that the routes an operator keeps (ADR-0387) are declared here; until that applier exists the section reports the table, and a route is kept through POST /v1/system/routes."
           x-cix-config-kind: array
           x-cix-config-key: "dest,prefix,interface"
-          x-cix-config-apply: manual
+          x-cix-config-apply: state
           x-cix-config-state: "dest,prefix,gateway,interface,protocol,scope"
         networks:
-          description: Virtual networks. Before containers, which attach to them.
+          description: "Virtual networks. Before containers, which attach to them. State (ADR-0419): the owner decided on 2026-12-21 that networks are declared; until that applier exists they change through their own operations."
           x-cix-config-kind: array
           x-cix-config-key: "name"
-          x-cix-config-apply: manual
+          x-cix-config-apply: state
           x-cix-config-state: "has_address,address,interfaces"
         dhcp:
-          description: DHCP ranges and static reservations.
+          description: "DHCP ranges and static reservations. State (ADR-0419): the owner decided on 2026-12-21 that both are declared; until that applier exists they change through their own operations."
           x-cix-config-kind: object
-          x-cix-config-apply: manual
+          x-cix-config-apply: state
         dhcp_servers:
           description: Containers registered as DHCP servers.
           x-cix-config-kind: array
@@ -18385,16 +18397,17 @@ components:
           x-cix-config-apply: reconcile
           x-cix-config-state: "owner"
         pki:
-          description: CA and certificate metadata. Private key material is NEVER rendered.
+          description: "CA and certificate metadata. Private key material is NEVER rendered. State (ADR-0419): a certificate is issued with a private key this document never holds, so it cannot be recreated from here."
           x-cix-config-kind: array
           x-cix-config-key: "name"
-          x-cix-config-apply: manual
+          x-cix-config-apply: state
           x-cix-config-state: "serial,not_after,owner"
         ldap:
-          description: LDAP directory configuration. The bind password renders as a set/not-set boolean.
+          description: LDAP directory configuration. The bind password is a secret field, set with PUT /v1/ldap/config.
           x-cix-config-kind: object
           x-cix-config-apply: replace
-          x-cix-config-state: "listeners_managed"
+          x-cix-config-state: "listeners_managed,bind_password_set"
+          x-cix-config-secret: "bind_password"
         ldap_servers:
           description: Containers registered as LDAP servers.
           x-cix-config-kind: array
@@ -18406,10 +18419,10 @@ components:
           x-cix-config-key: "name"
           x-cix-config-apply: reconcile
         ldap_users:
-          description: Directory users. Passwords are never rendered.
+          description: "Directory users. Passwords are never rendered. State (ADR-0419): the owner decided on 2026-12-21 that users are declared, with the password a secret field; until that applier exists, with an in-place update and the identity guards, they change through their own operations."
           x-cix-config-kind: array
           x-cix-config-key: "name"
-          x-cix-config-apply: manual
+          x-cix-config-apply: state
           x-cix-config-state: "owner"
         syslog_targets:
           description: Remote syslog destinations.
@@ -18417,52 +18430,50 @@ components:
           x-cix-config-key: "container"
           x-cix-config-apply: reconcile
         package_sources:
-          description: >
-            Recipe sources (ADR-0324), in order. A token renders as the
-            token_set boolean and is never carried: a source that needs one
-            is given it with PUT /v1/pkg/sources/{name}.
+          description: Recipe sources (ADR-0324), in order. A token is a secret field, given to a source with PUT /v1/pkg/sources/{name}.
           x-cix-config-kind: array
           x-cix-config-key: "name"
           x-cix-config-apply: reconcile
+          x-cix-config-state: "token_set"
+          x-cix-config-secret: "token"
         package_repositories:
-          description: >
-            Package repositories (ADR-0324), in order: mirrors tried in turn, each copy
-            verified. A token renders as the token_set boolean and is never carried: a
-            repository that needs one is given it with PUT /v1/pkg/repositories/{name}.
+          description: Package repositories (ADR-0324), in order, mirrors tried in turn with each copy verified. A token is a secret field, given to a repository with PUT /v1/pkg/repositories/{name}.
           x-cix-config-kind: array
           x-cix-config-key: "name"
           x-cix-config-apply: reconcile
+          x-cix-config-state: "token_set"
+          x-cix-config-secret: "token"
         package_policies:
           description: Per-package install and update policy.
           x-cix-config-kind: array
           x-cix-config-key: "name"
           x-cix-config-apply: reconcile
         packages:
-          description: Installed packages per image.
+          description: "Installed packages per image. State (ADR-0419): what an image holds is declared by its recipe in a source, git-first."
           x-cix-config-kind: array
           x-cix-config-key: "image,name"
-          x-cix-config-apply: manual
+          x-cix-config-apply: state
           x-cix-config-state: "state"
         images:
-          description: Images. Before the containers built from them.
+          description: "Images. Before the containers built from them. State (ADR-0419): an image is declared by its recipe in a source, git-first."
           x-cix-config-kind: array
           x-cix-config-key: "name"
-          x-cix-config-apply: manual
+          x-cix-config-apply: state
         image_recipes:
-          description: Declarative image manifests (ADR-0123).
+          description: "Declarative image manifests (ADR-0123). State (ADR-0419): they come from a recipe source, git-first, and declaring them here too would be a second route."
           x-cix-config-kind: array
           x-cix-config-key: "name"
-          x-cix-config-apply: manual
+          x-cix-config-apply: state
         deployments:
-          description: Declarative container definitions.
+          description: "Declarative container definitions. State (ADR-0419): a deployment lives in its site's repository, git-first (ADR-0396), and declaring it here too would be a second route."
           x-cix-config-kind: array
           x-cix-config-key: "name"
-          x-cix-config-apply: manual
+          x-cix-config-apply: state
         containers:
-          description: "Provisioned containers. Last: they depend on networks, images, volumes and devices above."
+          description: "Provisioned containers. Last: they depend on networks, images, volumes and devices above. State (ADR-0419): a container is made from its deployment (ADR-0396), and its runtime fields are observations."
           x-cix-config-kind: array
           x-cix-config-key: "name"
-          x-cix-config-apply: manual
+          x-cix-config-apply: state
           x-cix-config-state: "status,paused,pid,exit_status,term_signal,exit_reason,procfuse_bound,captured_output,ready,pending_devices,image_version,live,state,restarts,last_exit,failure"
     ConfigPlan:
       type: object
@@ -18485,11 +18496,13 @@ components:
                 enum: [object, array]
               apply:
                 type: string
-                enum: [replace, reconcile, manual]
+                enum: [replace, reconcile, state]
                 description: >
-                  The section's x-cix-config-apply. A manual section is
-                  diffed and never applied: when it has changes it is not
-                  appliable, and `reason` says why.
+                  The section's x-cix-config-apply. A state section is
+                  diffed and never applied (ADR-0419): its differences are
+                  shown, `appliable` is false when it has any, `reason`
+                  says it is state, and it never refuses the rest of the
+                  document.
               status:
                 type: string
                 enum: [unchanged, changed]
@@ -18559,9 +18572,15 @@ components:
               type: integer
             sections_changed:
               type: integer
+              description: Declared sections an apply would change.
+            state_differs:
+              type: integer
+              description: State sections whose live value differs from the supplied one. Reported, never applied.
             appliable:
               type: integer
+              description: Changed declared sections whose changes can be applied.
             blocked:
+              description: Changed declared sections whose changes cannot be applied. Any refuses the whole apply.
               type: integer
             applied:
               type: boolean
