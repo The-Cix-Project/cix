@@ -23,10 +23,11 @@
  *   5. Every flag literal in main.c is somewhere in the table.
  *   6. Every subcommand the source routes (strcmp(sub, "...")) is
  *      somewhere in the table.
- *   7. Every top-level command in the table has a line in the help text
- *      (USAGE_TEXT, since #438). Measured 2026-09-23: 14 routed commands --
- *      volume, deployment, dhcp, factory-reset and ten more -- could be
- *      run and completed but did not appear in `cixctl help` at all.
+ *   7. Every command in the table, at every level, gets an answer from
+ *      `cixctl help` (USAGE_TEXT in cli/src/usage.h, #438, #820), asked
+ *      through cixctl's own lookup. Measured 2026-09-23: 14 routed
+ *      commands -- volume, deployment, dhcp, factory-reset and ten more --
+ *      could be run and completed but did not appear in `cixctl help`.
  *
  * 5 and 6 are the reverse direction, and it used to be missing. The
  * comment that stood here argued it could not be done -- "a flag literal
@@ -63,6 +64,10 @@
 #include "cmdtree.h"
 #include "genfamilies.h"
 #include "generated/cli_ops.h"
+#include "usage.h"
+
+/* The deepest command in cmdtree.h is four words; eight leaves room. */
+#define CLI_HELP_MAX_DEPTH 8
 
 static char *g_src;
 static size_t g_src_len;
@@ -345,6 +350,34 @@ static void check_node(const struct cli_node *n, const char *path)
 	}
 }
 
+/* 7: `cixctl help` answers for this command and every one below it. */
+static void check_help(const struct cli_node *n, char **words, int depth)
+{
+	int i;
+
+	if (depth >= CLI_HELP_MAX_DEPTH) {
+		fail("a command in cmdtree.h is deeper than %d words", CLI_HELP_MAX_DEPTH);
+		return;
+	}
+	words[depth] = (char *)n->name;
+	if (usage_help_depth(USAGE_TEXT, words, depth + 1) == 0) {
+		char path[256];
+		size_t used = 0;
+		int w;
+
+		path[0] = '\0';
+		for (w = 0; w <= depth && used < sizeof(path); w++)
+			used += (size_t)snprintf(path + used, sizeof(path) - used, "%s%s",
+			                         w > 0 ? " " : "", words[w]);
+		fail("`cixctl help %s` finds no entry -- it can be run but its help says "
+		     "\"no help\"; give it an entry in cli/src/usage.h, or name it in its "
+		     "parent's entry",
+		     path);
+	}
+	for (i = 0; n->subs != NULL && n->subs[i].name != NULL; i++)
+		check_help(&n->subs[i], words, depth + 1);
+}
+
 int main(void)
 {
 	const char *src_path = "cli/src/main.c";
@@ -422,32 +455,19 @@ int main(void)
 	scan_routed_subcommands();
 
 	/*
-	 * 7: every top-level command has a help line. A help line is a
-	 * string literal inside USAGE_TEXT (#438) that begins with two spaces
-	 * and the command name, followed by a space or the end of the line.
+	 * 7: every command in the table has help. `cixctl help WORDS` is
+	 * asked for each one, through the same lookup cixctl uses
+	 * (usage_help_depth(), cli/src/usage.h), and must find an entry that
+	 * begins with all its words, or a parent's entry that names the rest.
+	 * Measured 2026-09-23 at the top level only: 14 routed commands had
+	 * no help line. Measured 2026-12-21 at every level (#820): 136 of the
+	 * table's 399 commands answered "no help", pkg sync and schedule run
+	 * among them.
 	 */
-	{
-		const char *begin = strstr(g_src, "static const char USAGE_TEXT[] =");
-		const char *finish = begin != NULL ? strstr(begin, "\";\n") : NULL;
+	for (i = 0; CLI_TREE[i].name != NULL; i++) {
+		char *words[CLI_HELP_MAX_DEPTH];
 
-		if (begin == NULL || finish == NULL) {
-			fail("cannot find USAGE_TEXT in %s", src_path);
-		} else {
-			for (i = 0; CLI_TREE[i].name != NULL; i++) {
-				char with_space[160], at_eol[160];
-				const char *hit_space, *hit_eol;
-
-				snprintf(with_space, sizeof(with_space), "\"  %s ", CLI_TREE[i].name);
-				snprintf(at_eol, sizeof(at_eol), "\"  %s\\n", CLI_TREE[i].name);
-				hit_space = strstr(begin, with_space);
-				hit_eol = strstr(begin, at_eol);
-				if ((hit_space == NULL || hit_space > finish) &&
-				    (hit_eol == NULL || hit_eol > finish))
-					fail("top-level command '%s' has no line in USAGE_TEXT -- "
-					     "it can be run but `cixctl help` never mentions it",
-					     CLI_TREE[i].name);
-			}
-		}
+		check_help(&CLI_TREE[i], words, 0);
 	}
 
 	/*
@@ -457,15 +477,14 @@ int main(void)
 	 * be a second, hand-kept spelling of commands the contract owns.
 	 */
 	{
-		const char *begin = strstr(g_src, "static const char USAGE_TEXT[] =");
-		const char *finish = begin != NULL ? strstr(begin, "\";\n") : NULL;
 		int f, k;
 
 		for (f = 0; CLI_GENERATED_FAMILIES[f] != NULL; f++) {
 			const char *fam = CLI_GENERATED_FAMILIES[f];
 			size_t len = strlen(fam);
-			char route[160], entry[160];
-			const char *hit;
+			char route[160];
+			char *fam_word[1];
+			const char *p;
 			int rows = 0;
 
 			for (i = 0; CLI_TREE[i].name != NULL; i++)
@@ -480,10 +499,12 @@ int main(void)
 			if (strstr(g_src, route) != NULL)
 				fail("'%s' is a generated family and dispatch_command() routes it by hand",
 				     fam);
-			snprintf(entry, sizeof(entry), "\"  %s ", fam);
-			hit = begin != NULL ? strstr(begin, entry) : NULL;
-			if (hit != NULL && hit < finish)
-				fail("'%s' is a generated family and still has a USAGE_TEXT entry", fam);
+			fam_word[0] = (char *)fam;
+			for (p = USAGE_TEXT; *p != '\0'; p += usage_line_len(p))
+				if (usage_is_entry_start(p) && usage_entry_matches(p, fam_word, 1)) {
+					fail("'%s' is a generated family and still has a USAGE_TEXT entry", fam);
+					break;
+				}
 		}
 	}
 

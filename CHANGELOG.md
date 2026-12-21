@@ -6,6 +6,13 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### `cixctl help` answers for every command, `pkg hostbuild --deploy` is gone, and the contract's descriptions say what is true now (#820, #821, #822)
+
+- **`cixctl help WORDS` finds every command cixctl runs** (#820). 136 of the command tree's 399 commands answered "no help", `pkg sync` and `schedule run` among them. Most were documented in an entry that names several commands (`schedule ls | actions | show N | ... | run N`), so the lookup now reads an entry's whole command part and, when no entry begins with all the words, prints the nearest parent's entries that name the rest. The 58 commands no entry named at all, most of them `pkg`, have entries now. The help text and its lookup moved to `cli/src/usage.h`, so the test reads the same text and asks the same lookup as cixctl.
+- **Breaking: `cixctl pkg hostbuild --deploy` is removed** (#821). It staged the built kernel alone, and since ADR-0371 the root carries the running kernel's modules, so the daemon refused every new kernel staged that way (409, #568). A kernel reaches a host through the host roll (`schedule run host-roll`), which pairs it with a root carrying its modules. `--deploy` is now an unknown option (exit 2).
+- **The contract's descriptions** of assembly, the ISO publish and unmount describe what the API does now rather than how it came to (#822), every `/disks` path in them reads `/storage`, the cancel response says status `cancelled`, and a lasting container file change goes in the deployment. The 11 config sections marked `manual` are not stale: they wait for ADR-0419 stage 2, which gives every section a kind.
+- **Gate:** `test_clitree` check 7 asks `cixctl help` about every command in the tree, at every level, not only the top.
+
 ### A button drawn before the dashboard knew its session is enabled once it does, and field help starts with the help (#819, 0.3.0-8)
 
 - **A row's button no longer stays greyed out after a login.** `gateAction()` decided once, when the button was drawn, and a list whose data has not changed is not drawn again. A list read that landed before the page knew its session left every Remove and Edit in it disabled until a reload. The operation now stays on the control, and `regateActions()` asks again on every session change. A button disabled for a reason of its own stays disabled.

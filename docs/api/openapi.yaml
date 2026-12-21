@@ -1169,20 +1169,15 @@ paths:
     get:
       summary: What control-plane assembly is doing right now (issue #182, ADR-0230)
       description: >
-        Assembling a new control plane is one of this platform's five
-        lifecycle domains (ADR-0230) and until now it had no endpoint at
-        all. It happened implicitly when a hostbuild named `cix`
-        completed, and its progress was two generation counters bolted
-        onto `GET /system/boot` -- an endpoint whose subject is *what
-        booted*, reporting on *what is being built*. An operator
-        watching a deploy had to know that assembly is a side effect of
-        a hostbuild and is observed somewhere else.
-
-
-        The rule ADR-0230 states, and this is its first application:
-        status belongs to the thing that is happening, never to a
-        neighbour that happens to know about it. These fields have MOVED
-        here; they are no longer on `/system/boot`.
+        Assembly seals the control-plane root from the cix-root image's
+        current version (ADR-0371). The host roll asks for one when
+        cix-root has settled at a version the running root was not
+        sealed from, and when it takes a new kernel (ADR-0379, ADR-0327);
+        `POST /system/assembly` asks for one by hand. This reports the
+        assembly in flight, the last one that succeeded, and what one
+        that has been asked for is waiting on. Assembly is its own
+        lifecycle domain, so its status is here rather than on
+        `/system/boot`, which reports what booted (ADR-0230).
       operationId: getSystemAssembly
       x-cix-read: state
       x-cix-permission: system:read
@@ -1299,26 +1294,13 @@ paths:
     post:
       summary: Assemble a control-plane root now (issue #308)
       description: >
-        The GET above reports on something an operator could not ask
-        for. Assembly happened only as a side effect of a hostbuild
-        named `cix` completing, so re-assembling a root -- after
-        building an image one of its staging arguments reads from, say
-        -- meant inventing a new `cix` version whose code had not
-        changed, because `POST /pkg/hostbuild` answers an
-        already-installed version with 409.
-
-
-        That cost is real rather than theoretical: staging kernel
-        modules into the root (#347, ADR-0266) requires one assembly to
-        run under a daemon that knows how to stage them, and reaching
-        it consumed a version number that existed for no other reason.
-
-
-        This asks for the same assembly the host roll asks for. Since
-        ADR-0371 phase 3a the root is the cix-root image's current
-        version, sealed by that version's own mkbootroot (ADR-0380), so
-        the daemon may first install the kernel hostbuild's
-        `kernel-modules` into cix-root; `waiting_for` says so. Returns immediately -- poll the GET
+        Asks for the same assembly the host roll asks for: the root is
+        the cix-root image's current version (ADR-0371), sealed by that
+        version's own mkbootroot (ADR-0380), so the daemon may first
+        install the kernel hostbuild's `kernel-modules` into cix-root;
+        `waiting_for` says so. It stages nothing: the host roll stages
+        and switches, and `POST /system/update` is the repair path.
+        Returns immediately -- poll the GET
         above and wait for `completed_generation` to pass the value you
         captured before the call, or for `refused` to say why it will
         not.
@@ -4105,7 +4087,7 @@ paths:
                 disk:
                   type: string
                   nullable: true
-                  description: A Disk.name from GET /disks, or null for the default OS-disk placement.
+                  description: A Disk.name from GET /storage, or null for the default OS-disk placement.
       responses:
         "202":
           description: Migration job started
@@ -4315,7 +4297,7 @@ paths:
                 disk:
                   type: string
                   nullable: true
-                  description: A Disk.name from GET /disks, or null for the default OS-disk placement.
+                  description: A Disk.name from GET /storage, or null for the default OS-disk placement.
       responses:
         "202":
           description: Migration job started
@@ -7255,32 +7237,25 @@ paths:
 
   /system/iso/publish:
     post:
-      summary: Publishes the finished installer ISO and its signature to the artifact cache (ADR-0220)
+      summary: Publishes the finished installer ISO and its signature to every repository marked push (ADR-0220, ADR-0324)
       description: >
-        An installer ISO is the one artifact nothing on the far side can
-        compose for itself. A package is a recipe a running host
-        resolves and builds; an ISO is what you boot to *create* a host,
-        and on the far side there is bare metal and a person with a USB
-        stick. So unlike images -- whose whole-artifact tier ADR-0209
-        deliberately retired -- an ISO genuinely has to be stored and
-        served rather than rebuilt.
-        Nothing published it before this. `POST /system/iso` wrote the
-        ISO to local disk and reported a filesystem path, and
-        `publish_hostbuild_artifact()` covers packages only, so a
-        finished ISO had no route off the box at all -- not even a
-        manual one, since no endpoint returns its bytes.
-        **The signature is uploaded first, and that ordering is
-        required rather than tidy:** the cache refuses an ISO with no
-        signature beside it (409), because an unsigned installer is
-        exactly the artifact that must not be downloadable. This
-        therefore needs a release key (`PUT /system/release-key`) --
-        an ISO built without one is refused here rather than published
-        unverifiable.
-        Published as `cix-installer-{version}-{release}-{arch}.iso`,
-        the cache's own canonical naming: `version` from the running
-        build, `release` defaulting to 1, `arch` as `uname -m` spells
-        it. The architecture is part of the name because a checksum
-        cannot distinguish an aarch64 image from an x86_64 one.
+        An installer ISO is what you boot to create a host, so unlike a
+        package, which a running host builds from its recipe, it has to
+        be stored and served. This uploads the ISO built by
+        `POST /system/iso` to every package repository marked push.
+
+
+        **The signature is uploaded first**, because a repository
+        refuses an ISO with no signature beside it (409): an unsigned
+        installer must never be downloadable. So this needs a release
+        key (`PUT /system/release-key`), and an ISO built without one is
+        refused here.
+
+
+        Published as `cix-installer-{version}-{release}-{arch}.iso`: the
+        cix release the ISO was built from and signed as (#434), and the
+        architecture as `uname -m` spells it, because a checksum cannot
+        tell an aarch64 image from an x86_64 one.
       operationId: publishSystemIso
       x-cix-invalidates: [getSystemIso]
       x-cix-permission: system:write
@@ -7722,13 +7697,13 @@ paths:
         is also listed as its own ordinary entry (`is_partition`/
         `parent_disk`), alongside the whole disk itself -- a partition
         is independently addressable everywhere a whole disk name is
-        accepted (POST /storage/roles, POST /disks/{name}/format). `is_os_disk`
+        accepted (POST /storage/roles, POST /storage/{name}/format). `is_os_disk`
         flags the one disk (and, transitively, every one of its own
         partitions) holding this platform's own fixed ESP/root-a/root-b/
         config/containers partition layout -- never a candidate for role
         assignment or formatting; every other disk or partition is
         available for a role (POST /storage/roles) and, once role-assigned,
-        formatting (POST /disks/{disk_name}/format). A container has no
+        formatting (POST /storage/{name}/format). A container has no
         disk of its own: its rootfs is a snapshot beside the image store,
         and a volume is what puts container data on a disk (ADR-0360).
       operationId: listStorage
@@ -7862,7 +7837,7 @@ paths:
         overwrites every byte of existing content on the disk with a
         fresh filesystem (btrfs by default, or ext4 via `fs_type`,
         ADR-0104/ADR-0207), then mounts it. The target disk must currently exist
-        (GET /disks), must not be part of the fixed OS layout -- the OS
+        (GET /storage), must not be part of the fixed OS layout -- the OS
         disk itself, or one of its first four partitions (the ESP, both
         root slots and /config) -- and must already have a role assigned
         (POST /storage/roles). An operator-created partition in the OS
@@ -7936,23 +7911,14 @@ paths:
     post:
       summary: Detaches an already-mounted, non-OS disk from the running system, without touching its content
       description: >
-        Found live (issue #34): a disk with its role already removed
-        (DELETE /storage/roles/{name}) had no way to actually be let go of
-        -- it stayed mounted forever, and a real, currently-mounted-
-        but-role-less disk was found to correlate with a genuine
-        mountns_pivot() EXDEV failure in every subsequent container
-        creation. A real, synchronous umount2(2) against whatever GET
-        /disks currently reports as this disk's own mount_path --
-        unlike POST .../format, this never touches the filesystem's own
-        on-disk content, only its attachment to the running system; a
-        later POST .../format (destructive) or a manual mount(2) are
-        the only ways back. Deliberately does NOT require an assigned
-        role the way POST .../format does (the opposite precondition
-        direction) -- unmounting a disk an operator has already removed
-        the role from is precisely the case this exists to cover. Same
-        double-confirmation shape as POST .../format: the request
-        body's `confirm_disk_name` must match disk_name in the URL
-        exactly.
+        A synchronous umount2(2) of the mount_path GET /storage reports
+        for this disk (#34). It never touches the filesystem's content,
+        only its attachment to the running system, and it needs no
+        assigned role: letting go of a disk whose role has been removed
+        is what it is for. A role disk that is present is mounted again
+        only when it appears, so an unmount stands (ADR-0409). As with
+        POST .../format, the body's `confirm_disk_name` must match the
+        name in the URL exactly.
       operationId: unmountStorage
       x-cix-invalidates: [listStorage, getStorageFormatStatus, listDevices, listDeviceMaps]
       x-cix-permission: storage:write
@@ -7976,7 +7942,7 @@ paths:
                   type: string
       responses:
         "200":
-          description: Unmounted -- the disk's own current state (GET /disks shape)
+          description: Unmounted -- the disk's own current state (GET /storage shape)
           content:
             application/json:
               schema:
@@ -8002,9 +7968,7 @@ paths:
             (issue #249): that one is structural rather than a
             migration away, because the data directory is fixed at
             control-plane assembly (cixd --data-dir=) and no sequence
-            of migrations frees it. Previously that case reached
-            umount2(2) and surfaced as a 500, which was luck -- EBUSY
-            only because the daemon happened to hold files open there.
+            of migrations frees it.
           content:
             application/json:
               schema:
@@ -8144,8 +8108,8 @@ paths:
         partition sizes a client can already see -- that subtraction
         misses partition alignment, the GPT's own reserved areas at both
         ends, and any gap an earlier delete left in the middle. Its own
-        endpoint rather than a field on GET /disks, because it forks a
-        subprocess and GET /disks runs on every poll for every disk.
+        endpoint rather than a field on GET /storage, because it forks a
+        subprocess and GET /storage runs on every poll for every disk.
         A partition has no answer to give (free space is a property of a
         table) and is refused.
       operationId: getStorageFreeSpace
@@ -8630,9 +8594,9 @@ paths:
     get:
       summary: List persisted disk role assignments -- multi-disk management Phase B (ROADMAP.md)
       description: >
-        Unlike /disks (ephemeral, re-enumerated every call, never
+        Unlike /storage (ephemeral, re-enumerated every call, never
         persisted), a disk role is a real, persisted binding an
-        operator assigns once to a real disk name (from GET /disks)
+        operator assigns once to a real disk name (from GET /storage)
         and that role stays assigned until explicitly removed. Each
         entry is still resolved fresh against currently-present disks
         on every call (`present`), never cached -- only the binding
@@ -8663,7 +8627,7 @@ paths:
         tolerant convention /devicemaps already established for
         hardware that might be temporarily absent). Always rejected
         for the one disk currently holding this platform's own fixed
-        OS-disk layout (`is_os_disk` on GET /disks) -- it is never a
+        OS-disk layout (`is_os_disk` on GET /storage) -- it is never a
         role-assignment candidate.
       operationId: createStorageRole
       x-cix-cli: "storage role create"
@@ -23882,7 +23846,7 @@ components:
             what whoever created it actually called it. The fixed OS
             layout carries cix-esp, cix-root-a, cix-root-b,
             cix-config and cix-containers; a partition created via
-            POST /disks/{name}/partitions carries whatever `name` that
+            POST /storage/{name}/partitions carries whatever `name` that
             request gave it, which was write-only until this was
             reported. Empty for a whole disk, an MBR disk, or a device
             that could not be read.
@@ -24109,7 +24073,7 @@ components:
       properties:
         disk_name:
           type: string
-          description: A Disk.name from GET /disks (e.g. "sdb") -- not an operator-chosen alias, the real disk's own kernel name.
+          description: A Disk.name from GET /storage (e.g. "sdb") -- not an operator-chosen alias, the real disk's own kernel name.
         role:
           type: string
           enum: [volume-storage, backup, rebuildable-storage, log-storage, swap, data-storage]
@@ -24134,7 +24098,7 @@ components:
             Present once this disk has been successfully formatted
             (ADR-0142) -- persisted alongside the role itself so a
             later boot's own auto-remount pass knows which real
-            filesystem to mount with, since POST /disks/{name}/format's
+            filesystem to mount with, since POST /storage/{name}/format's
             own job state is purely in-memory and forgotten across a
             restart. Absent if this disk has never been formatted.
         fs_uuid:
@@ -24146,7 +24110,7 @@ components:
             mounted. Absent until the disk's filesystem has a known UUID.
         present:
           type: boolean
-          description: Whether disk_name currently resolves to a real disk (GET /disks) -- re-derived fresh on every call, never cached.
+          description: Whether disk_name currently resolves to a real disk (GET /storage) -- re-derived fresh on every call, never cached.
 
     StorageRoleCreateRequest:
       type: object
@@ -24171,7 +24135,7 @@ components:
           description: >
             Must exactly match disk_name in the URL path -- the
             deliberate double-confirmation this destructive endpoint
-            requires (see /disks/{disk_name}/format's own description).
+            requires (see /storage/{name}/format's own description).
         fs_type:
           type: string
           enum: [btrfs, ext4]
@@ -24222,7 +24186,7 @@ components:
           type: string
           description: >
             Must exactly match disk_name in the URL path -- the same
-            double-confirmation /disks/{disk_name}/format already
+            double-confirmation /storage/{name}/format already
             requires. Writing a fresh, empty GPT table wipes any
             existing table and everything on the disk.
 
@@ -24235,7 +24199,7 @@ components:
           type: string
           description: >
             The new partition's GPT name attribute -- purely cosmetic;
-            GET /disks reports the new partition by its real kernel
+            GET /storage reports the new partition by its real kernel
             device name (e.g. "sdb2"), never by this. Same charset/length
             rules as every other simple resource name in this API.
         size_mib:

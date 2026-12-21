@@ -1363,7 +1363,6 @@ static const char *const n_pkg_cancel_flags[] = {
 };
 
 static const char *const n_pkg_hostbuild_flags[] = {
-	"--deploy",
 	"--keep-on-failure",
 	"--upgrade",
 	"--version=",

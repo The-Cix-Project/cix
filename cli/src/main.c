@@ -35,6 +35,7 @@
 #include "genfamilies.h"
 #include "generated/cli_ops.h"
 #include "opexec.h"
+#include "usage.h"
 
 #define DEFAULT_HOST "127.0.0.1"
 #define DEFAULT_PORT 80
@@ -44,657 +45,9 @@
 #define DHCP_CLI_MAX_SERVERS 8
 #define DHCP_CLI_MAX_DNS 4
 
-/*
- * The whole help text, and the only one (#438). `cixctl help` lists its
- * command groups and `cixctl help WORDS` prints the entries they begin;
- * both read THIS, so a command documented here is documented everywhere
- * and nothing can drift out of step with it. The layout is load-bearing:
- * an entry starts on a line indented by exactly two spaces, and anything
- * indented further continues the entry above it.
- */
-static const char USAGE_TEXT[] =
-	        "usage: cixctl [--host=ADDR] [--port=N] [--json] <command> [args]\n"
-	        "\n"
-	        "commands:\n"
-	        "  help [COMMAND [SUB...]] | help all  -- the command groups; every entry\n"
-	        "               beginning with those words; or this whole text (#438)\n"
-	        "  pager [on|off|status]  -- whether long output goes through $PAGER (default\n"
-	        "               less -FRX; an empty PAGER means none); on unless turned off,\n"
-	        "               and remembered in ~/.cixctl_pager. Never with --json or a pipe\n"
-	        "  health\n"
-	        "  boot      -- build version/time, A/B slot, kernel version (uname)\n"
-	        "  shutdown  -- stop cixd; powers off the host too when it's running as\n"
-	        "               real PID 1 (an installed system) -- a dev/interactive cixd\n"
-	        "               just exits, same as it always has on SIGTERM\n"
-	        "  reboot    -- stop cixd; restarts the host too when running as PID 1\n"
-	        "  boot next [a|b|clear]  -- boot the given slot ONCE on the next boot, then\n"
-	        "               revert to normal selection; no argument reports what is armed.\n"
-	        "               This is the rollback tool: pinning the loader default to a slot\n"
-	        "               instead is sticky and breaks the NEXT update, which stages the\n"
-	        "               other slot and would then match nothing\n"
-	        "  boot manager [--path=FILE | --url=URL --sha256=HEX]  -- report or replace\n"
-	        "               \\EFI\\BOOT\\BOOTX64.EFI (issue #469), the boot manager BOTH A/B\n"
-	        "               slots share -- there is no per-slot fallback for this one file\n"
-	        "               the way there is for the root squashfs and kernel, so this is\n"
-	        "               its own operation rather than a field on `update`. No argument\n"
-	        "               reports what is currently installed. Does NOT reboot -- call\n"
-	        "               reboot separately once ready to actually exercise the new binary\n"
-	        "  update [--image=PATH | --image-url=URL --image-sha256=HEX] [--kernel=PATH]\n"
-	        "            -- writes a fresh control-plane squashfs and/or a fresh kernel onto\n"
-	        "               this daemon's own inactive A/B slot and stages a fresh loader\n"
-	        "               entry for it. --image=/--kernel= are paths already on the box;\n"
-	        "               --image-url= has the daemon fetch it instead, which is the only\n"
-	        "               option on an installed host (no shell, no scp target, and the\n"
-	        "               API caps a request body well below an image). --image-sha256= is\n"
-	        "               required with it: this writes a boot slot, so an unverified\n"
-	        "               image is refused. At least one of the three required; does NOT\n"
-	        "               reboot -- call reboot separately once ready to cut over\n"
-	        "  backup [--output=PATH]  -- bundles platform configuration state (container\n"
-	        "               defs, networks, DNS records, pkg install state + recipes) --\n"
-	        "               NOT workload data, NOT image content, NEVER PKI keys. Prints the\n"
-	        "               bundle (or --json) by default; --output= saves it verbatim for\n"
-	        "               use with restore --input=\n"
-	        "  restore --input=PATH  -- writes a previously-saved backup bundle's fields\n"
-	        "               back to their real state files; does NOT reboot or hot-reload --\n"
-	        "               call reboot separately for it to take effect on the next boot\n"
-	        "  backup config show  -- which disk (if any) automatic backup snapshots write\n"
-	        "               to and whether enabled (ADR-0141). WHEN they run is a schedule:\n"
-	        "               see `cixctl schedule ls` (ADR-0257)\n"
-	        "  backup config set [--disk=NAME | --clear-disk] [--enable | --disable]\n"
-	        "               -- only the fields given are changed; the target disk must carry\n"
-	        "               the backup role\n"
-	        "  backup config status  -- state/last_attempt_unixtime/error of the most recent\n"
-	        "               snapshot attempt (manual or automatic)\n"
-	        "  backup config snapshot-now  -- write the same bundle GET /system/backup\n"
-	        "               produces to the configured disk right now, regardless of schedule\n"
-	        "  container ls  -- every provisioned container and its current state\n"
-	        "                   (--all also shows the platform's own build containers)\n"
-	        "  container drift  -- every container whose restart policy says it should be\n"
-	        "               running and is not; exits 1 if any, so a deploy can gate on it\n"
-	        "               (#268). One an operator stopped is listed apart, not as drift\n"
-	        "  container run --name=NAME --image=IMAGE [--memory-max=BYTES] [--pids-max=N]\n"
-	        "      [--memory-swap-max=BYTES]  -- 0 means this container may not swap at all;\n"
-	        "                                    omit it to leave swap unlimited\n"
-	        "      [--cpu-max=\"Q P\"] [--cpuset=0-1,3] [--disk-quota=BYTES] [--network=NAME[:IP] ...]\n"
-	        "      [--ip-forward] [--ksm] [--dns-register] [--userns] [--ldap-client] [--capture-output]\n"
-	        "      [--rootfs=ephemeral|persistent]  -- ephemeral starts from its image every time\n"
-	        "      [--ldap-allow-group=NAME ...]  -- with --ldap-client, restricts login to\n"
-	        "                                        members of these LDAP groups\n"
-	        "      [--ldap-deny-group=NAME ...]   -- with --ldap-client, refuses members of\n"
-	        "                                        these groups; deny wins (ADR-0414)\n"
-	        "      [--ldap-login-shell=PATH] [--ldap-login-home=TEMPLATE]  -- with --ldap-client,\n"
-	        "                                        replace every user's own on this\n"
-	        "                                        container, e.g. /home/$uid (ADR-0415)\n"
-	        "      [--pki-issue | --pki-cert=NAME] [--pki-cert-dir=PATH]\n"
-	        "      [--pki-days=N] [--ldap-provision] [--ldap-user=NAME] [--ldap-group=NAME]\n"
-	        "      [--ldap-uid=N] [--ldap-secret-dir=PATH]\n"
-	        "      [--route=DEST/PREFIX:VIA ...] [--device=ID ...] [--optional-device=ID ...]\n"
-	        "      [--volume=NAME:/path[:ro] ...] [--console=NAME=/path [args] ...]\n"
-	        "      [--interface=NAME ...] [--reserve-devices] [--cap-add=CAP_NAME ...] [--restart=always|on-failure|unless-stopped]\n"
-	        "      [--restart-delay=N] [--follow-rolling] [--follow-rolling-jitter-seconds=N]\n"
-	        "      [--depends-on=NAME ...] [--dns-server=A.B.C.D ...]\n"
-	        "      --service=NAME=/path [args] ... [--oneshot=NAME=/path [args] ...]\n"
-	        "      [--after=NAME:DEP[,DEP] ...] [--ready=NAME:tcp:PORT|socket:PATH|command:/path [args] ...]\n"
-	        "      [--on-exit=NAME:restart|stop|fail-container ...]\n"
-	        "               -- what the container runs (ADR-0260): its services, started in --after\n"
-	        "               order by cix-init, pid 1 in every container. A container with one daemon\n"
-	        "               declares one --service. No -- CMD: there is no single command any more.\n"
-	        "  container service start|stop|restart NAME SERVICE  -- one declared service; a stop\n"
-	        "               is held until the next container start, never an edit\n"
-	        "  container inspect NAME\n"
-	        "  container start NAME  -- bring a stopped container back up\n"
-	        "  container stop NAME   -- stop it but keep it (start it again later); rm deletes\n"
-	        "  container pause NAME / container unpause NAME  -- cgroup v2 freezer (real freeze)\n"
-	        "  container stats NAME  -- real, host-side CPU/memory/disk/network usage\n"
-	        "  container rootfs changes NAME  -- what it wrote outside its volumes since its\n"
-	        "               image; (staged) marks what cixd writes again at every start\n"
-	        "  container sysctl NAME KEY=VALUE... [--unset=KEY]...  -- set net.* sysctls; a\n"
-	        "               running container gets them at once, stored only if the kernel\n"
-	        "               accepts every value (#447)\n"
-	        "  container edit NAME --json='{\"env\":{...}}'  -- fields given replace those\n"
-	        "               fields, null removes one; name, restart, restart_delay_seconds,\n"
-	        "               depends_on and follow_rolling* cannot be edited -- recreate\n"
-	        "  container network attach NAME --network=NETWORK [--ip=A.B.C.D] [--ifname=NAME]\n"
-	        "               / container network detach NAME NETWORK\n"
-	        "  container volume attach NAME --volume=VOLUME --path=/mount/point [--read-only]\n"
-	        "               / container volume detach NAME VOLUME  -- both edit the\n"
-	        "               definition and take effect on the container's next start\n"
-	        "  container device attach NAME ID / container device detach NAME ID  -- a\n"
-	        "               device id or devicemap name, resolved live; detach refuses a\n"
-	        "               device granted at creation (409)\n"
-	        "  container console NAME [--console=NAME]  -- attach to one of the consoles a\n"
-	        "               container DECLARES; --console picks which (default: the first\n"
-	        "               declared). A container that declares none has no console and says\n"
-	        "               so (#248). There is no free-text command: ADR-0261 removed both\n"
-	        "               that and the exec endpoint, so a container is reachable only\n"
-	        "               through what its recipe declares\n"
-	        "  container files show NAME --path=PATH [--output=PATH]  -- read a file from the\n"
-	        "               container's rootfs\n"
-	        "  container files set NAME --path=PATH --file=LOCAL_PATH [--mode=0644]\n"
-	        "  container rm NAME  -- delete the container and its storage\n"
-	        "  console NAME [--console=NAME]  -- short for container console\n"
-	        "  volume ls | show NAME | rm NAME  -- persistent volumes (issue #88): storage\n"
-	        "               that outlives the containers using it; rm is refused while any\n"
-	        "               container definition still references the volume\n"
-	        "  volume create --name=NAME [--disk=DISK] [--adopt]  -- --adopt takes the disk's\n"
-	        "               existing filesystem, unchanged, as the volume (ADR-0390): never\n"
-	        "               formatted, moved, re-owned or snapshotted; rm only forgets it\n"
-	        "  volume create --name=NAME [--disk=DISK] --nocow  -- no copy-on-write on the\n"
-	        "               new volume, for a database (ADR-0405); btrfs only\n"
-	        "  volume migrate NAME [--disk=DISK]  -- move it to another disk\n"
-	        "  volume quota NAME BYTES  -- a kernel-enforced size limit; 0 removes it\n"
-	        "  volume usage NAME  -- bytes used, measured now rather than stored\n"
-	        "  volume owner NAME --uid=N --gid=N [--recursive] / volume owner NAME --root\n"
-	        "               -- who owns the volume's root (#102); a new volume is root's,\n"
-	        "               so a workload that is not root cannot write to it until set\n"
-	        "  volume backups NAME [--enable|--disable] [--retain=N]\n"
-	        "               [--while-running=refuse|pause|allow]  -- opt this volume in to\n"
-	        "               the shared volume backups, set its retention, and say what\n"
-	        "               happens when a container using it is running (#96). When they\n"
-	        "               run is a schedule for the volume.backup action (cixctl schedule)\n"
-	        "  volume backup NAME / volume restore NAME SNAPSHOT  -- snapshot now /\n"
-	        "               replace the volume's contents with a snapshot\n"
-	        "  deployment add --name=NAME --file=PATH  -- store a container definition\n"
-	        "               (container.json) to create containers from (ADR-0151)\n"
-	        "  deployment commit NAME --file=PATH --version=V [--source=NAME] [--wait]\n"
-	        "               -- commit to the source that owns it, then store it (ADR-0396)\n"
-	        "  deployment show|rm NAME / deployment ls\n"
-	        "  deployment apply NAME [--secret=KEY=VALUE ...]  -- create the container;\n"
-	        "               each --secret= fills a {{SECRET:KEY}} token in the definition\n"
-	        "  software  -- what is declared (recipes) against what is installed, for\n"
-	        "               images, packages and containers (issue #97)\n"
-	        "  network create --name=NAME --subnet=A.B.C.D --prefix=N [--address=A.B.C.D]\n"
-	        "               -- no --address= means pure L2, no host-owned address (the\n"
-	        "               default); pass it only when the host itself should have an\n"
-	        "               address on this network\n"
-	        "  network ls\n"
-	        "  network rm NAME\n"
-	        "  network attach-interface NAME --interface=IFNAME [--vlan=N]  -- enslaves a real\n"
-	        "               host interface (see device ls's net: entries) to this network's\n"
-	        "               bridge; --vlan= creates and enslaves an 802.1q sub-interface\n"
-	        "               instead, leaving the parent free for other VLANs/networks\n"
-	        "  network detach-interface NAME --interface=IFNAME\n"
-	        "  network remove-port NAME --interface=IFNAME\n"
-	        "  network flap-interface IFNAME  -- bring a host NIC down then up to recover a\n"
-	        "               stuck link (flap-only; never leaves it down). Run from the console.\n"
-	        "  image create --name=NAME  -- an empty image with no packages, not even a C\n"
-	        "               library: install one before running a container on it,\n"
-	        "               with pkg install --name=glibc --image=NAME\n"
-	        "  image ls\n"
-	        "  image show NAME  -- one image: its current version, its versions and its\n"
-	        "               manifest\n"
-	        "  image materialize NAME  -- creates the image if absent, declares its\n"
-	        "               manifest from the image recipe of the same name and installs\n"
-	        "               every package in it -- how a fresh box gets a build image (#141)\n"
-	        "  image manifest set --image=NAME --package=NAME --mode=pinned|rolling\n"
-	        "               --version=VERSION / image manifest rm --image=NAME --package=NAME\n"
-	        "               / image manifest show --image=NAME --version=VERSION\n"
-	        "  image rm NAME  -- refused for \"base\", for an image still in use, or with\n"
-	        "               packages still installed into it\n"
-	        "  image recipe add --name=NAME --file=PATH  -- a declarative package-list\n"
-	        "               definition for an image (ADR-0123); recipe name == image name\n"
-	        "  image recipe show|rm NAME / image recipe ls\n"
-	        "  image recipe export NAME  -- the live manifest as an image recipe, to\n"
-	        "               commit to cix-recipes (ADR-0320)\n"
-	        "  image apply-recipe NAME [--allow-downgrade]  -- declares the image's\n"
-	        "               manifest from its recipe; installs too under apply=converge.\n"
-	        "               A pin moving backwards is refused unless allowed\n"
-	        "  image policy show NAME | set NAME [--recipe=manual|follow]\n"
-	        "               [--apply=declare|converge] [--downgrade=refuse|allow]\n"
-	        "               [--keep=N]  -- shows, or sets, how\n"
-	        "               the image's recipe, manifest and installs agree (ADR-0320),\n"
-	        "               and how many unreferenced versions it keeps (ADR-0343, 3)\n"
-	        "  image gc [--dry-run] [--measure]  -- runs the retention pass now: each\n"
-	        "               image keeps what references it plus its policy's keep, and\n"
-	        "               the rest is set aside and deleted off the event loop. The\n"
-	        "               same pass runs after package jobs and at start. --measure\n"
-	        "               sizes what it finds, which walks every collectable version and\n"
-	        "               can block the daemon for minutes -- off by default\n"
-	        "  device ls  -- every host device as a tree under its parent, with its id\n"
-	        "               (pass to run --device=ID; a net: id without its \"net:\", or a mac\n"
-	        "               mapping's name, to --interface=), its\n"
-	        "               state -- free, held, reserved, host:REASON, unavailable:REASON --\n"
-	        "               and who holds or reserves it (ADR-0344). The state is the\n"
-	        "               daemon's; a grant is refused for exactly the reason shown. A\n"
-	        "               GPU's bare \"gpu:N\" id (not itself listed) grants everything\n"
-	        "               that GPU needs in one --device= (ADR-0028)\n"
-	        "  devicemap create --name=NAME --kind=KIND --selector=SELECTOR\n"
-	        "               -- a name for which device it is (ADR-0345), usable in place of\n"
-	        "               a raw id in run --device=. KIND and SELECTOR:\n"
-	        "                 usb_serial  VID:PID:SERIAL   one USB device, any port\n"
-	        "                 wwid        a disk's wwid    one disk (device ls --json)\n"
-	        "                 fs_uuid     a filesystem's UUID  one disk or partition\n"
-	        "                 mac         a permanent MAC  one interface\n"
-	        "                 exact       a usb: or pci: id  whatever is in that port or slot\n"
-	        "                 vendor_model VID:PID         every device of that model\n"
-	        "  devicemap ls  -- each mapping's state: present, absent, or ambiguous (a kind\n"
-	        "               that names one device matched several, so it is refused)\n"
-	        "  devicemap rm NAME\n"
-	        "  dns record create --name=NAME --ip=A.B.C.D [--ptr=on|off]\n"
-	        "  dns record ls\n"
-	        "  dns record update --name=NAME --ip=A.B.C.D [--ptr=on|off]\n"
-	        "  dns record rm NAME\n"
-	        "  dns cname create --name=ALIAS --target=NAME\n"
-	        "  dns cname ls\n"
-	        "  dns cname rm ALIAS\n"
-	        "  dns provision [--replica=NAME ...] [--no-resolver]  -- applies the DNS\n"
-	        "               deployments, registers each server and points the host's\n"
-	        "               resolver at them, in one action (#136); safe to re-run\n"
-	        "  dns forwarders show / dns forwarders set [--forwarder=IP ...]  -- the\n"
-	        "               upstream resolvers every DNS server forwards to (#134); set with\n"
-	        "               no flags clears them\n"
-	        "  dns server register --container=NAME --hosts-path=PATH\n"
-	        "  dns server ls\n"
-	        "  dns server unregister CONTAINER\n"
-	        "  dhcp show | leases  -- DHCP service state / current leases (ADR-0197)\n"
-	        "  dhcp server ls | add CONTAINER | rm CONTAINER\n"
-	        "  dhcp enable --network=NAME --range=START-END / dhcp disable --network=NAME\n"
-	        "  dhcp remove --network=NAME  -- delete that network's DHCP configuration;\n"
-	        "               disable keeps the range, remove does not\n"
-	        "  dhcp static add --mac=M --ip=IP [--hostname=NAME] / dhcp static rm MAC\n"
-	        "  ldap server register --container=NAME --config-path=PATH  -- registers a running\n"
-	        "               container as the LDAP-serving target (task #725); config_path is\n"
-	        "               its own absolute view of glauth's own config file\n"
-	        "  ldap server ls\n"
-	        "  ldap server unregister CONTAINER\n"
-	        "  ldap group add --name=NAME [--gidnumber=N]  -- omitted, the host allocates\n"
-	        "               one from its start_gid pool (ldap config); --uidnumber on\n"
-	        "               user add works the same way from start_uid\n"
-	        "  ldap group ls\n"
-	        "  ldap group update --name=NAME --gidnumber=N [--new-name=NEWNAME]  -- renaming an\n"
-	        "               admin group keeps hostauth config's own admin_groups pointed at it\n"
-	        "  ldap group rm NAME\n"
-	        "  ldap user add --name=NAME [--uidnumber=N] --primarygroup=N\n"
-	        "               [--secondary-groups=N,N,...] [--givenname=S]\n"
-	        "               [--sn=S] [--mail=S] [--loginshell=S] [--homedirectory=S]\n"
-	        "               [--password=S] [--disabled] [--ssh-key=S] [--can-search]\n"
-	        "  ldap user update --name=NAME [--new-name=NEWNAME] [--uidnumber=N]\n"
-	        "               [--primarygroup=N] [--secondary-groups=N,N,...] ...\n"
-	        "  ldap user ls\n"
-	        "  ldap user rm NAME\n"
-	        "  ldap user app-password ls USER | add USER NAME | rm USER NAME  -- anyone's\n"
-	        "               app passwords (ADR-0317); `add` prints the secret once\n"
-	        "  ldap config show  -- uid/gid floor, the client login settings, and which\n"
-	        "               listeners the registered servers serve\n"
-	        "  ldap config set [--start-uid=N --start-gid=N] [--client-uri=URIS]\n"
-	        "      [--base-dn=DN] [--bind-dn=DN] [--bind-password=PW]\n"
-	        "      [--client-tls | --no-client-tls]\n"
-	        "      [--server-plaintext | --no-server-plaintext] [--server-plaintext-port=N]\n"
-	        "      [--server-tls | --no-server-tls] [--server-tls-port=N]\n"
-	        "      [--login-allow-group=NAME ... | --no-login-allow-groups]\n"
-	        "      [--login-deny-group=NAME ... | --no-login-deny-groups]  -- the default\n"
-	        "               for who may log in to an ldap_client container (ADR-0414)\n"
-	        "      [--login-shell=PATH] [--login-home=TEMPLATE]  -- the directory default for\n"
-	        "               users with none recorded, e.g. /usr/bin/bash, /home/$uid\n"
-	        "               (ADR-0415)\n"
-	        "      [--restart-servers]\n"
-	        "               -- only the flags given change. The --server-* flags (#419) are\n"
-	        "               rendered into every registered server's own glauth config, and\n"
-	        "               into what is staged for it on its next start. glauth binds its\n"
-	        "               listeners at STARTUP and its config watcher reloads only records,\n"
-	        "               so a listener change reaches a running server when it restarts:\n"
-	        "               --restart-servers does that, one at a time, each back before the\n"
-	        "               next is touched. Off by default -- this is the directory that\n"
-	        "               authenticates the control plane. Until the first --server-* flag\n"
-	        "               is set, `listeners_managed` is false and each server's own config\n"
-	        "               still decides. --client-tls selects WHICH enabled listener\n"
-	        "               clients are pointed at, and is refused if that listener is off;\n"
-	        "               the daemon's own bind is a separate switch\n"
-	        "               (`hostauth config set --ldap-tls`, #416)\n"
-	        "  login [--username=NAME] [--password=PASS]  -- ADR-0144: authenticates against\n"
-	        "               the daemon's own host-auth backend (prompts for whichever of\n"
-	        "               username/password isn't given as a flag, with echo off for the\n"
-	        "               password); on success persists the session token to\n"
-	        "               ~/.cixctl_token (mode 0600) so every subsequent cixctl\n"
-	        "               invocation authenticates automatically -- a no-op, harmlessly, on a\n"
-	        "               daemon where write-gating was never activated (no admin-group user\n"
-	        "               exists yet)\n"
-	        "  logout  -- invalidates the current session (if any) and removes the persisted\n"
-	        "               token; always succeeds, even if not currently logged in\n"
-	        "  pki ca bootstrap [--common-name=NAME] [--days=N]\n"
-	        "  pki ca show\n"
-	        "  pki ca reissue  -- re-signs the root with its own key, adding keyUsage (ADR-0395)\n"
-	        "  pki intermediate bootstrap [--common-name=NAME] [--days=N]  -- second CA tier,\n"
-	        "               root must already be bootstrapped; once done, every future\n"
-	        "               pki cert create is signed by it instead of the root\n"
-	        "  pki intermediate show\n"
-	        "  pki cert create --name=NAME [--sans=a,b,c] [--days=N]\n"
-	        "  pki cert ls\n"
-	        "  pki cert rm NAME\n"
-	        "  pki export [--passphrase-file=PATH] [--out=PATH]  -- the whole PKI store\n"
-	        "               (CA key+cert, intermediate, every leaf) as one encrypted\n"
-	        "               line. The only thing that carries a CA across a reinstall\n"
-	        "               or onto new hardware (ADR-0281); GET /system/backup\n"
-	        "               deliberately holds no key material at all\n"
-	        "  pki import --in=PATH [--passphrase-file=PATH]  -- restores that\n"
-	        "               bundle. Refused with 409 when a CA already exists, since\n"
-	        "               replacing a live trust root invalidates every certificate\n"
-	        "               this install has issued\n"
-	        "  schedule ls | actions | show N | set N | rm N | run N  -- everything this host\n"
-	        "               does on a clock, in one place (ADR-0257)\n"
-	        "  pipeline [--all]  -- where every package stands in the eleven-stage pipeline,\n"
-	        "               and what is stopping it (ADR-0256). Hides ok/not-implemented\n"
-	        "               rows unless --all\n"
-	        "  pipeline approvals | approve GATE TARGET | revoke GATE TARGET  -- what the\n"
-	        "               publish/roll/deploy gates hold, let one through, or take an\n"
-	        "               unused approval back (ADR-0273, #381)\n"
-	        "  pkg recipes  -- lists every published (name,version) recipe (ADR-0107)\n"
-	        "  pkg queue [rm NAME@IMAGE]  -- installs waiting for work in flight to end; an\n"
-	        "               install blocked by a running job is queued, not refused (ADR-0393)\n"
-	        "  pkg rebuilds  -- image rebuilds this host has queued but not started.\n"
-	        "               Publishing a recipe queues one for every image tracking that\n"
-	        "               package `rolling`, which is real work nothing else reports.\n"
-	        "  pkg recipe commit --name=NAME --file=PATH [--source=NAME] [--wait]  -- commits a\n"
-	        "               CPDL recipe as recipes/package/NAME@VERSION.cbs to the writable source\n"
-	        "               that owns the package, then publishes it here (ADR-0323): git first,\n"
-	        "               so git holds every revision a host builds. --source names it for a\n"
-	        "               package no source offers yet.\n"
-	        "  pkg recipe revise --name=NAME --version=VERSION --url=URL --sha256=HEX\n"
-	        "               --verification=TEXT [--source=NAME] [--wait]  -- the author stage\n"
-	        "               (ADR-0323): writes NAME's next revision from its newest recipe with\n"
-	        "               cbs revise -- VERSION-1, the main source's url and sha256, the artifact\n"
-	        "               approval removed, a changelog naming the digest and how it was\n"
-	        "               verified -- then commits and publishes it as recipe commit does.\n"
-	        "  pkg source ls | add NAME --url=URL --kind=gitea|github|gitlab [--ref=REF]\n"
-	        "               [--token=TOKEN] [--write=on|off] [--trust-keys=on|off] | set NAME ... |\n"
-	        "               rm NAME | ownership show|set ITEM SOURCE|ITEM --clear  -- where recipes come from\n"
-	        "               (ADR-0324). A package offered by two sources is held until `own`\n"
-	        "               chooses one; write lets this host commit there; trust-keys lets the\n"
-	        "               source vouch for packages; --catalogue-key=PUBFILE makes a sync\n"
-	        "               refuse any tree its signed index does not vouch for.\n"
-	        "  pkg repository ls | add NAME --url=URL [--token=TOKEN] [--push=on|off] |\n"
-	        "               set NAME ... | rm NAME  -- where built packages come from (ADR-0324):\n"
-	        "               mirrors tried in order, every copy verified, so order is speed and\n"
-	        "               never trust; push publishes this host's fresh builds there.\n"
-	        "  pkg recipe add --name=NAME --file=PATH [--source=NAME]  -- publishes a\n"
-	        "               new recipe version on this running system directly, no reinstall\n"
-	        "               needed (ADR-0040); an already-published (name,version) is\n"
-	        "               rejected, not overwritten (ADR-0107) -- publish a new release\n"
-	        "               to fix one. The file is a CPDL build.cbs (ADR-0305); shell\n"
-	        "               recipes do not exist (cix#569). --source= names the recipe\n"
-	        "               source a new package belongs to; with one source it is\n"
-	        "               implied (ADR-0324)\n"
-	        "  pkg recipe show NAME [--version=VERSION]  -- print a recipe's own raw content,\n"
-	        "               omitted version resolves to the highest available\n"
-	        "  pkg recipe rm NAME [--version=VERSION]  -- omitted removes every version\n"
-	        "  pkg install --name=NAME [--image=IMAGE] [--version=VERSION] [--upgrade]\n"
-	        "               [--keep-on-failure]  -- on a build failure, leave the build\n"
-	        "               container registered/mounted for GET .../files inspection\n"
-	        "               instead of tearing it down (ADR-0175)\n"
-	        "  pkg resume --name=NAME [--image=IMAGE] [--version=VERSION]\n"
-	        "               [--keep-on-failure]  -- resumes a kept-on-failure build\n"
-	        "               container in place (its already-extracted source tree\n"
-	        "               kept, only the recipe + install destination refreshed),\n"
-	        "               instead of a full fetch+extract+build restart (ADR-0177)\n"
-	        "  pkg ls\n"
-	        "  pkg rm NAME[@IMAGE]\n"
-	        "  pkg update-all  -- starts an upgrade for the first installed package whose\n"
-	        "               recipe version has drifted, one per call; call again to start\n"
-	        "               the next (builds themselves may run concurrently, see\n"
-	        "               pkg-build-config)\n"
-	        "  site show  -- this install's own instance_name/site_name/domain_suffix\n"
-	        "               (ADR-0046); convenience for identification + suggesting FQDNs,\n"
-	        "               never enforced\n"
-	        "  site set [--instance-name=NAME] [--site-name=NAME] [--domain-suffix=NAME]\n"
-	        "  hostauth config show  -- current admin_groups/idle_timeout_seconds/live-LDAP\n"
-	        "               backend settings (ADR-0144)\n"
-	        "  hostauth config set [--admin-group=NAME ...] [--idle-timeout-seconds=N]\n"
-	        "               [--ldap-enable | --ldap-disable] [--ldap-server=HOST ...]\n"
-	        "               [--ldap-port=N] [--ldap-tls | --no-ldap-tls]\n"
-	        "               [--ldap-base-dn=NAME]\n"
-	        "               [--app-password-identity-writer=USER ... | --no-app-password-identity-writers]\n"
-	        "               [--owner-user=USER ... | --no-owner-users]\n"
-	        "               [--owner-only=DEPLOYMENT ... | --no-owner-only]\n"
-	        "               [--protected-group=GROUP ... | --no-protected-groups]\n"
-	        "               -- read-modify-write; only the flags given are changed, everything\n"
-	        "               else keeps its current value. Write-gating activates the instant\n"
-	        "               a real user is a member of one of admin_groups.\n"
-	        "               --ldap-tls (#416) runs the DAEMON's own bind over LDAPS,\n"
-	        "               verified against this host's own CA -- a different switch from\n"
-	        "               `ldap config set --client-tls`, which configures the LDAP\n"
-	        "               clients inside containers\n"
-	        "  hostauth session ls  -- every active session (username, source address,\n"
-	        "               login time, expires-in) -- never a raw token, before or\n"
-	        "               after issuance\n"
-	        "  hostauth session revoke USERNAME  -- log that user out everywhere (ADR-0152)\n"
-	        "  hostauth permission ls  -- which permissions each group grants (ADR-0317)\n"
-	        "  hostauth permission vocabulary  -- every permission the API declares\n"
-	        "  hostauth permission set GROUP PERMISSION...  -- replace what GROUP grants\n"
-	        "  hostauth permission rm GROUP  -- GROUP grants nothing (refused if it would\n"
-	        "               leave nobody holding identity:write)\n"
-	        "  app-password ls|add NAME|rm NAME  -- your own app passwords, the machine\n"
-	        "               credential scripts send as HTTP Basic (needs a login session)\n"
-	        "  iso build [--disk=DEV --ip=A.B.C.D --prefix=N --gateway=A.B.C.D\n"
-	        "               --interface=IFNAME] [--wait]  -- assembles a fresh installer ISO\n"
-	        "               server-side (ADR-0064), from the most recent \"cix\"/\"kernel\"/\n"
-	        "               \"isotools\" hostbuild artifacts; every flag is optional, and an\n"
-	        "               empty call builds the shippable ISO, whose installer asks for\n"
-	        "               the disk and the network on the console; flags make media that\n"
-	        "               installs one machine unattended\n"
-	        "  iso status  -- state/iso_path/error of the most recent ISO build\n"
-	        "  iso publish [--wait]  -- put the ISO + its signature in the artifact cache\n"
-	        "  iso published  -- installer ISOs this host has published, newest first; a\n"
-	        "               log of what left the box, separate from `iso status`, which is\n"
-	        "               the one on it right now (#428)\n"
-	        "  routes  -- the box's own real kernel IPv4 routing table (ADR-0066); the\n"
-	        "               only way to see this on a real install, no SSH/general shell\n"
-	        "  routes add --dest=A.B.C.D --prefix=N [--gateway=A.B.C.D]  -- add a real\n"
-	        "               kernel route (ADR-0067 Part 3); or --default --gateway=A.B.C.D\n"
-	        "  routes rm --dest=A.B.C.D --prefix=N  -- remove one; or --default\n"
-	        "  assembly status  -- what control-plane assembly is doing, and where the\n"
-	        "               assembled root is (image_path, ready for update --image=),\n"
-	        "               plus that file's own size/mtime/completeness -- the\n"
-	        "               generation counters reset on restart and a deploy ends in a\n"
-	        "               reboot, so the file is what stays true across one (#481)\n"
-	        "  assembly start  -- assemble a fresh control-plane root now (#308). Until\n"
-	        "               this existed, assembly happened only as a side effect of a\n"
-	        "               hostbuild named cix completing, so re-assembling meant\n"
-	        "               inventing a version number whose code had not changed.\n"
-	        "               The root is the cix-root image (ADR-0371), so this may first\n"
-	        "               install the hostbuilds' cixd, cixctl and kernel-modules\n"
-	        "               there; status says what it is waiting for. Returns\n"
-	        "               immediately -- poll status for completed_generation\n"
-	        "               to pass what it read before the call\n"
-	        "  storage  -- real host block devices, including any partitions on them\n"
-	        "               (task #844); which one is the OS disk, a disk or a partition is\n"
-	        "               flagged per entry, and a partition entry names its parent disk\n"
-	        "  storage partition table NAME  -- destructive: writes a fresh, empty GPT\n"
-	        "               partition table to a non-OS whole disk with no role or\n"
-	        "               partitions of its own currently in use\n"
-	        "  storage partition add NAME --name=PART_NAME [--size-mib=N]  -- appends one\n"
-	        "               new partition to a disk's existing table (never touches an\n"
-	        "               existing partition); omit --size-mib for \"rest of the disk\"\n"
-	        "  storage partition rm DISK_NAME PARTITION_NAME  -- removes one partition;\n"
-	        "               refused (409) if it still has a role assigned (diskrole rm first)\n"
-	        "  storage role create --disk=NAME\n"
-	        "               --role=volume-storage|backup|rebuildable-storage|log-storage|swap|data-storage\n"
-	        "               -- assign a persisted role to a disk (never the OS disk)\n"
-	        "  storage role ls / storage role rm NAME  -- list assigned roles (with whether each\n"
-	        "               disk is currently present) / remove one; refused (409) if the\n"
-	        "               disk is the active rebuildable/log-storage placement (storage migrate\n"
-	        "               away first)\n"
-	        "  storage format NAME [--fs-type=ext4|btrfs]  -- destructive: mkfs + mount an\n"
-	        "               already role-assigned, non-OS disk (assign a role first via\n"
-	        "               storage role create); fs_type defaults to btrfs; refused (409)\n"
-	        "               if the disk is the active storage placement\n"
-	        "  storage format status NAME  -- state/mount_path/error of the most recent\n"
-	        "               format job for this disk\n"
-	        "  storage quota [--mode=simple|full]  -- the quota accounting a btrfs cixd\n"
-	        "               formats gets (simple by default), and the mode each mounted\n"
-	        "               btrfs has; a filesystem keeps its mode for life (ADR-0359)\n"
-	        "  storage scrub NAME [--readonly=true|false]  -- a btrfs scrub of the device,\n"
-	        "               in the background: every block it holds read and checked, and\n"
-	        "               repaired from a good copy unless read-only; a filesystem holding\n"
-	        "               an adopted volume is scrubbed read-only only. A paused or\n"
-	        "               interrupted scrub continues; progress is in storage ls (ADR-0424)\n"
-	        "  storage scrub cancel NAME  -- stops the scrub, and every other on the same\n"
-	        "               filesystem\n"
-	        "  storage unmount NAME  -- a real, synchronous umount2(2) of an already-mounted,\n"
-	        "               non-OS disk (issue #34); data on the disk is untouched, only its\n"
-	        "               attachment to the running system is removed; refused (409) if\n"
-	        "               it's the active placement for a storage singleton/backup config/\n"
-	        "               swap, or a live container has its own storage on it\n"
-	        "  storage free-space NAME  -- the free extents on a disk, read from the\n"
-	        "               partition table itself rather than the kernel's cached view\n"
-	        "  storage partition grow DISK_NAME PARTITION_NAME [--size-mib=N]  -- grow-only;\n"
-	        "               omit --size-mib for all the free space right after it. ext4 or\n"
-	        "               unformatted must be unmounted; a mounted btrfs grows online\n"
-	        "  storage logs [show|migrate [--disk=NAME]|migrate status]  -- which disk\n"
-	        "               (if any) holds Cix's own consolidated log store (ADR-0070/\n"
-	        "               ADR-0126); migrate moves it to a disk carrying the log-storage\n"
-	        "               role, or back to the default with no --disk=; async, poll\n"
-	        "               migrate status. Platform state itself lives on the config\n"
-	        "               partition and does not move (#251)\n"
-	        "  storage rebuildable [show|migrate [--disk=NAME]|migrate status]  -- same\n"
-	        "               shape, for where images/packages/artifacts (regenerable from\n"
-	        "               recipes/sources, never irreplaceable) live instead\n"
-	        "  storage data [show|migrate [--disk=NAME]]  -- which disk (if any) the daemon's\n"
-	        "               data directory is placed on (ADR-0364); none means the\n"
-	        "               cix-containers partition. migrate records a move to a\n"
-	        "               data-storage disk, or back with no --disk=, for the NEXT BOOT;\n"
-	        "               show then says pending, and after the boot, the last move\n"
-	        "  storage data dir [ENTRY]  -- what lives in the daemon's data directory (#249):\n"
-	        "               each entry's size, which placement owns it, and whether that\n"
-	        "               owner still lives there or moved away and left the tree behind;\n"
-	        "               ENTRY lists one level down (containers: is each still defined?)\n"
-	        "  swap  -- show whether the host swap file is enabled (ADR-0069) and which disk\n"
-	        "               (if any) it's placed on\n"
-	        "  swap enable --size-mb=N [--disk=NAME]  -- create and activate a swap file of\n"
-	        "               this size; --disk= places it on a disk carrying the \"swap\" role\n"
-	        "               (storage role create --role=swap, issue #28) instead of the default\n"
-	        "               OS-disk location -- omit for the default\n"
-	        "  swap disable  -- deactivate and remove it\n"
-	        "  host-stats  -- host-wide load/CPU/memory/disk/network snapshot (ADR-0073)\n"
-	        "  stalls  -- times the daemon's event loop stopped turning, recorded by a\n"
-	        "               separate watchdog, with the kernel function it slept in (#100)\n"
-	        "  events status  -- the box's boot epoch and the generation of every read it\n"
-	        "               announces when it changes (ADR-0339)\n"
-	        "  events verify  -- check now whether anything changed that the box did not\n"
-	        "               announce (ADR-0339)\n"
-	        "  events --follow [--subscribe=PATH ...]  -- those announcements live, one JSON\n"
-	        "               frame per line, until the daemon ends the stream; each\n"
-	        "               --subscribe=PATH (a stats, log or ports read) adds its samples as\n"
-	        "               {\"data\":\"s1\",...} (ADR-0339 phase 2)\n"
-	        "  esp show / esp set [--default=PATTERN] [--timeout=N] / esp rm-entry NAME\n"
-	        "               -- the boot entries on the EFI system partition (ADR-0202)\n"
-	        "  boot console show / boot console set [--console=NAME ...] [--extra=\"...\"]\n"
-	        "               -- console arguments on the boot line, repeatable and ordered\n"
-	        "               (e.g. --console=tty0 --console=ttyS0,115200n8); next boot (#24)\n"
-	        "  factory-reset --confirm=<instance name>  -- return the box to its\n"
-	        "               just-installed state and REBOOT; destroys every container,\n"
-	        "               image, network, registration, package state, the log store and\n"
-	        "               every volume with its data. Cannot be undone\n"
-	        "  kmsg [--tail=N]  -- the kernel ring buffer (/dev/kmsg), dmesg over REST --\n"
-	        "               the only kernel-log window a shell-less installed host has\n"
-	        "  server-health [ls] | drain KIND NAME | undrain KIND NAME  -- health of every\n"
-	        "               registered LDAP/DNS/NTP/syslog server; drain takes one out of\n"
-	        "               service deliberately (issue #81)\n"
-	        "  ping HOST  -- real ICMP echo against an IPv4 address, waits for the result\n"
-	        "               (~2s max) and exits nonzero if unreachable\n"
-	        "  signing-keys [show]  -- the Secure Boot signing key pair `iso build` needs\n"
-	        "  signing-keys set --key=PATH --cert=PATH  -- install it (ADR-0212)\n"
-	        "  signing-keys clear  -- remove it from this host\n"
-	        "  trust-anchors [ls]  -- the CAs registered for this host's HTTPS fetches (ADR-0350)\n"
-	        "  trust-anchors add --file=CA.pem  -- register one CA certificate; takes effect\n"
-	        "               for the next fetch, no reboot\n"
-	        "  trust-anchors rm FINGERPRINT  -- remove one; servers only it certifies stop\n"
-	        "               being reachable over HTTPS from this host\n"
-	        "  release-key [show]  -- the Ed25519 key that signs published artifacts\n"
-	        "  release-key set --key=PATH  -- install it (ADR-0220)\n"
-	        "  release-key clear  -- remove it from this host\n"
-	        "  catalogue-key [show] | set --key=PATH | clear  -- the Ed25519 key that signs\n"
-	        "               a source's recipe index on the host that writes it (ADR-0324)\n"
-	        "  sysctl [show]  -- every persisted (daemon-managed) host-level sysctl (ADR-0160)\n"
-	        "  sysctl get KEY  -- live current value (e.g. net.ipv4.ip_forward), persisted or not\n"
-	        "  sysctl set KEY --value=V [--value=V ...] [--no-persist]  -- live write to\n"
-	        "               /proc/sys; fully open, no allowlist -- host-auth write-gating is the\n"
-	        "               only access control. Repeat --value= for a tuple-shaped key (e.g.\n"
-	        "               net.ipv4.ip_local_port_range); persists by default (reapplied on\n"
-	        "               every boot), --no-persist for a one-shot change\n"
-	        "  sysctl rm KEY  -- stop reapplying at boot; never touches the live value\n"
-	        "  kmod [ls]  -- every currently-loaded kernel module (/proc/modules, ADR-0159)\n"
-	        "  kmod show NAME  -- modinfo: description, params, depends, in-tree/out-of-tree\n"
-	        "  kmod load NAME [--option=KEY=VALUE ...]  -- real modprobe, in the module queue;\n"
-	        "               NAME may be an alias; no --option= falls\n"
-	        "               back to this module's own persisted kmod config default_options\n"
-	        "  kmod unload NAME  -- real modprobe -r (reverse-dependency-aware)\n"
-	        "  kmod config [ls]  -- every module with a persisted default_options/autoload\n"
-	        "  kmod config set NAME [--option=KEY=VALUE ...] [--autoload|--no-autoload]  --\n"
-	        "               read-modify-write, only the fields given are touched\n"
-	        "  kmod config rm NAME  -- clears both fields\n"
-	        "  kmod policy [show]  -- the policy every module load asks (ADR-0348): autoload,\n"
-	        "               blacklist, allowlist\n"
-	        "  kmod policy set [--autoload=off|coldplug|hotplug|both] [--blacklist=NAME,...]\n"
-	        "               [--allowlist=NAME,...]  -- each flag given replaces that field;\n"
-	        "               an empty list clears it. Blacklisting never unloads a module\n"
-	        "  kmod scan [show]  -- the last sweep's report: every modalias and its module\n"
-	        "  kmod scan run  -- sweep the devices present now, and print its report\n"
-	        "  kmod build [--version=VERSION] [--symbol=CONFIG_FOO ...]\n"
-	        "               [--upgrade] [--wait] [--keep-on-failure]  -- an ordinary\n"
-	        "               `pkg hostbuild kernel` under the hood, gaining extra =m module\n"
-	        "               symbols merged into the same curated kernel config; needs a\n"
-	        "               reboot onto the new bzImage (see kernel-build-and-ab-updates.md)\n"
-	        "               to actually take effect. --keep-on-failure (ADR-0175) leaves a\n"
-	        "               failed build container registered/mounted for real debugging\n"
-	        "               instead of tearing it down\n"
-	        "  logs [--source=kernel|cixd|audit|container] [--level=...] [--container=NAME]\n"
-	        "               [--regex=PATTERN] [--tail=N] [--since=UNIXTS]\n"
-	        "               -- the consolidated log (kernel dmesg + cixd's own\n"
-	        "               diagnostics + a per-request audit trail + every container's\n"
-	        "               own stdout/stderr, transparently, ADR-0070/ADR-0126);\n"
-	        "               --container= filters to one container's own lines,\n"
-	        "               --regex= is a POSIX extended regex (case-insensitive)\n"
-	        "               matched against the message text\n"
-	        "  logs config [--max-bytes=N] [--min-level=LEVEL]  -- show or set the log's\n"
-	        "               total size cap and/or its minimum severity floor\n"
-	        "               (emerg/alert/crit/err|error/warning|warn/notice/info/debug,\n"
-	        "               default debug -- log everything)\n"
-	        "  show running-config [--json]  -- everything this host is configured to do,\n"
-	        "               as one ordered document (ADR-0206). Secrets are never in it.\n"
-	        "  config diff --file=PATH [--section=NAME ...]  -- what that document would\n"
-	        "               change if applied, computed by the daemon, changing nothing\n"
-	        "  config apply --file=PATH [--section=NAME ...]  -- apply it. Send only the\n"
-	        "               sections you are changing: the document also carries running\n"
-	        "               state (a container's pid, a volume's creation time), so a\n"
-	        "               whole one sent back can differ for reasons that are not\n"
-	        "               configuration -- and one unappliable section refuses the lot\n";
-
 static void print_usage(FILE *out)
 {
 	fputs(USAGE_TEXT, out);
-}
-
-/* An entry begins on a line indented by exactly two spaces (#438). */
-static int usage_is_entry_start(const char *line)
-{
-	return line[0] == ' ' && line[1] == ' ' && line[2] != ' ' && line[2] != '\n' &&
-	       line[2] != '\0';
-}
-
-/* The length of the line at p, its newline included. */
-static size_t usage_line_len(const char *p)
-{
-	const char *nl = strchr(p, '\n');
-
-	return nl != NULL ? (size_t)(nl - p) + 1 : strlen(p);
-}
-
-/* Does the entry starting at `line` begin with exactly these words? */
-static int usage_entry_matches(const char *line, char **words, int nwords)
-{
-	const char *p = line + 2;
-	int w;
-
-	for (w = 0; w < nwords; w++) {
-		size_t len = strlen(words[w]);
-
-		if (len == 0 || strncmp(p, words[w], len) != 0 || (p[len] != ' ' && p[len] != '\n'))
-			return 0;
-		p += len;
-		while (*p == ' ')
-			p++;
-	}
-	return 1;
 }
 
 /*
@@ -763,7 +116,7 @@ static void print_help_topics(FILE *out)
 static int print_help(FILE *out, int argc, char **argv)
 {
 	const char *p;
-	int printing = 0, found = 0, w;
+	int printing = 0, found = 0, depth, w;
 
 	if (argc == 0) {
 		print_help_topics(out);
@@ -779,11 +132,12 @@ static int print_help(FILE *out, int argc, char **argv)
 	}
 	if (cli_family_is_generated(argv[0]) && opexec_help(out, argv, argc) > 0)
 		return 0;
-	for (p = USAGE_TEXT; *p != '\0';) {
+	depth = usage_help_depth(USAGE_TEXT, argv, argc);
+	for (p = USAGE_TEXT; depth > 0 && *p != '\0';) {
 		size_t len = usage_line_len(p);
 
 		if (usage_is_entry_start(p))
-			printing = usage_entry_matches(p, argv, argc);
+			printing = usage_entry_answers(p, argv, argc, depth);
 		else if (p[0] != ' ')
 			printing = 0; /* the usage line and the "commands:" heading */
 		if (printing) {
@@ -8610,7 +7964,7 @@ static int cmd_events(const struct cix_client *c, int json_mode, int argc, char 
  * answers an already-installed version with 409, so re-assembling a
  * root meant inventing a version number whose code had not changed.
  *
- * `status` reads the same endpoint --deploy already polls; `start`
+ * `status` reads what the assembly is doing; `start`
  * asks for one. Both print image_path, because the next thing an
  * operator does with a fresh root is `cixctl update --image=<that>`.
  */
@@ -8657,9 +8011,8 @@ static void fmt_assembly(const struct json_value *v)
 	 * the same. A daemon older than #481 sends none of these fields, and
 	 * calling that "absent" would assert something about a file this
 	 * response says nothing about -- on a box whose running root came
-	 * from exactly that file. Same shape as --deploy's own "it predates
-	 * the field" below, and the same reason: a locally built cixctl is
-	 * routinely one deploy ahead of the daemon it is talking to (#476).
+	 * from exactly that file. A locally built cixctl is routinely one
+	 * release ahead of the daemon it is talking to (#476).
 	 */
 	if (jpresent == NULL) {
 		printf("image:                not reported -- this daemon predates the field (#481)\n");
@@ -8706,7 +8059,7 @@ static int cmd_assembly(const struct cix_client *c, int json_mode, int argc, cha
 		}
 		/*
 		 * Deliberately does not wait. An assembly takes tens of
-		 * seconds and `--deploy` already owns the wait-and-then-deploy
+		 * seconds, and the host roll owns the wait-and-then-stage
 		 * flow; this is the primitive underneath it, and a client that
 		 * wants to block polls `assembly status` for
 		 * completed_generation to pass what it saw before the call.
@@ -16583,9 +15936,8 @@ static int poll_request(const struct cix_client *c, const char *method, const ch
 }
 
 /* Polls GET /v1/pkg/hostbuild/name until state leaves "fetching"/
- * "building" (--wait's own loop, and --deploy's own prerequisite --
- * it needs the finished artifact_path, not the 202's own in-flight
- * snapshot). Prints nothing itself; *out is the final response,
+ * "building" (--wait's loop: it reports the finished entry, not the
+ * 202's in-flight snapshot). Prints nothing itself; *out is the final response,
  * caller-owned (cix_response_free()'d by the caller). Returns 0 on a
  * real terminal state (installed/failed), -1 if the daemon became
  * unreachable mid-poll. */
@@ -16600,7 +15952,7 @@ static int poll_hostbuild(const struct cix_client *c, const char *name, struct c
 		if (poll_request(c, "GET", path, out) != 0) {
 			fprintf(stderr,
 			        "cixctl: daemon did not answer after %d attempts while waiting for the "
-			        "build -- nothing was deployed\n",
+			        "build\n",
 			        POLL_RETRY_ATTEMPTS);
 			return -1;
 		}
@@ -16616,18 +15968,24 @@ static int cmd_pkg_hostbuild(const struct cix_client *c, int json_mode, int argc
 {
 	const char *name = NULL;
 	const char *version = NULL;
-	int wait = 0, deploy = 0, upgrade = 0, keep_on_failure = 0;
+	int wait = 0, upgrade = 0, keep_on_failure = 0;
 	int i;
 	struct json_writer w;
 	struct cix_response r;
 
+	/*
+	 * No --deploy (#821). It staged the built kernel alone, and since
+	 * ADR-0371 the root carries the running kernel's modules, so the
+	 * daemon refused every new kernel staged that way (409, cix#568).
+	 * A kernel reaches a host by the host roll, which pairs it with a
+	 * root carrying its modules (`schedule run host-roll`, ADR-0327);
+	 * a deploy here was a second update path beside it.
+	 */
 	for (i = 0; i < argc; i++) {
 		if (strncmp(argv[i], "--version=", 10) == 0)
 			version = argv[i] + 10;
 		else if (strcmp(argv[i], "--wait") == 0)
 			wait = 1;
-		else if (strcmp(argv[i], "--deploy") == 0)
-			deploy = 1; /* implies --wait -- a not-yet-finished artifact has no path to deploy */
 		else if (strcmp(argv[i], "--upgrade") == 0)
 			upgrade = 1;
 		else if (strcmp(argv[i], "--keep-on-failure") == 0)
@@ -16647,11 +16005,9 @@ static int cmd_pkg_hostbuild(const struct cix_client *c, int json_mode, int argc
 	if (name == NULL) {
 		fprintf(stderr,
 		        "usage: cixctl pkg hostbuild NAME [--version=VERSION] "
-		        "[--wait] [--deploy] [--upgrade] [--keep-on-failure]\n");
+		        "[--wait] [--upgrade] [--keep-on-failure]\n");
 		return 2;
 	}
-	if (deploy)
-		wait = 1;
 
 	jw_init(&w);
 	jw_obj_open(&w);
@@ -16687,49 +16043,7 @@ static int cmd_pkg_hostbuild(const struct cix_client *c, int json_mode, int argc
 	if (poll_hostbuild(c, name, &r) != 0)
 		return 1;
 
-	/* emit() frees r internally -- can't use it after, so only call it
-	 * on the terminal "we're done, nothing more to read out of r" path
-	 * (an error response, or no --deploy requested). --deploy still
-	 * needs artifact_path out of r afterward, so that path prints
-	 * manually instead and keeps r alive a little longer. */
-	if (r.status < 200 || r.status >= 300 || !deploy)
-		return emit(&r, json_mode, fmt_pkg_line);
-
-	if (json_mode)
-		print_raw_json(r.json);
-	else
-		fmt_pkg_line(r.json);
-
-	{
-		const char *state = json_str_field(r.json, "state");
-		const char *artifact_path = json_str_field(r.json, "artifact_path");
-		char deploy_arg[PATH_MAX + 16];
-		char *deploy_argv[1];
-		int rc;
-
-		if (state == NULL || strcmp(state, "installed") != 0 || artifact_path == NULL) {
-			cix_response_free(&r);
-			fprintf(stderr, "cixctl: hostbuild did not produce an artifact to deploy\n");
-			return 1;
-		}
-		/* Honest, explicit per-name handling -- only what this
-		 * mechanism has real recipes for today gets a real deploy
-		 * path, not a fake-generic dispatcher pretending to support
-		 * every possible hostbuild recipe name. */
-		if (strcmp(name, "kernel") == 0)
-			snprintf(deploy_arg, sizeof(deploy_arg), "--kernel=%s/bzImage", artifact_path);
-		else {
-			/* ADR-0380: cix is not hostbuilt, so it has no rule here;
-			 * the daemon refuses its hostbuild before this. */
-			cix_response_free(&r);
-			fprintf(stderr, "cixctl: --deploy has no rule for hostbuild '%s' yet\n", name);
-			return 1;
-		}
-		cix_response_free(&r);
-		deploy_argv[0] = deploy_arg;
-		rc = cmd_update(c, json_mode, 1, deploy_argv);
-		return rc;
-	}
+	return emit(&r, json_mode, fmt_pkg_line);
 }
 
 /* cixctl kmod build [--version=VERSION]
@@ -18515,7 +17829,7 @@ static int cmd_pkg(const struct cix_client *c, int json_mode, int argc, char **a
 		                "       cixctl pkg install --name=NAME [--image=IMAGE] [--version=VERSION] "
 		                "[--upgrade] [--keep-on-failure]\n"
 		                "       cixctl pkg hostbuild NAME [--version=VERSION] "
-		                "[--wait] [--deploy] [--upgrade] [--keep-on-failure]\n"
+		                "[--wait] [--upgrade] [--keep-on-failure]\n"
 		                "       cixctl pkg resume --name=NAME [--image=IMAGE] [--version=VERSION] "
 		                "[--keep-on-failure]\n"
 		                "       cixctl pkg build log [--name=NAME [--image=IMAGE]]\n"
