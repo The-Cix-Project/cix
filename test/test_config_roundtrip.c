@@ -379,8 +379,9 @@ int main(void)
 	                         "\"write\":false,\"trust_keys\":false,\"catalogue_key\":\"\","
 	                         "\"token\":\"x\"}]}",
 	                         &r) == 0 &&
-	          r.status == 400 && r.body != NULL && strstr(r.body, "\"token\"") != NULL &&
-	          strstr(r.body, "ADR-0419") != NULL,
+	          r.status == 400 && json_as_string(json_object_get(r.json, "error")) != NULL &&
+	          strstr(json_as_string(json_object_get(r.json, "error")), "\"token\"") != NULL &&
+	          strstr(json_as_string(json_object_get(r.json, "error")), "ADR-0419") != NULL,
 	      "a document carrying a token is refused, naming the field");
 	cix_response_free(&r);
 
