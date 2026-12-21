@@ -7504,3 +7504,22 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
 - On 2026-12-21 a root-only roll switched the box in place from 0.3.0-9 to 0.3.0-10, kernel unchanged, all 36 containers taken over on the same pids.
 - Live on 0.3.0-10: a /32 for this client's own address via the box's existing default gateway was added; removing it without force answered 409 naming the client's address, and with force 204.
 - Not verified live: the sibling rule (removing one of two routes to the caller's destination), which would have needed a route to this client by another gateway. The dashboard does not yet list kept routes.
+
+## Part 408: the dashboard lists kept routes (0.3.0-11, ADR-0387, ADR-0419)
+
+**What shipped.** The dashboard's Routes tab shows the routes this host keeps, each with its gateway, its state and a Remove that takes only that route, above the kernel's routing table. A Remove the guard refuses asks to confirm and retries with force.
+
+**How it was verified.**
+- Compile probe `0.3.0-18` (cf7d6040) passed the full suite, all six dashboard tests included.
+- On 2026-12-21 a root-only roll switched the box in place from 0.3.0-10 to 0.3.0-11, kernel unchanged, all 36 containers taken over on the same pids.
+- The Routes tab rendered from the box in the local Chromium after the switch: the kept default route reads `applied` with its Remove, and the kernel table follows it.
+
+## Part 409: networks are a declared config section (0.3.0-12, ADR-0419)
+
+**What shipped.** The configuration document's `networks` section applies by name. A changed subnet, prefix or address is refused naming the field; the allocation window and the attached interfaces converge through the network's own operations, and a removal the delete would refuse is blocked in the plan.
+
+**How it was verified.**
+- Compile probe `0.3.0-19` (b02f3deb) passed the full suite, with `test_config_roundtrip` creating a network with an address and window on one daemon and applying it to another.
+- On 2026-12-21 a root-only roll switched the box in place to 0.3.0-12.
+- The box's whole running configuration, planned against the box itself, reported `networks unchanged` and 37 sections, 0 changed, 0 blocked.
+- Not verified: an interface attach through the applier, since a build container has only virtual interfaces, which the attach refuses.
