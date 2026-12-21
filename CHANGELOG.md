@@ -6,6 +6,13 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A kept route says when the kernel routes it another way, and a route removal never cuts off its caller (#823, ADR-0419)
+
+- **#823: a kept route can be `conflict`.** The kernel answers EEXIST to an add for the same destination and prefix whatever the gateway, so a kept route read `applied` while the kernel used another gateway (the installer's default route, say). cixd now reads the kernel's table for that answer (`route_kept_verdict()`, `include/route_verdict.h`). A kept route routed another way is `conflict` in `GET /v1/system/routes`'s `saved`, with `kernel_gateway` naming the gateway in force. It is logged once and looked at every few seconds, and it goes in as soon as the other route is removed. `cixctl routes` prints the conflict beside the kept route.
+- **Breaking: a `POST /v1/system/routes` that would conflict is a 409**, naming the gateway in force, and keeps nothing. It used to answer 204 and keep a route the host did not use. The same route with the same gateway is still a 204.
+- **Breaking: a route removal that would cut off the request asking for it is a 409** unless the body says `"force": true`. This is the owner's choice of 2026-12-21, recorded in ADR-0419. The decision is the kernel's longest-prefix match for the caller's address (`route_removal_cuts_peer()`), taken in the operation, so cixctl, the dashboard and an MCP call all meet it, and so will the routes applier. A caller on a connected network or on the host is never refused. `cixctl routes rm` takes `--force=true` and `--gateway=`. The dashboard's Remove asks a second time, showing the daemon's message, before it sends `force`.
+- **Gates:** the new `test_route_verdict` (SELFTESTS) covers both decisions over a crafted table. `test_routes` adds a route by another gateway, checks that it is refused with 409, and checks that nothing is kept.
+
 ### Every config section is declared or state, and a secret is named in the schema (ADR-0419 stage 2)
 
 - **`manual` is gone.** The eleven sections that were `manual` are `state`: shown in a diff, counted in the plan's new `state_differs`, never applied, and they **never refuse the rest of the document**. So a whole exported document applies to another host: its declared sections apply and its state is reported. Each state section's schema description says why it is state. `apigen` refuses `manual`.

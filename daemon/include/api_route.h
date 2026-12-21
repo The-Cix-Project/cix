@@ -12,7 +12,10 @@
  */
 
 void handle_route_add(int fd, const char *body, size_t body_len);
-void handle_route_del(int fd, const char *body, size_t body_len);
+/* peer_ip: the address the request came from ("" when none), for the
+ * removal guard (ADR-0419): a removal that would cut that peer off is
+ * refused unless the body says "force": true. */
+void handle_route_del(int fd, const char *body, size_t body_len, const char *peer_ip);
 void handle_route_list(int fd);
 
 #endif /* API_ROUTE_H */

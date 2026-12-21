@@ -224,6 +224,30 @@ int main(void)
 		}
 	}
 
+	/* 4c. #823: the same destination by another gateway is not the
+	 * route the kernel has, though the kernel's add answers EEXIST for
+	 * it. Refused with 409 naming the gateway in force, and kept
+	 * nowhere: the saved list still holds only the first route. */
+	memset(&r, 0, sizeof(r));
+	if (ok && (cix_client_request(&client, "POST", "/v1/system/routes",
+	                              "{\"dest\":\"" TEST_DEST "\",\"prefix\":24,\"gateway\":\"127.0.0.2\"}",
+	                              &r) != 0 ||
+	           r.status != 409 || r.body == NULL || strstr(r.body, TEST_GATEWAY) == NULL ||
+	           strstr(r.body, "#823") == NULL)) {
+		fprintf(stderr, "FAIL: a route by another gateway expected 409 naming %s, got %d: %s\n",
+		        TEST_GATEWAY, r.status, r.body != NULL ? r.body : "(no body)");
+		ok = 0;
+	}
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	if (ok && (cix_client_request(&client, "GET", "/v1/system/routes", NULL, &r) != 0 ||
+	           r.status != 200 || r.body == NULL || strstr(r.body, "127.0.0.2") != NULL)) {
+		fprintf(stderr, "FAIL: a refused conflicting route was kept: %s\n",
+		        r.body != NULL ? r.body : "(no body)");
+		ok = 0;
+	}
+	cix_response_free(&r);
+
 	/* 5. Malformed body (bad dest) must 400, not crash or silently
 	 * install a garbage route. */
 	memset(&r, 0, sizeof(r));

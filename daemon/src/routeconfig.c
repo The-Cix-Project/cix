@@ -2,6 +2,7 @@
 
 #include "logstore.h"
 #include "persist.h"
+#include "route_verdict.h"
 #include "rtnetlink.h"
 
 #include <arpa/inet.h>
@@ -125,12 +126,74 @@ static int route_find(uint32_t dest_be, int prefix, uint32_t gateway_be)
 	return -1;
 }
 
-int routeconfig_add(uint32_t dest_be, int prefix, uint32_t gateway_be, int applied)
+int routeconfig_read_table(struct kernel_route **out, int *out_n)
+{
+	struct kernel_route *table = NULL;
+	int cap = 64, n = 0, fd, tries;
+
+	*out = NULL;
+	*out_n = 0;
+	fd = rtnl_open();
+	if (fd < 0)
+		return -1;
+	/* The dump reports the real count even when it fills fewer, so a
+	 * table that grew between two reads is read again at its size. */
+	for (tries = 0; tries < 4; tries++) {
+		struct kernel_route *grown = realloc(table, (size_t)cap * sizeof(*table));
+
+		if (grown == NULL)
+			break;
+		table = grown;
+		if (rtnl_route_dump_ipv4(fd, table, cap, &n) != 0)
+			break;
+		if (n <= cap) {
+			rtnl_close(fd);
+			*out = table;
+			*out_n = n;
+			return 0;
+		}
+		cap = n + 16;
+	}
+	rtnl_close(fd);
+	free(table);
+	return -1;
+}
+
+int routeconfig_kernel_state(uint32_t dest_be, int prefix, uint32_t gateway_be,
+                             enum route_saved_state *state, uint32_t *kernel_gw_be)
+{
+	struct kernel_route *table;
+	int n;
+	uint32_t kgw = 0;
+	enum route_kept_state v;
+
+	if (routeconfig_read_table(&table, &n) != 0)
+		return -1;
+	v = route_kept_verdict(dest_be, prefix, gateway_be, table, n, &kgw);
+	free(table);
+	switch (v) {
+	case ROUTE_KEPT_APPLIED:
+		*state = ROUTE_SAVED_APPLIED;
+		break;
+	case ROUTE_KEPT_CONFLICT:
+		*state = ROUTE_SAVED_CONFLICT;
+		break;
+	default:
+		*state = ROUTE_SAVED_WAITING;
+		break;
+	}
+	*kernel_gw_be = *state == ROUTE_SAVED_CONFLICT ? kgw : 0;
+	return 0;
+}
+
+int routeconfig_add(uint32_t dest_be, int prefix, uint32_t gateway_be,
+                    enum route_saved_state state, uint32_t kernel_gw_be)
 {
 	int i = route_find(dest_be, prefix, gateway_be);
 
 	if (i >= 0) {
-		g_routes[i].applied = applied;
+		g_routes[i].state = state;
+		g_routes[i].kernel_gw_be = kernel_gw_be;
 		return 0;
 	}
 	if (g_count >= ROUTECONFIG_MAX)
@@ -138,7 +201,8 @@ int routeconfig_add(uint32_t dest_be, int prefix, uint32_t gateway_be, int appli
 	g_routes[g_count].dest_be = dest_be;
 	g_routes[g_count].prefix = prefix;
 	g_routes[g_count].gateway_be = gateway_be;
-	g_routes[g_count].applied = applied;
+	g_routes[g_count].state = state;
+	g_routes[g_count].kernel_gw_be = kernel_gw_be;
 	g_count++;
 	if (save_state() != 0) {
 		g_count--;
@@ -171,50 +235,96 @@ int routeconfig_del(uint32_t dest_be, int prefix, uint32_t gateway_be)
 	return removed;
 }
 
+/* Says once, when a kept route's state changes, what the kernel does
+ * instead or that it took the route. */
+static void route_note(const struct route_saved *r, enum route_saved_state was)
+{
+	char dest[INET_ADDRSTRLEN], gw[INET_ADDRSTRLEN], kgw[INET_ADDRSTRLEN];
+
+	if (r->state == was)
+		return;
+	ip_str(r->dest_be, dest, sizeof(dest));
+	ip_str(r->gateway_be, gw, sizeof(gw));
+	ip_str(r->kernel_gw_be, kgw, sizeof(kgw));
+	if (r->state == ROUTE_SAVED_APPLIED)
+		logstore_write("cixd", "info", "route %s/%d via %s is in the kernel (ADR-0387)", dest,
+		               r->prefix, r->gateway_be != 0 ? gw : "on-link");
+	else if (r->state == ROUTE_SAVED_CONFLICT)
+		logstore_write("cixd", "warn",
+		               "kept route %s/%d via %s is not in force: the kernel routes %s/%d via %s "
+		               "-- delete that route, or this one (#823)",
+		               dest, r->prefix, r->gateway_be != 0 ? gw : "on-link", dest, r->prefix,
+		               r->kernel_gw_be != 0 ? kgw : "on-link");
+}
+
 int routeconfig_apply(int *changed)
 {
-	int i, fd = -1, waiting = 0;
+	struct kernel_route *table = NULL;
+	int i, fd = -1, n = 0, have_table = 0, waiting = 0;
 
 	*changed = 0;
 
 	for (i = 0; i < g_count; i++) {
 		struct route_saved *r = &g_routes[i];
-		char dest[INET_ADDRSTRLEN], gw[INET_ADDRSTRLEN];
-
-		/* Every kept route, every pass: an add the kernel already has
-		 * answers EEXIST, and one it dropped (its interface went down)
-		 * goes back in. */
+		enum route_saved_state was = r->state;
+		uint32_t was_kgw = r->kernel_gw_be;
+		uint32_t kgw = 0;
 		int added;
 
+		/* Every kept route, every pass: one the kernel dropped (its
+		 * interface went down) goes back in. */
 		if (fd < 0 && (fd = rtnl_open()) < 0)
-			return g_count;
+			break;
 		added = rtnl_route_add_ipv4(fd, r->dest_be, r->prefix, r->gateway_be) == 0;
-		if (!added && errno != EEXIST) {
-			if (r->applied) {
+		if (added) {
+			*changed = 1; /* the kernel's table moved: it lacked the route */
+			r->state = ROUTE_SAVED_APPLIED;
+			r->kernel_gw_be = 0;
+		} else if (errno != EEXIST) {
+			if (was != ROUTE_SAVED_WAITING)
 				logstore_write("cixd", "warn",
 				               "a kept route is no longer accepted by the kernel (%s) -- "
 				               "retrying until its gateway is reachable (ADR-0387)",
 				               strerror(errno));
-				*changed = 1;
-			}
-			r->applied = 0;
+			r->state = ROUTE_SAVED_WAITING;
+			r->kernel_gw_be = 0;
 			waiting++;
-			continue; /* the gateway is not reachable yet: try again next pass */
+		} else {
+			/* #823: EEXIST names the destination, never the gateway, so
+			 * the table decides whether this route is the one in force. */
+			if (!have_table) {
+				if (routeconfig_read_table(&table, &n) != 0)
+					break;
+				have_table = 1;
+			}
+			switch (route_kept_verdict(r->dest_be, r->prefix, r->gateway_be, table, n, &kgw)) {
+			case ROUTE_KEPT_APPLIED:
+				r->state = ROUTE_SAVED_APPLIED;
+				r->kernel_gw_be = 0;
+				break;
+			case ROUTE_KEPT_CONFLICT:
+				r->state = ROUTE_SAVED_CONFLICT;
+				r->kernel_gw_be = kgw;
+				waiting++; /* looked at often, so a fix takes effect at once */
+				break;
+			default:
+				/* gone between the add and the read: next pass adds it */
+				r->state = ROUTE_SAVED_WAITING;
+				r->kernel_gw_be = 0;
+				waiting++;
+				break;
+			}
 		}
-		if (added)
-			*changed = 1; /* the kernel's table moved: it lacked the route */
-		if (r->applied)
-			continue;
-		r->applied = 1;
-		*changed = 1;
-		ip_str(r->dest_be, dest, sizeof(dest));
-		ip_str(r->gateway_be, gw, sizeof(gw));
-		logstore_write("cixd", "info", "route %s/%d via %s is in the kernel (ADR-0387)", dest,
-		               r->prefix, r->gateway_be != 0 ? gw : "on-link");
+		if (r->state != was || r->kernel_gw_be != was_kgw)
+			*changed = 1;
+		route_note(r, was);
 	}
 	if (fd >= 0)
 		rtnl_close(fd);
-	return waiting;
+	free(table);
+	/* A pass cut short by a socket or a read failing leaves every route
+	 * it did not reach as it was, and is tried again soon. */
+	return i < g_count ? g_count : waiting;
 }
 
 void routeconfig_write_json(struct json_writer *w)
@@ -238,7 +348,18 @@ void routeconfig_write_json(struct json_writer *w)
 			jw_null(w);
 		}
 		jw_key(w, "state");
-		jw_str(w, g_routes[i].applied ? "applied" : "waiting");
+		jw_str(w, g_routes[i].state == ROUTE_SAVED_APPLIED    ? "applied"
+		         : g_routes[i].state == ROUTE_SAVED_CONFLICT ? "conflict"
+		                                                     : "waiting");
+		if (g_routes[i].state == ROUTE_SAVED_CONFLICT) {
+			jw_key(w, "kernel_gateway");
+			if (g_routes[i].kernel_gw_be != 0) {
+				ip_str(g_routes[i].kernel_gw_be, ip, sizeof(ip));
+				jw_str(w, ip);
+			} else {
+				jw_null(w);
+			}
+		}
 		jw_obj_close(w);
 	}
 	jw_arr_close(w);

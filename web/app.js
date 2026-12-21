@@ -2119,7 +2119,14 @@ async function apiRequestRaw(method, path, rawBody) {
 			promptReauth();
 		if (res.status === 401 && sentToken && sentToken === authToken)
 			setAuth(null, null);
-		throw new Error(message);
+		{
+			/* The status rides with the message, so a caller can tell a
+			 * refusal it can answer (a 409 asking for force) from a failure. */
+			const err = new Error(message);
+
+			err.status = res.status;
+			throw err;
+		}
 	}
 	logLine(method, path, "-> " + res.status, "ok");
 	return text;
@@ -12819,7 +12826,17 @@ async function removeRoute(route) {
 		return;
 
 	try {
-		await apiRequest("DELETE", CIX_API.deleteSystemRoute(), body);
+		try {
+			await apiRequest("DELETE", CIX_API.deleteSystemRoute(), body);
+		} catch (e) {
+			/* ADR-0419: the route carries this browser's own connection.
+			 * The daemon's message says so; removing it anyway is the
+			 * operator's second, explicit answer. */
+			if (e.status !== 409 || !confirm(e.message + "\n\nRemove it anyway?"))
+				throw e;
+			await apiRequest("DELETE", CIX_API.deleteSystemRoute(),
+			    Object.assign({}, body, { force: true }));
+		}
 		clearStatus();
 		await refreshRoutes();
 		renderCurrentView();

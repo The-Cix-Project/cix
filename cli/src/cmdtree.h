@@ -293,6 +293,8 @@ static const char *const n_routes_add_flags[] = {
 static const char *const n_routes_rm_flags[] = {
 	"--default",
 	"--dest=",
+	"--force=",
+	"--gateway=",
 	"--prefix=",
 	NULL
 };

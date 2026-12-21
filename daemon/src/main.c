@@ -31206,7 +31206,7 @@ static void op_postSystemRoute(const struct api_ctx *ctx)
 /* DELETE /v1/system/routes */
 static void op_deleteSystemRoute(const struct api_ctx *ctx)
 {
-	handle_route_del(ctx->fd, ctx->req->body, ctx->req->body_len);
+	handle_route_del(ctx->fd, ctx->req->body, ctx->req->body_len, ctx->peer_ip);
 }
 
 /* GET /v1/system/stats */

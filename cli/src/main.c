@@ -752,8 +752,15 @@ static void fmt_route_list(const struct json_value *v)
 			snprintf(dest_buf, sizeof(dest_buf), "default");
 		else
 			snprintf(dest_buf, sizeof(dest_buf), "%s/%ld", dest != NULL ? dest : "", prefix);
-		printf("%-20s via %-16s %s\n", dest_buf, gateway != NULL ? gateway : "-",
+		printf("%-20s via %-16s %s", dest_buf, gateway != NULL ? gateway : "-",
 		       state != NULL ? state : "-");
+		/* #823: say what the kernel uses instead. */
+		if (state != NULL && strcmp(state, "conflict") == 0) {
+			const char *kgw = json_str_field(s, "kernel_gateway");
+
+			printf(" (the kernel routes it via %s)", kgw != NULL ? kgw : "on-link");
+		}
+		printf("\n");
 	}
 }
 
@@ -1610,7 +1617,9 @@ static int cmd_routes_rm(const struct cix_client *c, int json_mode, int argc, ch
 {
 	const char *dest = NULL;
 	const char *prefix = NULL;
+	const char *gateway = NULL;
 	int is_default = 0;
+	int force = 0;
 	int i;
 	struct json_writer w;
 	struct cix_response r;
@@ -1620,8 +1629,14 @@ static int cmd_routes_rm(const struct cix_client *c, int json_mode, int argc, ch
 			dest = argv[i] + 7;
 		else if (strncmp(argv[i], "--prefix=", 9) == 0)
 			prefix = argv[i] + 9;
+		else if (strncmp(argv[i], "--gateway=", 10) == 0)
+			gateway = argv[i] + 10;
 		else if (strcmp(argv[i], "--default") == 0)
 			is_default = 1;
+		else if (strcmp(argv[i], "--force=true") == 0)
+			force = 1; /* ADR-0419: remove a route carrying this connection */
+		else if (strcmp(argv[i], "--force=false") == 0)
+			force = 0;
 		else {
 			fprintf(stderr, "cixctl: unknown routes rm option '%s'\n", argv[i]);
 			return 2;
@@ -1630,8 +1645,9 @@ static int cmd_routes_rm(const struct cix_client *c, int json_mode, int argc, ch
 
 	if (!is_default && (dest == NULL || prefix == NULL)) {
 		fprintf(stderr,
-		        "usage: cixctl routes rm --dest=A.B.C.D --prefix=N\n"
-		        "       cixctl routes rm --default\n");
+		        "usage: cixctl routes rm --dest=A.B.C.D --prefix=N [--gateway=A.B.C.D] "
+		        "[--force=true]\n"
+		        "       cixctl routes rm --default [--gateway=A.B.C.D] [--force=true]\n");
 		return 2;
 	}
 
@@ -1642,6 +1658,14 @@ static int cmd_routes_rm(const struct cix_client *c, int json_mode, int argc, ch
 		jw_str(&w, dest);
 		jw_key(&w, "prefix");
 		jw_int(&w, atol(prefix));
+	}
+	if (gateway != NULL) {
+		jw_key(&w, "gateway");
+		jw_str(&w, gateway);
+	}
+	if (force) {
+		jw_key(&w, "force");
+		jw_bool(&w, 1);
 	}
 	jw_obj_close(&w);
 	w.buf[w.len] = '\0';
@@ -1675,8 +1699,8 @@ static int cmd_routes(const struct cix_client *c, int json_mode, int argc, char 
 	        "usage: cixctl routes [ls]\n"
 	        "       cixctl routes add --dest=A.B.C.D --prefix=N [--gateway=A.B.C.D]\n"
 	        "       cixctl routes add --default --gateway=A.B.C.D\n"
-	        "       cixctl routes rm --dest=A.B.C.D --prefix=N\n"
-	        "       cixctl routes rm --default\n");
+	        "       cixctl routes rm --dest=A.B.C.D --prefix=N [--gateway=A.B.C.D] [--force=true]\n"
+	        "       cixctl routes rm --default [--gateway=A.B.C.D] [--force=true]\n");
 	return 2;
 }
 

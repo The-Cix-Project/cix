@@ -20,19 +20,47 @@
 
 #define ROUTECONFIG_MAX 64
 
+enum route_saved_state {
+	ROUTE_SAVED_WAITING,  /* not in the kernel yet: its gateway is not reachable */
+	ROUTE_SAVED_APPLIED,  /* in the kernel, this gateway included */
+	ROUTE_SAVED_CONFLICT  /* #823: the kernel routes this destination by another gateway */
+};
+
 struct route_saved {
 	uint32_t dest_be;    /* 0 with prefix 0: the default route */
 	int prefix;
 	uint32_t gateway_be; /* 0: none (an on-link route) */
-	int applied;         /* in memory: the kernel has it, as far as this process knows */
+	/* In memory, as this process last saw the kernel. */
+	enum route_saved_state state;
+	uint32_t kernel_gw_be; /* CONFLICT only: the gateway the kernel uses, 0 on-link */
 };
 
 /* Loads the saved list; a missing file is an empty list. 0 or -1. */
 int routeconfig_init(const char *state_path);
 
-/* Keeps a route (an existing identical one is not added twice).
- * 0, or -1 when the list is full or the file cannot be written. */
-int routeconfig_add(uint32_t dest_be, int prefix, uint32_t gateway_be, int applied);
+/*
+ * The kernel's whole IPv4 table, read until it fits (a truncated table
+ * could hide the longer route a decision turns on). *out is malloc'd,
+ * freed by the caller. 0, or -1 when it cannot be read.
+ */
+struct kernel_route;
+int routeconfig_read_table(struct kernel_route **out, int *out_n);
+
+/*
+ * #823: where the kernel stands on the route (dest, prefix, gateway),
+ * from one read of its table: APPLIED, CONFLICT (with *kernel_gw_be the
+ * gateway it uses instead), or WAITING when it has no such destination.
+ * route_kept_verdict() decides; an add's EEXIST alone never does. -1
+ * when the table cannot be read.
+ */
+int routeconfig_kernel_state(uint32_t dest_be, int prefix, uint32_t gateway_be,
+                             enum route_saved_state *state, uint32_t *kernel_gw_be);
+
+/* Keeps a route in `state` (an existing identical one is not added
+ * twice, only given the new state). 0, or -1 when the list is full or
+ * the file cannot be written. */
+int routeconfig_add(uint32_t dest_be, int prefix, uint32_t gateway_be,
+                    enum route_saved_state state, uint32_t kernel_gw_be);
 
 /* Forgets a route; gateway 0 matches any gateway, as the kernel's
  * delete does. 1 when one was kept, 0 when none was. */
@@ -40,13 +68,17 @@ int routeconfig_del(uint32_t dest_be, int prefix, uint32_t gateway_be);
 
 /*
  * Puts every kept route the kernel does not have back, and says once in
- * the log for each one that goes in after waiting. Cheap when nothing
- * waits. Returns how many are still waiting; *changed is set when any
- * route went in or dropped out, so the caller announces the read.
+ * the log for each one whose state changes: in force, waiting for its
+ * gateway, or in conflict (#823: the kernel routes its destination by
+ * another gateway, which an add's EEXIST alone cannot tell). Returns how
+ * many are not in force (waiting or in conflict), so the caller looks
+ * again soon; *changed is set when any route's state or the kernel's
+ * table moved, so the caller announces the read.
  */
 int routeconfig_apply(int *changed);
 
-/* "saved": [{"dest","prefix","gateway","state":"applied"|"waiting"}] */
+/* "saved": [{"dest","prefix","gateway","state":"applied"|"waiting"|"conflict",
+ * "kernel_gateway" (conflict only)}] */
 void routeconfig_write_json(struct json_writer *w);
 
 #endif

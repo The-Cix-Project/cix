@@ -2381,8 +2381,11 @@ paths:
         keeps it (ADR-0387): it is put back at every start, and retried
         every few seconds while its gateway is unreachable (a gateway
         that is a container's address is reachable only once that
-        container runs). A route the kernel already has is kept too and
-        answers 204. Scoped to exactly what that primitive supports --
+        container runs). A route the kernel already has, gateway
+        included, is kept too and answers 204. The same destination and
+        prefix by another gateway is a 409 naming the gateway in force,
+        and is kept nowhere (#823): the kernel answers EEXIST for it
+        whatever the gateway, so the table decides. Scoped to exactly what that primitive supports --
         no interface/RTA_OIF binding, no route-replace semantics beyond
         plain NLM_F_CREATE.
       operationId: postSystemRoute
@@ -2399,6 +2402,14 @@ paths:
       responses:
         "204":
           description: Route added (or already present) and kept
+        "409":
+          description: >
+            The kernel already routes this destination and prefix by
+            another gateway (#823); the message names it. Nothing is kept.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: >
             Invalid JSON body, prefix out of [0, 32], dest missing/invalid
@@ -2425,7 +2436,13 @@ paths:
         forgotten too (ADR-0387); with no gateway in the body, a kept
         route is matched whatever its gateway, as the kernel's own
         delete matches it. A kept route waiting for its gateway is not
-        in the kernel, and deleting it is still a 204.
+        in the kernel, and deleting it is still a 204. A removal that
+        would remove the route carrying the request's own connection --
+        the route the kernel's longest-prefix match picks for the
+        caller's address -- is a 409 unless the body says
+        `"force": true` (ADR-0419, the owner's choice of 2026-12-21). A
+        caller on a connected network or on the host itself is never
+        refused.
       operationId: deleteSystemRoute
       x-cix-invalidates: [getSystemRoutes]
       x-cix-permission: networks:write
@@ -2436,10 +2453,19 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/RouteMutationRequest"
+              $ref: "#/components/schemas/RouteDeleteRequest"
       responses:
         "204":
           description: Route removed
+        "409":
+          description: >
+            The route carries the connection asking to remove it, and
+            the body did not say `"force": true` (ADR-0419). Nothing is
+            removed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Invalid JSON body, prefix out of [0, 32], dest missing/invalid when prefix > 0, or gateway invalid
           content:
@@ -25787,11 +25813,21 @@ components:
           description: Null for an on-link route.
         state:
           type: string
-          enum: [applied, waiting]
+          enum: [applied, waiting, conflict]
           description: >
-            applied: the kernel has it. waiting: the kernel refuses it for
-            now, almost always because its gateway is not reachable yet,
-            and it is tried again every few seconds.
+            applied: the kernel has it, this gateway included. waiting:
+            the kernel refuses it for now, almost always because its
+            gateway is not reachable yet, and it is tried again every few
+            seconds. conflict: the kernel routes this destination and
+            prefix by another gateway, `kernel_gateway` (#823); it is
+            logged once, looked at every few seconds, and goes in as soon
+            as that route is removed.
+        kernel_gateway:
+          type: string
+          nullable: true
+          description: >
+            Present only in conflict: the gateway the kernel uses
+            instead, null when that route is on-link.
 
     RouteMutationRequest:
       type: object
@@ -25821,6 +25857,20 @@ components:
           format: ipv4
           title: Gateway
           description: The next hop's IPv4 address. Omitted means a direct, on-link route.
+
+    RouteDeleteRequest:
+      allOf:
+        - $ref: "#/components/schemas/RouteMutationRequest"
+        - type: object
+          properties:
+            force:
+              type: boolean
+              default: false
+              title: Force
+              description: >
+                Remove the route even when it carries the connection
+                asking to remove it (ADR-0419). Without it, such a
+                removal is a 409.
 
     PkiCaCreateRequest:
       type: object

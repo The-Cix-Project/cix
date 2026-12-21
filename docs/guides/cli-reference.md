@@ -221,7 +221,7 @@ Runbooks: [`kernel-build-and-ab-updates.md`](kernel-build-and-ab-updates.md) and
 | `logs config [--max-bytes=N] [--min-level=LEVEL]` | Show or set the log's size cap and minimum severity (`emerg`/`alert`/`crit`/`err`\|`error`/`warning`\|`warn`/`notice`/`info`/`debug`, default `debug`) |
 | `routes [ls]` | The kernel IPv4 routing table (ADR-0066) |
 | `routes add --dest=A.B.C.D --prefix=N [--gateway=A.B.C.D]` / `routes add --default --gateway=A.B.C.D` | Add a route |
-| `routes rm --dest=A.B.C.D --prefix=N` / `routes rm --default` | Remove one |
+| `routes rm --dest=A.B.C.D --prefix=N` / `routes rm --default`, with `--gateway=` and `--force=true` | Remove one. A route carrying this connection is refused unless `--force=true` (ADR-0419) |
 | `ping HOST` | ICMP echo to an IPv4 address (ADR-0075); waits about 2 s and exits nonzero if unreachable |
 | `server-health [ls]` | Health of every registered LDAP/DNS/NTP/syslog server (#81): state, whether it is in service, how it was probed (`tcp:PORT` is a service check; `process` only means the container runs), and the last error |
 | `server-health drain KIND CONTAINER` / `server-health undrain KIND CONTAINER` | Take one out of or back into service. `KIND` is `ldap`, `dns`, `ntp` or `syslog`. Persists across a daemon restart. A drained or unhealthy server is left out of the client configuration Cix generates |

@@ -4,6 +4,7 @@
 #include "http.h"
 #include "json.h"
 #include "network.h"
+#include "route_verdict.h"
 #include "routeconfig.h"
 #include "rtnetlink.h"
 
@@ -12,6 +13,7 @@
 #include <netinet/in.h>
 #include <linux/rtnetlink.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /*
@@ -148,26 +150,61 @@ void handle_route_add(int fd, const char *body, size_t body_len)
 	 * ADR-0387: an added route is kept, and put back at every start. A
 	 * route the kernel already has is the operator asking for what is
 	 * there, so it is kept too and answered 204 -- it used to be a 400
-	 * that read like a failure (gibsson-1's console, 2026-11-21). Any
-	 * other refusal is the kernel's verdict now, keeps nothing, and
-	 * names the cause.
+	 * that read like a failure (a site console, 2026-11-21). Any other
+	 * refusal is the kernel's verdict now, keeps nothing, and names the
+	 * cause.
+	 *
+	 * #823: EEXIST names the destination and prefix, never the gateway,
+	 * so it is not evidence of this route. The table decides: the same
+	 * gateway is the route already there; another gateway is a conflict,
+	 * refused and kept nowhere, naming the route in force, since keeping
+	 * it would report a route the host does not use.
 	 */
-	if (rtnl_route_add_ipv4(rtfd, dest_be, prefix_len, gateway_be) != 0 && errno != EEXIST) {
-		char msg[160];
-		int err = errno;
+	{
+		enum route_saved_state state = ROUTE_SAVED_APPLIED;
+		uint32_t kgw = 0;
 
-		rtnl_close(rtfd);
-		snprintf(msg, sizeof(msg), "the kernel refused the route: %s%s", strerror(err),
-		         err == ENETUNREACH ? " -- no network this host is on contains the gateway" : "");
-		respond_error(fd, 400, "Bad Request", msg);
-		return;
-	}
-	rtnl_close(rtfd);
-	if (routeconfig_add(dest_be, prefix_len, gateway_be, 1) != 0) {
-		respond_error(fd, 500, "Internal Server Error",
-		              "the route is in the kernel, but could not be saved, so it will not "
-		              "survive a reboot");
-		return;
+		if (rtnl_route_add_ipv4(rtfd, dest_be, prefix_len, gateway_be) != 0) {
+			char msg[200];
+			int err = errno;
+
+			rtnl_close(rtfd);
+			if (err != EEXIST) {
+				snprintf(msg, sizeof(msg), "the kernel refused the route: %s%s", strerror(err),
+				         err == ENETUNREACH
+				             ? " -- no network this host is on contains the gateway"
+				             : "");
+				respond_error(fd, 400, "Bad Request", msg);
+				return;
+			}
+			if (routeconfig_kernel_state(dest_be, prefix_len, gateway_be, &state, &kgw) != 0) {
+				respond_error(fd, 500, "Internal Server Error",
+				              "could not read the kernel routing table");
+				return;
+			}
+			if (state == ROUTE_SAVED_CONFLICT) {
+				char via[INET_ADDRSTRLEN];
+				struct in_addr a;
+
+				a.s_addr = kgw;
+				if (kgw == 0 || inet_ntop(AF_INET, &a, via, sizeof(via)) == NULL)
+					snprintf(via, sizeof(via), "on-link");
+				snprintf(msg, sizeof(msg),
+				         "the kernel already routes this destination via %s -- delete that "
+				         "route first (#823)",
+				         via);
+				respond_error(fd, 409, "Conflict", msg);
+				return;
+			}
+		} else {
+			rtnl_close(rtfd);
+		}
+		if (routeconfig_add(dest_be, prefix_len, gateway_be, state, 0) != 0) {
+			respond_error(fd, 500, "Internal Server Error",
+			              "the route is in the kernel, but could not be saved, so it will not "
+			              "survive a reboot");
+			return;
+		}
 	}
 
 	http_set_blocking(fd);
@@ -178,7 +215,7 @@ void handle_route_add(int fd, const char *body, size_t body_len)
  * above, via the new rtnl_route_del_ipv4(). Same body shape and same
  * default-route convention (prefix 0 or omitted means the default
  * route) identifies which route to remove. */
-void handle_route_del(int fd, const char *body, size_t body_len)
+void handle_route_del(int fd, const char *body, size_t body_len, const char *peer_ip)
 {
 	struct json_value *root = NULL;
 	const char *dest_str = NULL;
@@ -189,6 +226,8 @@ void handle_route_del(int fd, const char *body, size_t body_len)
 	struct in_addr gateway_addr;
 	uint32_t dest_be = 0;
 	uint32_t gateway_be = 0;
+	struct in_addr peer_addr;
+	int force = 0;
 	int rtfd;
 
 	if (body != NULL && body_len > 0) {
@@ -202,6 +241,11 @@ void handle_route_del(int fd, const char *body, size_t body_len)
 		jprefix = json_object_get(root, "prefix");
 		if (jprefix != NULL)
 			prefix_len = (int)json_as_number(jprefix);
+		{
+			const struct json_value *jforce = json_object_get(root, "force");
+
+			force = jforce != NULL && jforce->type == JSON_BOOL && jforce->u.boolean;
+		}
 	}
 
 	if (prefix_len < 0 || prefix_len > 32) {
@@ -236,6 +280,41 @@ void handle_route_del(int fd, const char *body, size_t body_len)
 	}
 	if (root != NULL)
 		json_free(root);
+
+	/*
+	 * ADR-0419 (the owner's choice, 2026-12-21): a removal that would
+	 * cut off the request asking for it is refused unless the body says
+	 * "force": true. The route a peer is reached through is the one the
+	 * kernel would pick for it, so the decision is the kernel's
+	 * longest-prefix match over its whole table (route_removal_cuts_peer())
+	 * -- a peer on a connected network or on the host itself is never
+	 * refused. It is asked here, in the operation, so the endpoint and a
+	 * config apply (which runs this operation, ADR-0419) both get it. A
+	 * caller with no IPv4 peer (the daemon itself) is not guarded.
+	 */
+	if (!force && peer_ip != NULL && inet_pton(AF_INET, peer_ip, &peer_addr) == 1) {
+		struct kernel_route *table;
+		int n, cuts;
+
+		if (routeconfig_read_table(&table, &n) != 0) {
+			respond_error(fd, 500, "Internal Server Error",
+			              "could not read the kernel routing table");
+			return;
+		}
+		cuts = route_removal_cuts_peer(dest_be, prefix_len, gateway_be, peer_addr.s_addr, table,
+		                               n);
+		free(table);
+		if (cuts) {
+			char msg[200];
+
+			snprintf(msg, sizeof(msg),
+			         "this route carries the connection asking to remove it (from %s) -- "
+			         "send \"force\": true to remove it anyway (ADR-0419)",
+			         peer_ip);
+			respond_error(fd, 409, "Conflict", msg);
+			return;
+		}
+	}
 
 	rtfd = rtnl_open();
 	if (rtfd < 0) {
