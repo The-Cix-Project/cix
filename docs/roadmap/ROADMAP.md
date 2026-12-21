@@ -7492,7 +7492,7 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
 
 **How it was verified.**
 - Compile probe `0.3.0-13` (f882e8a2) passed the full suite, `test_config_roundtrip` applying a whole exported document from one daemon to another.
-- On 2026-12-21 a root-only roll switched the box in place from 0.3.0-8 to 0.3.0-9, kernel unchanged; the new cixd took over 36 containers, and vpn-1 and vpn-2 kept their pids.
+- On 2026-12-21 a root-only roll switched the box in place from 0.3.0-8 to 0.3.0-9, kernel unchanged; the new cixd took over all 36 containers, each on the same pid.
 
 ## Part 407: kept routes are a declared config section, and a route removal never cuts off its caller (0.3.0-10, ADR-0419)
 
@@ -7501,6 +7501,6 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
 **How it was verified.**
 - Measured on the box before the correction: two adds of a documentation-range destination by two gateways both answered 204, and the kernel's table held both routes.
 - Compile probe `0.3.0-17` (b3ec423b) passed the full suite: `test_route_verdict`, `test_routes` (two gateways, then one removed by gateway with force), `test_config_roundtrip` and `test_clitree`.
-- On 2026-12-21 a root-only roll switched the box in place from 0.3.0-9 to 0.3.0-10, kernel unchanged, 36 containers taken over, vpn-1 and vpn-2 on the same pids.
+- On 2026-12-21 a root-only roll switched the box in place from 0.3.0-9 to 0.3.0-10, kernel unchanged, all 36 containers taken over on the same pids.
 - Live on 0.3.0-10: a /32 for this client's own address via the box's existing default gateway was added; removing it without force answered 409 naming the client's address, and with force 204.
 - Not verified live: the sibling rule (removing one of two routes to the caller's destination), which would have needed a route to this client by another gateway. The dashboard does not yet list kept routes.
