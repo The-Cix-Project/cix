@@ -28,15 +28,15 @@ The kernel Cix boots is not part of this build — see [`kernel-build-and-ab-upd
 
 ## Rebuilding Cix on a running host
 
-The rebuild is a [hostbuild](writing-recipes.md#the-hostbuild-variant) of the `cix` recipe ([ADR-0056](../adr/0056-hostbuild-artifact-mechanism.md), [ADR-0057](../adr/0057-self-hosted-toolchain-and-control-plane-rebuild.md)). Cix's own code, including `cix-boot.efi`, is compiled with TCC ([ADR-0001](../adr/0001-tcc-exclusive-toolchain.md), [ADR-0362](../adr/0362-cix-boot-is-built-by-a-tcc-win64-cross-compiler.md), [ADR-0363](../adr/0363-the-win64-cross-target-is-part-of-the-tcc-package.md)). The EFI image uses TCC's `x86_64-win32` cross-target for its Microsoft x64 calling convention and PE/COFF output.
+The `cix` recipe is an ordinary package recipe. Its outputs `cixd` and `cixctl` are rolling entries of the `cix-root` image, so publishing a new `cix` recipe builds it once, moves `cix-root`, and deploys it ([ADR-0380](../adr/0380-cix-is-followed-in-cix-root-and-a-release-is-a-publish.md)). There is no `cix` hostbuild: `pkg hostbuild cix` is refused. Cix's own code, including `cix-boot.efi`, is compiled with TCC ([ADR-0001](../adr/0001-tcc-exclusive-toolchain.md), [ADR-0362](../adr/0362-cix-boot-is-built-by-a-tcc-win64-cross-compiler.md), [ADR-0363](../adr/0363-the-win64-cross-target-is-part-of-the-tcc-package.md)). The EFI image uses TCC's `x86_64-win32` cross-target for its Microsoft x64 calling convention and PE/COFF output.
 
 ### 1. Nothing to prepare for the build itself
 
-A hostbuild composes its build container from the recipe's own declared build tools ([ADR-0304](../adr/0304-a-hostbuild-composes-its-build-environment-like-every-other-build.md)), so there is no build image to create. The `cix` recipe declares what it uses — TCC, make, the headers, the libraries `cixd` links (`-lssl -lcrypto -larchive -lcurl`), quickjs for the dashboard syntax gate, gcc for the two tests that use it as a linter and as a deliberate foreign producer, and the rest — and every declared tool must be installed in some image on the host, or the build fails naming it.
+A build composes its build container from the recipe's own declared build tools ([ADR-0199](../adr/0199-recipes-declare-their-build-tools.md)), so there is no build image to create. The `cix` recipe declares what it uses — TCC, make, the headers, the libraries `cixd` links (`-lssl -lcrypto -larchive -lcurl`), quickjs for the dashboard syntax gate, gcc for the two tests that use it as a linter and as a deliberate foreign producer, and the rest — and every declared tool must be installed in some image on the host, or the build fails naming it.
 
 One image decides what the assembled root contains: `cix-root`. It is an ordinary image made from its recipe, and its current version **is** the control-plane root ([ADR-0371](../adr/0371-the-control-plane-root-is-one-image.md)).
 
-#### `cix-root` (REQUIRED since ADR-0371 phase 3a)
+#### `cix-root` (required)
 
 Every program, library and file the root carries comes from this image's packages: `cixd` and `cixctl` (outputs of the `cix` recipe), `kernel-modules` (an output of the `kernel` recipe), the host tools `include/controlplane_programs.h` lists (`squashfs-tools`, `cbs`, `util-linux`, `e2fsprogs`, `btrfs-progs`, `dosfstools`, `kmod`), `wireless-regdb`, `ca-certificates`, and their libraries. `mkbootroot` adds only what ADR-0333 says is not image content -- the mount points, an empty `/etc/resolv.conf` and `/etc/os-release` -- then checks the tree and seals it. Firmware belongs here because the kernel answers `request_firmware()` out of the root it booted, before any container exists.
 
@@ -44,25 +44,23 @@ Every program, library and file the root carries comes from this image's package
 cixctl image materialize cix-root
 ```
 
-`materialize` creates the image, declares its manifest from its recipe, `recipes/image/cix-root@<version>.json` in cix-recipes, and installs every package in it. `cixd`, `cixctl` and `kernel-modules` are pinned in it, because each must be the build the host is deploying: when a `cix` hostbuild finishes, the daemon installs that build's `cixd` and `cixctl` into `cix-root` before it assembles, and the `kernel` hostbuild's `kernel-modules` the same way, moving the pins with the install (ADR-0320). An assembly never starts while `cix-root` holds anything else, or while a package job is in flight for it; `GET /system/assembly` says what it is waiting for (`waiting_for`) or why it will not start (`refused`). The other entries roll like any image's, and their dependencies with them ([ADR-0378](../adr/0378-a-rolling-images-dependencies-roll-with-it.md)).
+`materialize` creates the image, declares its manifest from its recipe, `recipes/image/cix-root@<version>.json` in cix-recipes, and installs every package in it. `cixd` and `cixctl` are rolling entries, so a published release moves them by itself. `kernel-modules` must match the kernel the host runs or is about to boot: when a `kernel` hostbuild finishes, the daemon installs its `kernel-modules` into `cix-root` before it assembles, moving the pin with the install (ADR-0320). An assembly never starts while `cix-root` holds anything else, or while a package job is in flight for it; `GET /system/assembly` says what it is waiting for (`waiting_for`) or why it will not start (`refused`). The other entries roll like any image's, and their dependencies with them ([ADR-0378](../adr/0378-a-rolling-images-dependencies-roll-with-it.md)).
 
-`cix-root` is `ROOT_IMAGE` in `daemon/src/main.c`; `spawn_cix_bootroot_assembly()` hands its current version's rootfs to `mkbootroot`, which seals it with that tree's own `mksquashfs`.
-
-**Before phase 3a the root was assembled from three images** -- `cix-hosttools` for programs and libraries, `cix-firmware`, `cix-kmod` -- plus the two hostbuilds' outputs, unpacked at each assembly. And before `cix-hosttools` was required, `mkbootroot` copied programs and a hand-listed set of libraries from the host running the assembly, which on a Cix host is the running root, so each assembly carried the previous one's copy forward. Measured on 2026-10-09 and 2026-10-10: the root's `e2fsck`/`mkfs.ext4`/`resize2fs`/`sfdisk` were Debian's, and six libraries existed twice with the foreign copy first in glibc's search order, so `cixd` linked a foreign OpenSSL and a foreign libcurl (cix#589, cix#350). A root that is one image's tree has one place its content can come from.
+The assembly runs `usr/libexec/cix/mkbootroot` from the `cix-root` tree it seals (the `cixd` output ships it), so each release seals itself; it seals the tree with that tree's own `mksquashfs`. Older roots were assembled from several images and from the build host's own files; why that stopped is in [ADR-0371](../adr/0371-the-control-plane-root-is-one-image.md).
 
 The root carries no `tar`, `gzip`, `xz` or `bzip2` ([ADR-0329](../adr/0329-shell-recipes-and-tar-gz-artifacts-do-not-exist.md)), and the assembly refuses to seal a root whose binaries need a library it does not contain.
 
 ### 2. Point the `cix` recipe at a tagged source snapshot
 
-The `cix` recipe lives in the [cix-recipes](https://git.home.arpa/itdlabs/cix-recipes) repository, one flat file per version: `recipes/package/cix@<tag>[-<release>].cbs` ([ADR-0308](../adr/0308-recipes-are-their-own-repository-flat.md)). Its source is this repository's own archive-download endpoint, pinned to a tag, never a floating branch:
+The `cix` recipe lives in the [cix-recipes](https://github.com/The-Cix-Project/cix-recipes) repository, one flat file per release: `recipes/package/cix@<version>-<release>.cbs`, for example `cix@0.3.0-8.cbs` ([ADR-0308](../adr/0308-recipes-are-their-own-repository-flat.md), [ADR-0423](../adr/0423-the-version-is-0-3-x-the-release-restarts-and-cix-is-beta.md)). Its source is the public archive of that release's tag, never a branch, so anyone can rebuild it:
 
 ```
-url "https://osakka:{{REPO_TOKEN}}@git.home.arpa/api/v1/repos/itdlabs/cix/archive/<tag>.tar.gz"
+url "https://github.com/The-Cix-Project/cix/archive/<version>-<release>.tar.gz"
 ```
 
-`{{REPO_TOKEN}}` is replaced at fetch time, host-side, with the token of the source that owns the recipe, set by `cixctl pkg source set NAME --token=…` (ADR-0324) ([writing-recipes.md](writing-recipes.md#required-metadata-fields), issue #60), so no credential is ever written into a recipe or reaches the build container. The repository is private, so an unauthenticated fetch gets Gitea's `404`, not a `401`.
+The order is: a compile probe passes, the tag is pushed, then the recipe names the tag's archive. The compile probe is the release recipe itself with only the package, output and release names changed to `probe-cix-compile` and the source pointed at the commit, so the release's own build, install and check phases run before it is published.
 
-To make a newer self-build available: tag this repository, then publish a new `cix` recipe for that tag with `cixctl pkg recipe commit --name=cix --file=cix@<tag>.cbs`, which commits it to cix-recipes first and only then publishes it (ADR-0323). A new tag's archive has a new `sha256`; learn it from the box rather than downloading it elsewhere, with a throwaway `probe-*` recipe that declares a deliberately wrong hash. The fetch then fails and the daemon logs the real one as `computed=<64 hex>` (`probe-cix-tarball` in cix-recipes is the template).
+Publish the recipe with `cixctl pkg recipe commit --name=cix --file=cix@<version>-<release>.cbs`, which commits it to cix-recipes first and only then publishes it (ADR-0323). A new tag's archive has a new `sha256`; learn it from the box rather than downloading it elsewhere, with a throwaway `probe-*` recipe that declares a deliberately wrong hash. The fetch fails, and `cixctl pkg ls` shows the real hash in that row's error (`… bytes hash to <64 hex>, recipe declares …`). `probe-cix-tarball` in cix-recipes is the template.
 
 ### 3. Watch it deploy
 
@@ -90,13 +88,11 @@ Read the `image_*` fields rather than the generation counters. The counters live
 
 ### 4. Build a fresh installer ISO, server-side
 
-The same round also produces `cix-install` and `mkinstalleriso` — enough to assemble a new installer ISO (see [`installing.md`](installing.md) for what the ISO contains and how to boot it) via `POST /system/iso` ([ADR-0064](../adr/0064-rest-driven-iso-assembly.md)). The ISO tools themselves — GRUB, `sbsign`, `xorriso`, `mtools`, `shim`, `mokutil`, `mkfs.fat` — come from the `iso-builder` image, whose current version's rootfs `POST /system/iso` hands `mkinstalleriso` ([ADR-0358](../adr/0358-the-installer-iso-is-built-from-the-iso-builder-image.md)). On a host without one, materialize it from its recipe in cix-recipes, which creates the image and installs every package the recipe names:
+A host assembles a new installer ISO itself via `POST /system/iso` ([ADR-0064](../adr/0064-rest-driven-iso-assembly.md); see [`installing.md`](installing.md) for what the ISO contains and how to boot it). Everything the ISO build runs comes from the `iso-builder` image, whose current version's rootfs `POST /system/iso` hands `mkinstalleriso` ([ADR-0358](../adr/0358-the-installer-iso-is-built-from-the-iso-builder-image.md)): GRUB, `sbsign`, `xorriso`, `mtools`, `shim`, `mokutil` and `mkfs.fat`, and Cix's own `mkinstalleriso`, `cix-install`, `cix-recover` and `cix-boot.efi`, which are the `cix-installer-tools` output of the `cix` recipe, under `usr/libexec/cix/`. The build also needs the `kernel` hostbuild's `bzImage` and the assembled root. It is refused (409) unless `iso-builder`'s `cix-installer-tools` is the same release as the assembled root ([ADR-0380](../adr/0380-cix-is-followed-in-cix-root-and-a-release-is-a-publish.md)); after a release, wait for both to settle. On a host without the image, materialize it from its recipe in cix-recipes, which creates the image and installs every package the recipe names:
 
 ```
 cixctl image materialize iso-builder
 ```
-
-There is no `isotools` hostbuild any more. It used to copy those packages' files into an artifact of its own, which cbs no longer lets a recipe do.
 
 ISO assembly signs the EFI binaries with the host's Secure Boot key pair, stored under the daemon's state directory (`<state-dir>/keys/cix-signing.{key,crt,cer}`) and installed over REST ([ADR-0212](../adr/0212-signing-keys-over-rest.md)):
 

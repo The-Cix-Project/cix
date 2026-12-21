@@ -36,14 +36,14 @@ Issues a cert named after the container and writes `tls.crt` (mode `0644`) and `
 
 ### LDAP over TLS
 
-`ldap-1`/`ldap-2` run glauth. Turning on TLS is two independent steps, and they are independent on purpose — the servers can serve TLS long before any client is told to use it, so nothing is cut over blind.
+The directory servers run glauth (`ldap-1`/`ldap-2` below). Turning on TLS is two independent steps, and they are independent on purpose — the servers can serve TLS long before any client is told to use it, so nothing is cut over blind.
 
-**1. The servers serve it.** The `ldap-1`/`ldap-2` deployments set `pki_issue: true` and enable glauth's `[ldaps]` listener on 636 against the delivered `/etc/cix-tls/tls.{crt,key}`. The certificate is staged before the container starts, so glauth never starts without an identity. The current deployments (1.6.0) also set `[ldap] enabled = false`, so there is no plaintext listener on 3893; step 4 says what has to be true before you do that.
+**1. The servers serve it.** Their deployments set `pki_issue: true` and enable glauth's `[ldaps]` listener on 636 against the delivered `/etc/cix-tls/tls.{crt,key}`. The certificate is staged before the container starts, so glauth never starts without an identity. Turning off the plaintext listener on 3893 (`[ldap] enabled = false`) comes last; step 4 says what has to be true before you do that.
 
 Prove it before going further, from any container that has the CA bundle:
 
 ```sh
-openssl s_client -connect 192.168.150.103:636 \
+openssl s_client -connect 192.0.2.103:636 \
     -CAfile /etc/ssl/certs/cix-ca-bundle.pem </dev/null
 ```
 
@@ -74,9 +74,9 @@ Two guards worth knowing:
 
 A failed handshake is a connect-class failure, so the next configured server is tried and, if none answers, local authentication applies. The OpenSSL error text goes to the log store (`GET /system/logs`, source `ldap`), because an unexplained fallback looks exactly like a wrong password.
 
-**4. Then, and only then, the plaintext listener comes down.** With every client population on LDAPS — the containers via `effective_client_uri`, the daemon via `ldap_tls` — `ldap-1`/`ldap-2` at 1.6.0 set `[ldap] enabled = false` and keep only `[ldaps]` on 636. Verified on 192.168.15.95, 2026-09-12: an `ldapsearch` bind over `ldaps://…:636` succeeds against both servers, the same bind over `ldap://…:3893` is refused by both, and `id claude` inside `jump` still resolves through nslcd. Order matters in one direction only: turning 3893 off before the clients move breaks authentication, while leaving it on after they move only leaves an unused door open.
+**4. Then, and only then, the plaintext listener comes down.** With every client population on LDAPS — the containers via `effective_client_uri`, the daemon via `ldap_tls` — the deployments set `[ldap] enabled = false` and keep only `[ldaps]` on 636. Check it on each server by its own address: an `ldapsearch` bind over `ldaps://…:636` succeeds, the same bind over `ldap://…:3893` is refused, a wrong password over 636 gets 49, and `id <user>` inside an `ldap_client` container still resolves through nslcd. Order matters in one direction only: turning 3893 off before the clients move breaks authentication, while leaving it on after they move only leaves an unused door open.
 
-Applying a new deployment version means recreating the container. Do one server at a time, so the other keeps serving. The recreated server comes back with the record set already rendered into its config ([#418](https://git.home.arpa/itdlabs/cix/issues/418)).
+Applying a new deployment version re-applies it in place and restarts the container through the rolling restart ([ADR-0392](../adr/0392-a-deployment-is-re-applied-in-place-and-keeps-its-secrets.md)); give the two servers a common `roll_group` so they never restart together. The restarted server comes back with the record set already rendered into its config (#418).
 
 ### An identity that must outlive the container: `--pki-cert`
 
@@ -145,7 +145,7 @@ cixctl trust-anchors ls                            # fingerprint, kind, expiry, 
 cixctl trust-anchors rm <fingerprint>
 ```
 
-or **Host › Configuration › Trust Anchors** on the dashboard. Register the CA's root and, unless the server sends its intermediate itself, the intermediate as well, one certificate per `add`. A server that sends only its own certificate cannot be verified from the root alone: measured against `git.home.arpa` on 2026-10-23, the root alone failed with curl exit 60 and the intermediate made it verify. It takes effect for the next fetch, with no reboot, and stays on this host: it never enters the installer image. A registered CA can vouch for any server to this host, so register only CAs you control. It is kept in the system backup and the config document, and a factory reset removes it.
+or **Host › Configuration › Trust Anchors** on the dashboard. Register the CA's root and, unless the server sends its intermediate itself, the intermediate as well, one certificate per `add`. A server that sends only its own certificate cannot be verified from the root alone: measured against a forge on 2026-10-23, the root alone failed with curl exit 60 and the intermediate made it verify. It takes effect for the next fetch, with no reboot, and stays on this host: it never enters the installer image. A registered CA can vouch for any server to this host, so register only CAs you control. It is kept in the system backup and the config document, and a factory reset removes it.
 
 ## Trusting the CA on your own device
 
@@ -167,7 +167,7 @@ Trusting the **root** is enough even if you've also bootstrapped an intermediate
 - **Firefox** (any OS — it keeps its own trust store, independent of the OS one above): **Settings > Privacy & Security > Certificates > View Certificates > Authorities tab > Import** → select the file → check **Trust this CA to identify websites**.
 - **Chrome/Edge**: uses the OS-level trust store on Windows/macOS (the steps above cover it) and, on Linux, typically the same NSS database Firefox uses — the Linux system-wide step above is usually enough, but if it still isn't trusted, import it the same way as the Firefox step, into Chrome's own **Settings > Privacy and security > Security > Manage certificates**.
 
-**If a browser still shows a warning after trusting the root**, and you're connecting by bare IP address (`https://192.168.x.x/`) rather than a hostname: the daemon's own auto-issued `"host"` leaf certificate only carries this install's DNS FQDN as its Subject Alternative Name (`GET /pki/certs/host`'s own `sans` field), not the raw IP — a browser doing strict hostname verification will flag that as a *different* warning (hostname mismatch, not "untrusted") even with the chain fully trusted. Reach the box by its FQDN instead (whatever your own DNS setup resolves it through), or accept the mismatch warning if IP access is what you need. The `"host"` leaf is reissued automatically with the FQDN as its only SAN (`reissue_host_pki_cert()`, `daemon/src/api_pki.c`), so an IP SAN cannot be added to it; `pki cert create` does accept IP SANs for certificates you issue yourself.
+**If a browser still shows a warning after trusting the root**, and you're connecting by bare IP address (`https://192.0.2.10/`) rather than a hostname: the daemon's own auto-issued `"host"` leaf certificate only carries this install's DNS FQDN as its Subject Alternative Name (`GET /pki/certs/host`'s own `sans` field), not the raw IP — a browser doing strict hostname verification will flag that as a *different* warning (hostname mismatch, not "untrusted") even with the chain fully trusted. Reach the box by its FQDN instead (whatever your own DNS setup resolves it through), or accept the mismatch warning if IP access is what you need. The `"host"` leaf is reissued automatically with the FQDN as its only SAN (`reissue_host_pki_cert()`, `daemon/src/api_pki.c`), so an IP SAN cannot be added to it; `pki cert create` does accept IP SANs for certificates you issue yourself.
 
 Once trusted, no further action is needed — the same cert (or its successor after a [chain rotation](#rotating-the-whole-chain), which requires re-trusting) is presented on every future connection to this install.
 
@@ -180,6 +180,8 @@ cixctl pki reset --root-common-name="Cix Root CA - lab.internal" --intermediate-
 ```
 
 Destructive: deletes the root (and intermediate, if any) and every leaf's on-disk key/cert, re-bootstraps them fresh, then reissues every leaf that was tracked beforehand — same name/SANs/owner, a genuinely new keypair and validity period each. Any leaf owned by a still-live, auto-delivered container is automatically redelivered afterward so a running service's `tls.crt`/`tls.key` don't go stale.
+
+**To fix a root's extensions, reissue it rather than reset it.** A root CA carries `keyUsage=critical,keyCertSign,cRLSign`; a strict verifier (Python 3.13, for one) refuses every chain under an older root without it. `cixctl pki ca reissue` re-issues the root with the same key, subject and expiry, so nothing it signed changes and nothing that trusts it has to trust a new root ([ADR-0395](../adr/0395-a-root-ca-carries-key-usage-and-is-reissued-with-its-key.md)). `pki reset` makes new keys, and every machine that trusts the old root would have to trust the new one.
 
 ## LDAP-backed accounts
 
@@ -202,7 +204,7 @@ cixctl ldap user add --name=j_doe --primarygroup=5501 --mail=j.doe@cix.internal 
 
 `sshd` queries LDAP live at connection time — real password auth via `pam_ldap.so`'s own bind-as-user check, real pubkey auth via a live `AuthorizedKeysCommand` `ldapsearch` for the user's `sshPublicKey` attribute. Not a `cixctl` one-liner: the target container needs `openssh` built `--with-pam` plus `linux-pam`/`nss-pam-ldapd` already installed, and real per-container config (`/etc/nslcd.conf`, `/etc/nsswitch.conf`, `/etc/pam.d/sshd`, `UsePAM yes`/`AuthorizedKeysCommand` in `sshd_config`) staged via `files[]` at creation time — see [`docs/api/README.md`'s "Real, live-LDAP SSH login"](../api/README.md#real-live-ldap-ssh-login-adr-0144-task-838) for the full field-by-field setup, and [ADR-0144](../adr/0144-host-authentication-and-real-ldap.md)/[ADR-0145](../adr/0145-retire-file-rendered-ssh-target-sync.md) for why it's built this way.
 
-**Which users may log into which container is a per-container decision** (issue #76). A container created with `ldap_client` accepts every account in the directory unless you say otherwise; `--ldap-allow-group=` narrows it to named groups, enforced by `nslcd` itself via a `pam_authz_search` in the staged `/etc/nslcd.conf`:
+**Which users may log into which container has host defaults and per-container overrides** ([ADR-0414](../adr/0414-who-may-log-in-has-host-defaults-and-container-overrides.md)). The host's defaults are `cixctl ldap config set --login-allow-group=NAME --login-deny-group=NAME` (`--no-login-allow-groups` / `--no-login-deny-groups` clear them); a container that declares `--ldap-allow-group=` or `--ldap-deny-group=` replaces them, and a deny always wins. With neither, a container created with `ldap_client` accepts every account in the directory. The decision is enforced by `nslcd` itself via a `pam_authz_search` in `/etc/nslcd.conf`, which is rendered only when the container starts, so a changed default reaches a running container at its next start (`ldap_login.applied` in its read says whether it has). A group a login list names cannot be renamed or deleted (409). The login shell and home follow the same order: the container's `--ldap-login-shell=` / `--ldap-login-home=`, then the user's own record, then the host's `--login-shell=` / `--login-home=` ([ADR-0415](../adr/0415-a-login-shell-and-home-have-host-defaults-and-container-overrides.md)):
 
 ```sh
 cixctl container run --name=jumpbox1 --image=jumpbox \
@@ -220,7 +222,7 @@ cixctl ldap user add --name=svc-nslcd --primarygroup=10001 --password=<a-real-se
 cixctl ldap user add --name=j_doe --primarygroup=5501 --ssh-key="ssh-ed25519 AAAA..." --password=dogood --loginshell=/usr/bin/bash
 ```
 
-`--ssh-key=` is rendered as glauth's own real `sshkeys` LDAP attribute, queried live rather than copied to a file. Set `--loginshell=` explicitly: an empty one renders as glauth's own default, which doesn't resolve on this project's own minimal images (`/usr/bin/bash` is the real path, not `/bin/bash`), and `sshd` rejects the login outright if it can't find the configured shell.
+`--ssh-key=` is rendered as glauth's own real `sshkeys` LDAP attribute, queried live rather than copied to a file. A user with no `--loginshell=` gets the directory default `login_shell` (`cixctl ldap config set --login-shell=`), which cixd writes into glauth's configuration; glauth's own default, `/bin/bash`, does not exist on Cix images (`/usr/bin/bash` is the real path), and `sshd` rejects a login whose shell it cannot find. A user with only app passwords cannot bind with any password: cixd renders such a user with a password nothing matches (#784). Check a directory change with a wrong-password bind as well as a right one.
 
 Two further requirements:
 

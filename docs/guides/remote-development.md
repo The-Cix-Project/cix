@@ -10,9 +10,9 @@ An installed Cix host has no SSH server and no general shell ([ADR-0034](../adr/
 
 ## Getting a new build onto the box
 
-The normal route builds on the box itself: tag this repository and publish a `cix` recipe for the tag (`cixctl pkg recipe commit`, git first). That is the whole release ([ADR-0380](../adr/0380-cix-is-followed-in-cix-root-and-a-release-is-a-publish.md)): the box builds it once, `cix-root`'s rolling `cixd` and `cixctl` move to it, and a root-only roll assembles the root and switches into it in place — see [`building-cix.md`](building-cix.md#rebuilding-cix-on-a-running-host). `pkg hostbuild cix` is refused. A kernel is a hostbuild, rolled in the nightly window ([`kernel-build-and-ab-updates.md`](kernel-build-and-ab-updates.md)).
+There is one route, and it builds on the box itself: verify the commit with a compile probe (below), tag it, and publish a `cix` recipe for the tag (`cixctl pkg recipe commit`, git first). That is the whole release ([ADR-0380](../adr/0380-cix-is-followed-in-cix-root-and-a-release-is-a-publish.md)): the box builds it once, `cix-root`'s rolling `cixd` and `cixctl` move to it, and a root-only roll assembles the root and switches into it in place — see [`building-cix.md`](building-cix.md#rebuilding-cix-on-a-running-host). `pkg hostbuild cix` is refused. A kernel is a hostbuild, rolled in the nightly window ([`kernel-build-and-ab-updates.md`](kernel-build-and-ab-updates.md)).
 
-A control-plane image that is **not** on the box's disk — one produced by another Cix host, served over HTTP — is fetched by the daemon itself:
+Writing a slot by hand is for repairing a box whose roll cannot run, not for shipping a change. A control-plane image that is **not** on the box's disk — one produced by another Cix host, served over HTTP — is fetched by the daemon itself:
 
 ```sh
 cixctl --host=<box> update --image-url=http://<server>/cixd-root.squashfs --image-sha256=<64 hex>
@@ -43,7 +43,7 @@ cixctl --host=<box> boot
 - the `release` line, and the source `url` and `sha256`, which name the commit being probed;
 - the changelog text, with any `artifact_sha256` or `built_against` line removed.
 
-Nothing else is edited, so the release's own build, install and check phases run, every `${dest}` path and `require` with them. A separately maintained probe recipe let 0.2.57-694 and -695 pass the probe and then fail in phases only the release had. Draft in a scratch directory, not in the cix-recipes clone; the box commits the file to git itself:
+Nothing else is edited, so the release's own build, install and check phases run, every `${dest}` path and `require` with them; a separately maintained probe once passed releases that then failed in phases only the release had. Draft in a scratch directory, not in the cix-recipes clone; the box commits the file to git itself:
 
 ```sh
 cixctl --host=<box> pkg recipe commit --name=probe-cix-compile --file=probe-cix-compile@<version>-<release>.cbs --wait
@@ -53,14 +53,14 @@ cixctl --host=<box> pkg build log ls
 
 The green is the whole row: `state` installed, `version` the revision just installed, and no `error`. A failed build leaves the previous version installed with `error` set. To read a failure, open its log with `pkg build log show NAME` and `grep -n "FAIL:"`.
 
-If the box is already on a daemon that cannot build, the recovery is API-only and does not need console access: install a previous `cix` version whose artifact is already in the cache (a cache hit does not need a working build), let the assembly run, `update --image=` the assembled root and reboot — or, if the previous slot still holds a good root, arm it for one boot with `cixctl --host=<box> boot next <slot>` (`a` or `b`). Delete any containers whose declaration the older daemon predates first: a daemon that cannot load its own persisted state is the one failure the API cannot recover from.
+If the box is already on a daemon that cannot build, the recovery is API-only and does not need console access: the previous slot still holds the root that ran before, so arm it for one boot with `cixctl --host=<box> boot next <slot>` (`a` or `b`) and reboot. Leaving a release that way marks it bad, and the roll does not deploy it again until a newer `cixd` is published or the roll is run by hand ([ADR-0380](../adr/0380-cix-is-followed-in-cix-root-and-a-release-is-a-publish.md)). Delete any containers whose declaration the older daemon predates first: a daemon that cannot load its own persisted state is the one failure the API cannot recover from.
 
 ## When something goes wrong: read the real diagnostics, not just the exit code
 
-`cixctl --host=<box> logs --source=cixd --tail=N` (`GET /system/logs`, [ADR-0070](../adr/0070-consolidated-log-store.md)) is the log store — every internal `cixd` diagnostic reaches it. For a failed `pkg install`/`pkg hostbuild` it includes the build container's own captured output as a `build output:` entry, not just its exit status:
+`cixctl --host=<box> logs --source=cixd --tail=N` (`GET /system/logs`, [ADR-0070](../adr/0070-consolidated-log-store.md)) is the log store — every internal `cixd` diagnostic reaches it. For a failed `pkg install`/`pkg hostbuild` it includes the build container's own captured output as a `build output:` entry (`pkg NAME@IMAGE: build output: …`), not just its exit status:
 
 ```
-"pkg cix@__hostbuild: build output: /usr/bin/bash: error while loading
+"pkg kernel@__hostbuild: build output: /usr/bin/bash: error while loading
 shared libraries: libtinfo.so.6: cannot open shared object file: No such
 file or directory"
 ```
@@ -73,7 +73,7 @@ An exit status alone is often ambiguous (exit 127 means either a container-launc
 - **`--keep-on-failure` + the files API is your post-mortem** ([ADR-0175](../adr/0175-pkg-build-keep-on-failure.md)): `cixctl pkg install ... --keep-on-failure` preserves the failed build container (named `__pkgbuild-N`; `cixctl container ls --all` shows it). Any file in it is then one REST call away — `cixctl container files show __pkgbuild-N --path=/build/cbsws/build/config.log`, including a crashed binary itself, pulled locally for a debugger. `cixctl pkg resume` continues a preserved build without redoing fetch+extract ([ADR-0177](../adr/0177-pkg-build-resume.md)). Delete the container (`cixctl container rm __pkgbuild-N`) when done; each concurrent build runs in its own `__pkgbuild-N` container. How many builds run at once is `cixctl pkg-build-config show` (`max_concurrent_jobs`, 1-10); only one hostbuild runs at a time, whatever it builds.
 - **Detecting a silent hang vs. a slow build**: `GET /v1/pkg/{name}` reports a running build's `last_output_seconds_ago` and its `build_container` ([`docs/api/README.md`](../api/README.md#package-manager-source-based-asynchronous-installs)). A long silence is not by itself a hang — a large link or gcc's bootstrap goes quiet for minutes — so combine it with `cixctl host-stats` (`GET /v1/system/stats`) showing load near zero across two checks. `cixctl process ls` lists every process on the box correlated to its container, which finds the stuck one. `cixctl pkg cancel --name=NAME` stops a build that will never finish and releases its slot (`POST /pkg/cancel`).
 - **`pkg sync` never rebuilds an already-seen `name@version`**, even when the repository's content for it has changed: a copy differing only in comments, or carrying an approval the host lacks, refreshes the stored text with nothing rebuilt, and any other difference keeps the version the host holds ([ADR-0324](../adr/0324-many-recipe-sources-and-many-package-repositories.md), [ADR-0121](../adr/0121-pkg-redesign-part2-configurable-repo-and-sync.md), [ADR-0107](../adr/0107-package-image-versioning.md)). Any content change therefore **requires a new version**. `cixctl pkg recipe show <name> --version=<v>` shows what the daemon holds — trust that, not the repository.
-- **Recipes that fetch from the private Gitea** put the literal `{{REPO_TOKEN}}` in the source URL where the credential goes (`https://osakka:{{REPO_TOKEN}}@git.home.arpa/...`); the daemon substitutes the token of the source that owns the package (`cixctl pkg source set NAME --token=...`, ADR-0324) at fetch time (issue #60). The recipe is committable as-is and the token never reaches the catalog or a log.
+- **Recipes that fetch from a private forge** put the literal `{{REPO_TOKEN}}` in the source URL where the credential goes (`https://<user>:{{REPO_TOKEN}}@<forge>/...`); the daemon substitutes the token of the source that owns the package (`cixctl pkg source set NAME --token=...`, ADR-0324) at fetch time (issue #60). The recipe is committable as-is and the token never reaches the catalog or a log.
 
 ## The endpoint, not just the mechanism
 

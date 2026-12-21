@@ -2,7 +2,7 @@
 
 cixd can serve its API to an MCP client, such as Claude Code, as typed tools: one tool per operation the contract marks `x-cix-mcp: tool`, at `POST /v1/mcp`. The decision record is [ADR-0368](../adr/0368-cixd-serves-the-api-as-mcp-tools.md). The contract, and which operations are tools today, is in the API walkthrough: [`docs/api/README.md`](../api/README.md#the-gateway-post-mcp).
 
-This guide connects one agent. The worked example is `agent-1`, the agent workstation ([ADR-0366](../adr/0366-an-agent-workstation-is-its-own-image-with-claude-code-on-its-volume.md)).
+This guide connects one agent. The worked example is an agent workstation container, called `agent-1` here ([ADR-0366](../adr/0366-an-agent-workstation-is-its-own-image-with-claude-code-on-its-volume.md)).
 
 ## 1. Turn the service on
 
@@ -47,7 +47,9 @@ cixctl ldap user add --name=cix-agent-dns --primarygroup=<cix-agents gid> \
 
 Name the permissions a level needs, and never hand it the whole vocabulary.
 
-**An agent never holds `identity:write`** (the owner, 2026-11-02: an agent should never be able to add users). That permission creates users and app passwords and changes what every group grants, so an agent holding it can widen its own reach and mint credentials that outlive its revocation. That defeats the containment its group exists for. The daemon enforces this on the credential itself: an app password, which is what an agent authenticates with, never satisfies `identity:write`, even when its user holds it ([ADR-0370](../adr/0370-an-app-password-never-writes-identities.md)). A group holding every permission is worse still: it is an admin group ([ADR-0369](../adr/0369-an-admin-group-holds-every-permission-including-new-ones.md)), which gains any permission a later build adds.
+**An agent never holds `identity:write`.** That permission creates users and app passwords and changes what every group grants, so an agent holding it can widen its own reach and mint credentials that outlive its revocation. That defeats the containment its group exists for. The daemon enforces this on the credential itself: an app password, which is what an agent authenticates with, never satisfies `identity:write`, even when its user holds it ([ADR-0370](../adr/0370-an-app-password-never-writes-identities.md)). A group holding every permission is worse still: it is an admin group ([ADR-0369](../adr/0369-an-admin-group-holds-every-permission-including-new-ones.md)), which gains any permission a later build adds.
+
+The one exception is a user the host-auth configuration names in `app_password_identity_writers`, whose app passwords then write identities as its groups allow ([ADR-0410](../adr/0410-a-named-users-app-passwords-may-write-identities.md)). Even then, an app password never writes an account or group that can itself write identities, system settings or configuration, nor the host-auth configuration ([ADR-0411](../adr/0411-an-app-password-never-writes-an-identity-that-can-write-identities.md)). Add a user to that list only as a deliberate decision about that one agent.
 
 Two more things to know about a level:
 - **The finest grain is an area and a verb** (`services:write`, `containers:operate`). "DNS records but not DNS servers" is not expressible today.
@@ -57,7 +59,7 @@ Two more things to know about a level:
 
 The gateway is `https://cix.internal/v1/mcp`. cixd's certificate names `cix.internal`, which resolves through the host's DNS servers, and is issued by the Cix platform CA. The client sends the app password as HTTP Basic, `cix-agent:<secret>` in base64.
 
-For Claude Code, `agent-1`'s deployment does this itself. `recipes/deployment/agent-1@1.2.0.json` in cix-recipes stages two files:
+For Claude Code, the agent container's deployment does this itself, by staging two files:
 
 - `/etc/claude-code/managed-settings.json` declares the server under `managedMcpServers`. That key adds a server alongside any the operator adds, and needs Claude Code 2.1.259 or later. Its header carries a `{{SECRET:CIX_MCP_BASIC}}` token.
 - `/etc/profile` exports `NODE_EXTRA_CA_CERTS=/etc/ssl/certs/cix-ca-bundle.pem`, so Claude Code trusts the platform CA.
@@ -65,11 +67,10 @@ For Claude Code, `agent-1`'s deployment does this itself. `recipes/deployment/ag
 The token is filled when the deployment is applied, so the secret is never in git:
 
 ```sh
-cixctl container rm agent-1                       # apply creates; the home volume stays
 cixctl deployment apply agent-1 --secret=CIX_MCP_BASIC=<base64 of cix-agent:secret>
 ```
 
-The container's stored definition then carries the secret, as it already carries the LDAP bind password in `/etc/ldap-authkeys.conf`, so a system backup does too.
+On an existing container, `apply` updates it in place and restarts it ([ADR-0392](../adr/0392-a-deployment-is-re-applied-in-place-and-keeps-its-secrets.md)); its volumes stay. The box keeps the secret for the next apply, and a container read shows the token in its place, never the value (#748).
 
 ## 4. Check it
 

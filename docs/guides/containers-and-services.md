@@ -35,9 +35,9 @@ container has:
   The resolved value is fixed at creation.
 
 What a container is *not*: somewhere to keep data. Its rootfs is derived
-from its image and is re-seeded when the image version it is pinned to
-moves ([ADR-0277](../adr/0277-a-container-rootfs-is-derived-from-its-image.md)).
-Data that must outlive that goes on a [volume](#volumes).
+from its image, and by default is taken again from it at every start
+([ADR-0277](../adr/0277-a-container-rootfs-is-derived-from-its-image.md),
+below). Data that must outlive that goes on a [volume](#volumes).
 
 ### Ephemeral or persistent rootfs
 
@@ -51,7 +51,7 @@ decides whether a start keeps what it wrote outside its volumes:
   and LDAP account again, as it does at every start.
 - `"persistent"` — the rootfs is kept until the image version changes.
   Declare it for a container that needs its writes but cannot put them
-  on a volume. `"ephemeral"` is the default since 0.2.57-771.
+  on a volume. `"ephemeral"` is the default.
 
 Before choosing, see what a container has written:
 
@@ -356,7 +356,8 @@ cixctl container run --name=jump --image=jumpbox --volume=jump-home:/home \
   belongs to root, which a non-root workload cannot write to. Change it
   later with `cixctl volume owner NAME --uid=N --gid=N [--recursive]`.
 - **Placement.** `--disk=` on `volume create` places it on a disk with a
-  role, the same naming a container's `--disk=` uses; `cixctl volume
+  `volume-storage` role (a container itself has no disk: its data goes
+  on a disk through a volume, ADR-0360); `cixctl volume
   migrate NAME --disk=DISK` moves it (refused while a container using it
   is running).
 - **Read-only.** `--volume=NAME:/path:ro`. If the read-only remount
@@ -444,10 +445,11 @@ A deployment is a container's create body stored under its name, so the
 container can be re-created from it at any time
 ([ADR-0151](../adr/0151-container-recipes.md)). It is the complete form:
 every field of `POST /v1/containers`, with `cmd` as real JSON arrays and
-nothing lost to flag syntax. The platform's own deployments are in the
-`cix-recipes` repository as `recipes/deployment/<name>@<version>.json`.
+nothing lost to flag syntax. A site keeps its deployments in its own
+repository as `recipes/deployment/<name>@<version>.json`, never in the
+public `cix-recipes` (ADR-0396).
 
-A real one, `syslog-1@1.2.0.json`:
+An example, `syslog-1@1.2.0.json`:
 
 ```json
 {
@@ -462,10 +464,10 @@ A real one, `syslog-1@1.2.0.json`:
       "on_exit": "fail-container"
     }
   ],
-  "networks": [{"name": "services", "ip": "192.168.150.107"}],
+  "networks": [{"name": "svc", "ip": "192.0.2.107"}],
   "restart": "always",
   "files": [{"path": "/etc/syslog.conf", "content": "*.*\t\t\t\t\t-/var/log/messages\n"}],
-  "routes": [{"dest": "0.0.0.0", "prefix_len": 0, "via": "192.168.150.254"}]
+  "routes": [{"dest": "0.0.0.0", "prefix_len": 0, "via": "192.0.2.254"}]
 }
 ```
 
@@ -505,14 +507,15 @@ cixctl deployment rm syslog-1
   at apply time from `--secret=KEY=VALUE`, correctly escaped:
 
   ```sh
-  cixctl deployment apply ar-1 --secret=WIFI_PASSPHRASE='a real passphrase'
+  cixctl deployment apply ap-1 --secret=WIFI_PASSPHRASE='a real passphrase'
   ```
 
   The stored deployment keeps the token, so it can live in git. A token
   with no matching `--secret` refuses the apply with a 400 naming every
   missing key (#696), unless the box kept it from an earlier apply
   (ADR-0392). The container's own stored definition is the rendered
-  body, secret included.
+  body, secret included, but every container read writes the token back
+  in place of the value (#748).
 - **LDAP values.** `{{LDAP:URI}}`, `{{LDAP:BASE_DN}}`, `{{LDAP:BIND_DN}}`
   and `{{LDAP:BIND_PASSWORD}}` are filled from the host's LDAP client
   configuration, so a deployment needs no copied values for them.

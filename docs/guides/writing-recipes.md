@@ -1,6 +1,6 @@
 # Writing a package recipe
 
-> **Recipes live in their own repository**, [cix-recipes](https://git.home.arpa/itdlabs/cix-recipes),
+> **Recipes live in their own repository**, [cix-recipes](https://github.com/The-Cix-Project/cix-recipes),
 > and a recipe is one flat file: `recipes/package/<name>@<version>-<release>.cbs`
 > ([ADR-0308](../adr/0308-recipes-are-their-own-repository-flat.md)).
 > Clone it beside `cix`; tests here resolve it through `CIX_RECIPES_DIR`,
@@ -10,7 +10,7 @@ This is the canonical, complete reference for writing a Cix package recipe — t
 
 ## One recipe language: CPDL
 
-A recipe is a **CBS recipe**: a declarative document in CPDL 1.0, built by [cix-build-system](https://git.home.arpa/itdlabs/cix-build-system) (`cbs`) and producing a `.cixpkg` artifact ([ADR-0305](../adr/0305-a-recipes-format-is-its-filename.md), [ADR-0307](../adr/0307-a-packages-artifact-format-is-the-one-its-recipe-declares.md), [ADR-0328](../adr/0328-cix-produces-no-tarball.md)). There is no other recipe language and no other artifact format.
+A recipe is a **CBS recipe**: a declarative document in CPDL 1.0, built by cix-build-system (`cbs`) and producing a `.cixpkg` artifact ([ADR-0305](../adr/0305-a-recipes-format-is-its-filename.md), [ADR-0307](../adr/0307-a-packages-artifact-format-is-the-one-its-recipe-declares.md), [ADR-0328](../adr/0328-cix-produces-no-tarball.md)). There is no other recipe language and no other artifact format.
 
 - **In cix-recipes** a recipe is the flat file `recipes/package/<name>@<version>-<release>.cbs`.
 - **On a host** it is stored as `<name>/<version>/build.cbs`.
@@ -20,7 +20,7 @@ A recipe is a **CBS recipe**: a declarative document in CPDL 1.0, built by [cix-
 - **What it declares** — name, version and release, sources and their `sha256`, build and runtime requirements, `metadata { }` — is read from `cbs explain --json`, run once per published version. The daemon never executes a recipe on the host to learn these values.
 - **Its phases** (`prepare`, `configure`, `build`, `check`, `install`) only ever run inside an isolated build container, which has no network access (this project's networking plane has no outbound NAT — see ADR-0007 and `daemon/include/pkg.h`'s own header comment) and none of the host's filesystem. That container is not a user namespace, so its root is host root confined by namespaces and a reduced capability set — see [Build capabilities](#build-capabilities) for exactly what it holds.
 
-**Shell recipes were retired.** `build.sh` recipes, with their `pkg_name=`/`pkg_source=`/... fields and `pkg_build()`/`pkg_install()` functions, no longer exist ([ADR-0329](../adr/0329-shell-recipes-and-tar-gz-artifacts-do-not-exist.md), [#569](https://git.home.arpa/itdlabs/cix/issues/569); the earlier stage is [ADR-0309](../adr/0309-shell-recipes-are-history-the-shell-path-retires-with-its-last-dependent.md)). The daemon refuses any publish that is not CPDL, deletes any stored `build.sh` at startup, and deletes `.tar.gz` artifacts from its local cache. Do not write one, and do not write a test fixture in that form.
+**Shell recipes were retired.** `build.sh` recipes, with their `pkg_name=`/`pkg_source=`/... fields and `pkg_build()`/`pkg_install()` functions, no longer exist ([ADR-0329](../adr/0329-shell-recipes-and-tar-gz-artifacts-do-not-exist.md), #569). The daemon refuses any publish that is not CPDL, deletes any stored `build.sh` at startup, and deletes `.tar.gz` artifacts from its local cache. Do not write one, and do not write a test fixture in that form.
 
 ## The shape of a recipe
 
@@ -97,7 +97,7 @@ sources {
   extract $source.ccan into "${glob.top}/lib" as "ccan.git"
   ```
 
-  (`shim@16.1-2.cbs`, `sbsigntools@0.9.5-14.cbs`.) Measured on 192.168.15.95 by `probe-plainsrc@1-1`: listing `${src}` showed only the main source. Assuming otherwise fails with an errno=2 that names the *destination* of the copy rather than the missing source (cix-build-system#236), so when a filesystem operation reports errno=2 against a path you just created, suspect the other operand.
+  (`shim@16.1-2.cbs`, `sbsigntools@0.9.5-14.cbs`.) Measured on a Cix host by `probe-plainsrc@1-1`: listing `${src}` showed only the main source. Assuming otherwise fails with an errno=2 that names the *destination* of the copy rather than the missing source (cix-build-system#236), so when a filesystem operation reports errno=2 against a path you just created, suspect the other operand.
 - **`${source.NAME}`** is the verified archive itself, not the unpacked tree.
 - **A source may declare mirrors, and they are tried in order.** Repeat `url` inside one source; every url shares that source's one `sha256`, which is what makes a mirror safe — no mirror can substitute different bytes without failing a gate that already exists.
 
@@ -113,8 +113,8 @@ sources {
 
   The fetch tries the first, then each of the rest, and reports every url it failed on rather than only the last — so a misspelled mirror does not read exactly like one that is down. Up to 12 fallback urls across all of a recipe's sources (`PKG_MAX_MIRRORS`); a thirteenth is refused at publish rather than dropped.
 - **An archive's decompressor must be declared.** CBS unpacks sources *inside* the build container, and this platform's libarchive shells out for bzip2. `libmnl@1.0.5-6` failed before any phase ran with `cannot open archive: Can't initialize filter; unable to run program "bzip2 -d"`; `libmnl@1.0.5-8` declares `tool "bzip2"` for its `.tar.bz2`.
-- **`{{REPO_TOKEN}}` in a url** (#60). The literal string is replaced at fetch time with the token of the source that owns the package (`cixctl pkg source set NAME --token=`, ADR-0324; never another source's). A recipe that fetches from the private Gitea can then be committed in its final, working form with no credential in it. An absent token leaves the url unchanged.
-- **A source that needs preparing first** — vendored Go modules, a submodule merged in, a generated file — is assembled once and published to cix-cache as `<name>-src-<version>-<release>`; the source's `url` names it and its `sha256` approves the exact bytes, with the assembly steps written out in the recipe's header comment. See the [cix-recipes README](https://git.home.arpa/itdlabs/cix-recipes) for the convention ([#262](https://git.home.arpa/itdlabs/cix/issues/262)), and `glauth@2.4.0-7.cbs` for a worked example.
+- **`{{REPO_TOKEN}}` in a url** (#60). The literal string is replaced at fetch time with the token of the source that owns the package (`cixctl pkg source set NAME --token=`, ADR-0324; never another source's). A recipe that fetches from a private forge can then be committed in its final, working form with no credential in it. An absent token leaves the url unchanged.
+- **A source that needs preparing first** — vendored Go modules, a submodule merged in, a generated file — is assembled once and published to cix-cache as `<name>-src-<version>-<release>`; the source's `url` names it and its `sha256` approves the exact bytes, with the assembly steps written out in the recipe's header comment. See the [cix-recipes README](https://github.com/The-Cix-Project/cix-recipes) for the convention (#262), and `glauth@2.4.0-7.cbs` for a worked example.
 
 ### Upstream: how a package rolls
 
@@ -127,7 +127,7 @@ upstream "kernel.org"
 ```
 upstream "gitea-tags" {
     tag "v{version}"
-    source "https://osakka:{{REPO_TOKEN}}@git.home.arpa/api/v1/repos/itdlabs/hibr/archive/v{version}.tar.gz"
+    source "https://<user>:{{REPO_TOKEN}}@<forge>/api/v1/repos/<owner>/hibr/archive/v{version}.tar.gz"
     verify origin
 }
 ```
@@ -187,7 +187,7 @@ A declared tool that cannot be provided — installed in no image, or with no re
 
 Either may be named only to pin a version, as `tool "NAME@VERSION-RELEASE"`; a declared pin wins over the implicit one, since declared tools resolve first and duplicates collapse by name.
 
-**`tool "bash"` is required in every recipe with a build phase.** It is not a dependency of what the phase invokes; it is what lets the phase start. Without it the build container's PID 1 cannot run the phase (`cix-init: execve(/usr/bin/bash) failed, errno 2`), and the daemon reports `build killed by signal 14` — a **timeout**, not an error naming bash ([cix-build-system#224](https://git.home.arpa/itdlabs/cix-build-system/issues/224)).
+**`tool "bash"` is required in every recipe with a build phase.** It is not a dependency of what the phase invokes; it is what lets the phase start. Without it the build container's PID 1 cannot run the phase (`cix-init: execve(/usr/bin/bash) failed, errno 2`), and the daemon reports `build killed by signal 14` — a **timeout**, not an error naming bash (cix-build-system#224).
 
 The composed environment is cached as an image named for the hash of the declared set, so recipes sharing a tool set share one environment, built once. Declaration order does not matter; the set is sorted before hashing. **Sufficiency is enforced, minimality is not**: a tool declared but not needed still builds, so keep the list honest by review.
 
@@ -237,7 +237,7 @@ capability "CAP_SYS_ADMIN"
 
 Almost every recipe declares no capability and should not. It exists for one shape of recipe: one whose build **creates containers**. The recipes that declare it run this platform's own tests — `cix` (its `make selftest` gate), `cix-tests` (`make testreport`) and their probes (#224). A build container is otherwise measured to have no `CLONE_NEWNET`, no `CLONE_NEWNS`, no `mount()` and no cgroup tree. The capability is declared in the recipe rather than configured on the host because it is a property of what the build *does*, and a recipe is immutable and reviewable. Capabilities are read by name; an unrecognised one fails the build rather than being dropped, and an engine too old to report names is refused rather than read as zero.
 
-**Forgetting it produces no error.** The build runs without a cgroup tree or the right to clone namespaces, and any step that creates containers fails in a way that reads like a platform fault. Measured on `cix@v2.57.244` ([cix#515](https://git.home.arpa/itdlabs/cix/issues/515)):
+**Forgetting it produces no error.** The build runs without a cgroup tree or the right to clone namespaces, and any step that creates containers fails in a way that reads like a platform fault. Measured on `cix@v2.57.244` (#515):
 
 | release | `capability "CAP_SYS_ADMIN"` | `cgroup_create` errors | `ns_clone3: Operation not permitted` | selftest |
 |---|---|---|---|---|
@@ -261,7 +261,7 @@ install {
 }
 ```
 
-cbs refuses any setuid or setgid entry that is not declared, and refuses a declared one whose staged mode differs. The installer keeps a declared mode from cix 0.2.57-417 on (#552; 416 failed to compile); before that it masked every file to `0777`, so no setuid bit reached any image. Leave a program unprivileged when it has an unprivileged route: `ping` and `mtr` use ICMP datagram sockets through `net.ipv4.ping_group_range`, not setuid. `linux-pam` and `openssh` are the worked examples.
+cbs refuses any setuid or setgid entry that is not declared, and refuses a declared one whose staged mode differs, and the installer keeps a declared mode (#552). Leave a program unprivileged when it has an unprivileged route: `ping` and `mtr` use ICMP datagram sockets through `net.ipv4.ping_group_range`, not setuid. `linux-pam` and `openssh` are the worked examples.
 
 ### Moving a file between packages
 
@@ -277,7 +277,7 @@ replaces {
 }
 ```
 
-The install is then allowed, and every path it shares with `util-linux` becomes its own: `util-linux` no longer lists them, and removing `util-linux` leaves them in place. It works only in that direction. The package giving the file up needs no declaration, and naming a package you do not take files from changes nothing. Needs cbs v0.1.99 (cix-build-system#275) and cix 0.2.57-423. A collision is a recipe bug to fix with this declaration, never a path to exempt.
+The install is then allowed, and every path it shares with `util-linux` becomes its own: `util-linux` no longer lists them, and removing `util-linux` leaves them in place. It works only in that direction. The package giving the file up needs no declaration, and naming a package you do not take files from changes nothing. A collision is a recipe bug to fix with this declaration, never a path to exempt.
 
 ### Declaring how much memory the build needs
 
@@ -291,7 +291,7 @@ resources {
 
 The value is the whole build's peak, all phases and processes together, with a `KiB`, `MiB` or `GiB` suffix. It is not a per-process limit. While the build runs, the shared budget is raised to it, up to the operator's `memory_max_ceiling`. A recipe that declares more than the ceiling is refused before it builds, and the error names both numbers and the command that raises the ceiling. The ceiling equals `memory_max` until an operator raises it, so on a fresh host a declaration above 2 GiB is refused until someone decides the host can give it.
 
-Declare it only from a measured build. A build short of memory stalls rather than fails: `node` sat at about 1.5% CPU in iowait at 2 GiB, and peaked at 3.73 GB once given 4 GiB. Needs cbs v0.1.100 (cix-build-system#276) and the cix release that carries #558.
+Declare it only from a measured build. A build short of memory stalls rather than fails: `node` sat at about 1.5% CPU in iowait at 2 GiB, and peaked at 3.73 GB once given 4 GiB.
 
 ## Phases and operations
 
@@ -303,7 +303,7 @@ Five ordered phases — `prepare`, `configure`, `build`, `check`, `install` — 
 | `${build}` | `/build/cbsws/build` | scratch for the build |
 | `${dest}` | `/build/cbsws/dest` | the staged package — exactly what becomes the artifact |
 
-Measured by `probe-cpdlpaths@1-1` on 192.168.15.95. Anything reading a build container from outside (`GET /v1/containers/<name>/files`) needs the literal `/build/cbsws/...` path for what the recipe wrote. `$jobs` is the parallelism to pass to `make`.
+Measured by `probe-cpdlpaths@1-1` on a Cix host. Anything reading a build container from outside (`GET /v1/containers/<name>/files`) needs the literal `/build/cbsws/...` path for what the recipe wrote. `$jobs` is the parallelism to pass to `make`.
 
 The install phase is finished when the package's files are under `${dest}`. Everything there is merged into the target image once the build exits successfully (an ordinary install) or kept as a host artifact (a [hostbuild](#the-hostbuild-variant)). A failure at any point lands the package in `PKG_STATE_FAILED` with a diagnosable `error` field; nothing partial is merged.
 
@@ -357,7 +357,7 @@ Use `-F` whenever the needle contains a regex metacharacter, which `$1` and a le
 
 ### Three things measured the expensive way
 
-Each of these cost a completed build on 192.168.15.95 before failing.
+Each of these cost a completed build before failing.
 
 - **`write` does not create parent directories.** `fastfetch@2.68.1-5` wrote a logo into `cixlogo/` after a full cmake build and got `error[CPDL-E4004]: filesystem operation failed: ...; errno=2 (No such file or directory)`. Make the directory first with `mkdir … parents`. **Write `parents` explicitly**: whether `mkdir` creates missing parents by default changed in cbs v0.1.66 and changed back in v0.1.70 (cix-build-system#243, #246), and an explicit `parents` builds under every engine version.
 - **`expect { stdout contains ... }` is for single-line output only.** Assert on anything chattier and you get `error[CPDL-E4001]: process stdout must be one line`. For a multi-line program use `stdout file "..."` and then `require file "..." { exists contains "..." }`, which is what cbs#185 added the file form for.
@@ -404,15 +404,15 @@ require file "${build}/absorb/rpl_la-cr-parser.o" {
 
 ### What CPDL cannot do yet
 
-These shapes exist and the corpus uses each: a compound body per list item ([#176](https://git.home.arpa/itdlabs/cix-build-system/issues/176)), `replace … until whitespace` for a flag and its argument ([#177](https://git.home.arpa/itdlabs/cix-build-system/issues/177)), `stage library` ([#178](https://git.home.arpa/itdlabs/cix-build-system/issues/178)), and `stdout file PATH` for output an assertion needs to read ([#185](https://git.home.arpa/itdlabs/cix-build-system/issues/185)).
+These shapes exist and the corpus uses each: a compound body per list item (cbs#176), `replace … until whitespace` for a flag and its argument (cbs#177), `stage library` (cbs#178), and `stdout file PATH` for output an assertion needs to read (cbs#185).
 
 What is open, measured on 2026-09-22:
 
 | shape | what to do instead | issue |
 |---|---|---|
-| assert a tool exists in the build environment | a bare `run "find" { "--version" }` — `require file` is confined to the recipe's own trees and refuses an absolute path | [#225](https://git.home.arpa/itdlabs/cix-build-system/issues/225) |
-| a recipe that omits `tool "bash"` | declare it in every recipe with a build phase (see [Build requirements](#build-requirements-adr-0199)); the failure is reported as a timeout rather than naming bash | [#224](https://git.home.arpa/itdlabs/cix-build-system/issues/224) |
-| `stage library` on a symlink | nothing — it dereferences, which is what the corpus needs; the spec says otherwise | [#222](https://git.home.arpa/itdlabs/cix-build-system/issues/222) |
+| assert a tool exists in the build environment | a bare `run "find" { "--version" }` — `require file` is confined to the recipe's own trees and refuses an absolute path | cbs#225 |
+| a recipe that omits `tool "bash"` | declare it in every recipe with a build phase (see [Build requirements](#build-requirements-adr-0199)); the failure is reported as a timeout rather than naming bash | cbs#224 |
+| `stage library` on a symlink | nothing — it dereferences, which is what the corpus needs; the spec says otherwise | cbs#222 |
 | run each of many files separately (a loop) | put the loop in the project's own build system and call that one target. `run` takes `timeout` for one command (and `allow_failure` inside an `on_fail` block), and `args glob` passes every match to a single command; there is no per-match iteration, and an interpreter is not a valid `run` executable (CPDL-E3006). `cix-tests` calls `make testreport` for exactly this reason | by design |
 
 ## Real gotchas, found the hard way
@@ -685,9 +685,9 @@ Every real build is also cached locally ([ADR-0122](../adr/0122-pkg-redesign-par
 
 ## The hostbuild variant
 
-A recipe can also be built as a standalone, host-side artifact instead of merging into a container image's rootfs — used for the Linux kernel and for [self-hosted rebuilds of Cix's own control plane](building-cix.md) ([ADR-0056](../adr/0056-hostbuild-artifact-mechanism.md)). The recipe format is identical, and the build environment comes from the same place it does for an ordinary install: the recipe's build requirements, composed into a build container holding exactly the declared tools ([ADR-0304](../adr/0304-a-hostbuild-composes-its-build-environment-like-every-other-build.md)). There is no build image to prepare and none to name.
+A recipe can also be built as a standalone, host-side artifact instead of merging into a container image's rootfs ([ADR-0056](../adr/0056-hostbuild-artifact-mechanism.md)). Today the Linux kernel is the one hostbuild package; Cix itself is an ordinary package whose outputs roll in the `cix-root` image ([`building-cix.md`](building-cix.md)), and `pkg hostbuild cix` is refused. The recipe format is identical, and the build environment comes from the same place it does for an ordinary install: the recipe's build requirements, composed into a build container holding exactly the declared tools ([ADR-0304](../adr/0304-a-hostbuild-composes-its-build-environment-like-every-other-build.md)). There is no build image to prepare and none to name.
 
-Runtime requirements are worth declaring on a hostbuild recipe ([ADR-0303](../adr/0303-a-hostbuild-carries-pkg-depends-it-does-not-resolve-it.md), issue #465). They describe what the finished artifact needs in order to *run*: a hostbuild records them on the entry and carries them forward — visible in `GET /v1/pkg` — but does not resolve or install them, since it has no image to install into. They matter because the same recipe may also be installed the ordinary way into an image, where they are what the linkage gate checks a binary's libraries against. `cix`'s own recipe is the worked example: `cixd` links `-lssl -lcrypto -larchive -lcurl`, so those packages are what it declares.
+Runtime requirements are worth declaring on a hostbuild recipe ([ADR-0303](../adr/0303-a-hostbuild-carries-pkg-depends-it-does-not-resolve-it.md), issue #465). They describe what the finished artifact needs in order to *run*: a hostbuild records them on the entry and carries them forward — visible in `GET /v1/pkg` — but does not resolve or install them, since it has no image to install into. They matter because the same recipe may also be installed the ordinary way into an image, where they are what the linkage gate checks a binary's libraries against.
 
 ```
 install {
@@ -695,4 +695,4 @@ install {
 }
 ```
 
-The contents of `${dest}` are copied to `<data-dir>/rebuildable/artifacts/<name>/` on the host instead of being merged anywhere — a plain host directory, deliberately never container-visible, so `GET /containers/{name}/files` cannot reach it. To get the artifact *off* the box, use `cixctl pkg artifact-export NAME [--out=FILE]`, which exports a `.cixpkg` ([ADR-0201](../adr/0201-artifacts-are-retrievable-and-self-publishing.md), [ADR-0328](../adr/0328-cix-produces-no-tarball.md)). See [`kernel-build-and-ab-updates.md`](kernel-build-and-ab-updates.md) and [`building-cix.md`](building-cix.md) for the two operator runbooks built on this mechanism.
+The contents of `${dest}` are copied to `<data-dir>/rebuildable/artifacts/<name>/` on the host instead of being merged anywhere — a plain host directory, deliberately never container-visible, so `GET /containers/{name}/files` cannot reach it. To get the artifact *off* the box, use `cixctl pkg artifact-export NAME [--out=FILE]`, which exports a `.cixpkg` ([ADR-0201](../adr/0201-artifacts-are-retrievable-and-self-publishing.md), [ADR-0328](../adr/0328-cix-produces-no-tarball.md)). See [`kernel-build-and-ab-updates.md`](kernel-build-and-ab-updates.md) for how the host roll uses this mechanism for the kernel.

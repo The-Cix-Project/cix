@@ -14,7 +14,7 @@ cixctl --host=<host-ip> health
 
 `{"status": "ok"}` means it's up. Every later command takes the same `--host=`; it is left out below for brevity.
 
-If an operator has turned on write-gating ([security.md](security.md)), log in once. The token is saved in `~/.cixctl_token` and sent automatically from then on:
+A fresh host answers without a login. Once any directory user holds the `identity:write` permission, every request except `health` needs one, reads included ([ADR-0317](../adr/0317-permissions-are-declared-by-the-api-contract.md), [security.md](security.md)). Log in once; the token is saved in `~/.cixctl_token` and sent automatically until the session idles out (15 minutes by default):
 
 ```sh
 cixctl login --username=<user>      # prompts for the password

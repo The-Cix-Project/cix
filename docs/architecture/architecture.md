@@ -2,7 +2,7 @@
 
 A map of the system's components and how they connect — *what exists now*, not a decision record. For why a thing is built the way it is, see [`../adr/`](../adr/); for what has shipped and how it was verified, [`../roadmap/ROADMAP.md`](../roadmap/ROADMAP.md).
 
-**Mermaid rather than a hand-drawn SVG, deliberately** ([cix#582](https://git.home.arpa/itdlabs/cix/issues/582)). The diagram this replaced was laid out by hand, which made it expensive to change, so it was not changed: its own title said *"as of Part 92"* while ROADMAP was past 270, and it was missing most of a month's architecture. A text source diffs, reviews and greps like everything else in this tree, adding a box is adding a line, and `test_docindex` can assert that every component with a daemon source file appears here — a check that is impossible against coordinates and trivial against prose. The ADR corpus made the same argument for itself, and 335 ADRs stayed current while one SVG did not.
+**Mermaid rather than a hand-drawn SVG, deliberately** ([ADR-0334](../adr/0334-the-architecture-diagram-is-generated-from-text.md), #582). The diagram this replaced was laid out by hand, which made it expensive to change, so it was not changed: its own title said *"as of Part 92"* while ROADMAP was past 270, and it was missing most of a month's architecture. A text source diffs, reviews and greps like everything else in this tree, adding a box is adding a line, and `test_docindex` can assert that every component with a daemon source file appears here — a check that is impossible against coordinates and trivial against prose. The ADR corpus made the same argument for itself, and 335 ADRs stayed current while one SVG did not.
 
 **Several small diagrams rather than one large one, also deliberately.** A renderer scales a chart to the page width, so one chart holding every box renders every label too small to read — measured on the first version of this page, which the owner found *"a little crazy small"*. One overview plus a diagram per layer keeps each legible, and it is what [ADR-0334](../adr/0334-the-architecture-diagram-is-generated-from-text.md)'s own clause 5 asks for: the picture carries the shape, the prose carries the detail.
 
@@ -32,10 +32,10 @@ flowchart TB
 
 Every capability either surface offers **exists as a REST endpoint first** — the API-First Mandate ([ADR-0005](../adr/0005-api-first-mandate.md)). Neither holds namespace, cgroup, mount, rtnetlink or filesystem logic, and **no other process links `container.h`**.
 
-- **`cixctl`** — one subcommand per endpoint, plus `console`, a real terminal over a hand-rolled WebSocket ([ADR-0043](../adr/0043-container-console-exec-websocket.md)).
+- **`cixctl`** — commands generated from the contract, family by family ([ADR-0418](../adr/0418-the-cli-is-derived-from-the-contract-and-a-resource-family-is-one-name.md)), plus `console`, a real terminal over a hand-rolled WebSocket ([ADR-0043](../adr/0043-container-console-exec-websocket.md)).
 - **Web dashboard** — vanilla HTML/CSS/JS, no framework and no bundler, served by cixd. `web/api.js` is generated from `openapi.yaml` by `apigen`.
 - **Physical console** — video (`tty0`) and serial (`ttyS0`), a PID 1-spawned `cixctl` ([ADR-0034](../adr/0034-console-login-via-supervised-cixctl.md)).
-- **MCP clients** — an LLM agent such as Claude Code in agent-1, through the **MCP gateway** at `POST /v1/mcp` ([ADR-0368](../adr/0368-cixd-serves-the-api-as-mcp-tools.md)). It is part of cixd, not a separate process. Each tool is one operation the contract marks `x-cix-mcp: tool`, from a table `apigen` generates. A call is checked against that operation's own permission and runs the operation's own handler in-process. A write through it announces its `x-cix-invalidates` as a REST write does. It is off until an operator turns it on, and an agent authenticates as its own directory user in `cix-agents`.
+- **MCP clients** — an LLM agent such as Claude Code, through the **MCP gateway** at `POST /v1/mcp` ([ADR-0368](../adr/0368-cixd-serves-the-api-as-mcp-tools.md)). It is part of cixd, not a separate process. Each tool is one operation the contract marks `x-cix-mcp: tool`, from a table `apigen` generates. A call is checked against that operation's own permission and runs the operation's own handler in-process. A write through it announces its `x-cix-invalidates` as a REST write does. It is off until an operator turns it on, and an agent authenticates as its own directory user in `cix-agents`.
 
 ## cixd
 
@@ -130,7 +130,7 @@ flowchart LR
     config["cix-config partition<br/>mounted at /config"] --> cfg["state/<br/>networks, dns, pki, ldap, ntp,<br/>site, definitions, schedules"]
 ```
 
-Everything cixd owns lives under `BASE_DIR` on the real `cix-containers` partition ([ADR-0018](../adr/0018-containers-partition-for-base-dir-persistence.md)), except what a storage role moves to a disk of its own — and the platform's own definition of itself. That is configuration, so `STATE_DIR` is `/config/state` on the OS disk's `cix-config` partition ([cix#250](https://git.home.arpa/itdlabs/cix/issues/250)), which an A/B update does not touch.
+Everything cixd owns lives under `BASE_DIR` on the real `cix-containers` partition ([ADR-0018](../adr/0018-containers-partition-for-base-dir-persistence.md)), except what a storage role moves to a disk of its own — and the platform's own definition of itself. That is configuration, so `STATE_DIR` is `/config/state` on the OS disk's `cix-config` partition (#250), which an A/B update does not touch.
 
 An **image** is a set of immutable, content-addressed rootfs trees, one per version, the version being a hash of the installed package set ([ADR-0107](../adr/0107-package-image-versioning.md), [ADR-0108](../adr/0108-image-version-content-hash.md)). **An image's content comes only from its packages** ([ADR-0333](../adr/0333-an-images-content-comes-only-from-packages.md)) — the platform writes nothing into one. A container pins the version current when it was created and keeps running it.
 

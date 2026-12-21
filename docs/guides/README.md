@@ -8,7 +8,7 @@ Task-oriented "how do I do X" instructions for building, installing, operating, 
 |---|---|
 | [`quickstart.md`](quickstart.md) | The fastest real path to a first running container |
 | [`installing.md`](installing.md) | Building and using the installer ISO: Secure Boot, partitioning, first boot |
-| [`building-cix.md`](building-cix.md) | Compiling `cixd`/`cixctl`/`web` — self-hosted, on a running Cix box |
+| [`building-cix.md`](building-cix.md) | What a Cix build needs, how a release is cut and reaches a host as a publish, and building an installer ISO on a running box |
 
 **Operating** — running and administering an installed box day to day:
 
@@ -20,7 +20,7 @@ Task-oriented "how do I do X" instructions for building, installing, operating, 
 | [`containers-and-services.md`](containers-and-services.md) | Running containers and declaring them as deployments |
 | [`images.md`](images.md) | Images: manifests, image recipes, versions, and reclaiming old versions |
 | [`network-services.md`](network-services.md) | DNS, DHCP, NTP and syslog: standing them up, registering servers, health and drain |
-| [`staying-updated.md`](staying-updated.md) | Keeping an already-installed system current: control plane + packages |
+| [`staying-updated.md`](staying-updated.md) | Keeping an already-installed system current: the host roll for the control plane and kernel, and packages |
 | [`rolling.md`](rolling.md) | What rolls and how far: source policy (channel, depth `n`/`n-1`), the recipe and `cbs revise`, and what an image takes (`rolling` entries, artifact policy) |
 | [`administration.md`](administration.md) | Monitoring, backup/restore, and disk management day to day |
 | [`storage.md`](storage.md) | Disks, the five assignable roles and what each is for, btrfs vs ext4, snapshots and quotas |
@@ -34,7 +34,7 @@ Task-oriented "how do I do X" instructions for building, installing, operating, 
 | Guide | Job |
 |---|---|
 | [`writing-recipes.md`](writing-recipes.md) | The complete `pkg` recipe format, with a real worked example |
-| [`remote-development.md`](remote-development.md) | Pushing local (or server-compiled) changes onto a real box with no SSH, and proving they landed |
-| [`kernel-build-and-ab-updates.md`](kernel-build-and-ab-updates.md) | Producing a kernel and rolling it out through the A/B slot mechanism |
+| [`remote-development.md`](remote-development.md) | Getting a change onto a real box with no SSH, through a compile probe and a release, and proving it landed |
+| [`kernel-build-and-ab-updates.md`](kernel-build-and-ab-updates.md) | How a kernel reaches a host through the host roll and the A/B slots, and how to roll one back |
 
 Unlike `docs/adr/`, these are living documents with no numeric prefix — edited in place as the mechanism each one documents changes, not an append-only historical sequence. See `docs/README.md`'s own "Taxonomy and naming" section for the full rule.

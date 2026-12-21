@@ -10,12 +10,12 @@ The usage text printed by `cixctl <command>` with missing or wrong arguments is 
 cixctl [--host=ADDR] [--port=N] [--json] <command> [args...]
 ```
 
-- `--host=`/`--port=`: default `127.0.0.1:80`, or `$CIXCTL_HOST` and `$CIXCTL_PORT` when set (#667), so a workload container whose API is elsewhere can set them once, as agent-1's `/etc/profile` does (ADR-0366). A flag overrides the variable, and a `CIXCTL_PORT` that is not a port from 1 to 65535 is refused rather than replaced by the default.
+- `--host=`/`--port=`: default `127.0.0.1:80`, or `$CIXCTL_HOST` and `$CIXCTL_PORT` when set (#667), so a workload container whose API is elsewhere can set them once, in its `/etc/profile` for example (ADR-0366). A flag overrides the variable, and a `CIXCTL_PORT` that is not a port from 1 to 65535 is refused rather than replaced by the default.
 - `--json`: print the raw API response instead of the formatted text. It is a global flag and goes before the command (`cixctl --json show running-config`). `console`, `container files show` and `container files set` have no JSON form: a console is an interactive session, `get` returns raw file bytes, and `put` returns `204 No Content`.
-- Running `cixctl` with no command from a terminal (`isatty(stdin)`) starts an **interactive shell**: one line per command, over one connection. With stdin piped or redirected it prints the usage error instead, so scripts are unaffected. The prompt is the connected daemon's site identity (`GET /system/site`: `instance.site.domain`, or `instance.domain` when no site tier is set, e.g. `lab.uk.home.arpa> `). The prompt ends in `>`, or `#` while logged in (`GET /whoami`, ADR-0164), refreshed after every `login`/`logout`. `exit` and `quit` work inside the shell only; `help` works in both.
+- Running `cixctl` with no command from a terminal (`isatty(stdin)`) starts an **interactive shell**: one line per command, over one connection. With stdin piped or redirected it prints the usage error instead, so scripts are unaffected. The prompt is the connected daemon's site identity (`GET /system/site`: `instance.site.domain`, or `instance.domain` when no site tier is set, e.g. `lab.example.org> `). The prompt ends in `>`, or `#` while logged in (`GET /whoami`, ADR-0164), refreshed after every `login`/`logout`. `exit` and `quit` work inside the shell only; `help` works in both.
 - **`cixctl help`** lists the command groups, short enough to fit a screen. **`cixctl help COMMAND [SUB...]`** prints every entry beginning with those words, so `help container` shows every container command and `help container run` just that one. **`cixctl help all`** prints the whole reference. `cixctl --help` is the group list too. All of them read the one help text (#438).
 - **Exit codes**: `0` success, `1` the API call failed (a non-2xx response, or the daemon could not be reached), `2` a usage error (bad flags, unknown subcommand), detected before any network call.
-- **Authentication ([ADR-0144](../adr/0144-host-authentication-and-real-ldap.md))**: once gating is active (see [Host authentication](../api/README.md#host-authentication-adr-0144)), every command needs a session holding the permission its operation declares, reads included ([#541](https://git.home.arpa/itdlabs/cix/issues/541)). Run `login` once; later invocations on the same machine authenticate with the saved token until `logout` or the session's idle timeout. Only `login`, `logout`, `health` and the prompt's own `whoami` check need none. A command the session lacks the permission for fails with the permission it needs named in the message.
+- **Authentication ([ADR-0317](../adr/0317-permissions-are-declared-by-the-api-contract.md))**: once any user holds the `identity:write` permission (see [Host authentication](../api/README.md#host-authentication-adr-0144)), every command needs a session holding the permission its operation declares, reads included (#541). Run `login` once; later invocations on the same machine authenticate with the saved token until `logout` or the session's idle timeout. Only `login`, `logout`, `health` and the prompt's own `whoami` check need none. A command the session lacks the permission for fails with the permission it needs named in the message.
 
 ## Commands generated from the contract
 
@@ -45,7 +45,7 @@ Both get their candidates from `cixctl __complete`, a hidden helper that reads t
 - **A name completes from the box, in the interactive shell** (ADR-0418 decision 6; `__complete` and the shell scripts make no HTTP call). A positional that is a path parameter completes from its collection's list, with the kind generated from the contract (`build/generated/cli_ops.h`). A listing that names one thing twice, such as a package installed in two images, offers it once:
 
   ```
-  cixctl container start d<TAB>    -> dns-1  dns-2  dhcp-1  dhcp-2  dav
+  cixctl container start w<TAB>    -> web-1  web-2  worker
   cixctl schedule run h<TAB>       -> host-roll
   ```
 
@@ -57,7 +57,7 @@ The command tree is data in `cli/src/cmdtree.h`. `test_clitree` re-derives the c
 
 ## A family is one name
 
-Since 0.2.57-768 a family of commands is one word, the way the API's paths are one ([ADR-0418](../adr/0418-the-cli-is-derived-from-the-contract-and-a-resource-family-is-one-name.md)). An old command is refused and names its replacement, with exit 2; nothing runs under the old name. Arguments and flags are unchanged.
+A family of commands is one word, the way the API's paths are one ([ADR-0418](../adr/0418-the-cli-is-derived-from-the-contract-and-a-resource-family-is-one-name.md)). The hyphenated spellings below are unknown commands now (exit 2), with no alias; the table maps them for anyone updating an old script. Arguments and flags are unchanged.
 
 | Before | Now |
 |---|---|
@@ -73,7 +73,7 @@ Since 0.2.57-768 a family of commands is one word, the way the API's paths are o
 | `pkg cache-config`, `cache-status`, `cache-clear` | `pkg cache config`, `status`, `clear` |
 | `pkg source-catalogue`, `pkg source-policy` | `pkg source catalogue`, `pkg source policy` |
 
-The REST paths moved in the same release; the API README's [path table](../api/README.md#paths-moved-in-0257-768-adr-0418) lists them. Operation names, and so MCP tool names, did not change.
+The REST paths moved with them (0.2.57-768); the API README's [path table](../api/README.md#paths-moved-in-0257-768-adr-0418) lists them. Operation names, and so MCP tool names, did not change.
 
 ## The pager
 
@@ -102,7 +102,7 @@ cixctl --host=NEWBOX image recipe add --name=toolchain --file=recipes/image/tool
 cixctl --host=NEWBOX image materialize toolchain
 ```
 
-`--file=` is a local path. Image recipes live in the [cix-recipes](https://git.home.arpa/itdlabs/cix-recipes) repository as flat `<name>@<version>.json` files ([ADR-0308](../adr/0308-recipes-are-their-own-repository-flat.md)); the path above is relative to a checkout of it. `image materialize` creates the image if it does not exist, declares its manifest from the image recipe of the same name, and installs every package in it (#141). An install that finds an approved prebuilt artifact verifies it and stages it without composing a build sandbox, so a host with no compiler can materialize a build image ([ADR-0225](../adr/0225-build-images-are-composed-from-packages.md)). A package that arrives as another's build dependency is reported as `already present`, not as an error.
+`--file=` is a local path. Image recipes live in the [cix-recipes](https://github.com/The-Cix-Project/cix-recipes) repository as flat `<name>@<version>.json` files ([ADR-0308](../adr/0308-recipes-are-their-own-repository-flat.md)); the path above is relative to a checkout of it. `image materialize` creates the image if it does not exist, declares its manifest from the image recipe of the same name, and installs every package in it (#141). An install that finds an approved prebuilt artifact verifies it and stages it without composing a build sandbox, so a host with no compiler can materialize a build image ([ADR-0225](../adr/0225-build-images-are-composed-from-packages.md)). A package that arrives as another's build dependency is reported as `already present`, not as an error.
 
 ## Configuration as a document
 
@@ -127,23 +127,23 @@ $ cixctl --json show running-config > c.json
 $ vi c.json
 $ cixctl config diff --file=c.json --section=resolver
 resolver             changed    appliable
-  replace  nameservers[1]               192.168.15.100 -> 9.9.9.9
+  replace  nameservers[1]               192.0.2.53 -> 9.9.9.9
 1 supplied, 1 changed, 1 appliable, 0 blocked
 $ cixctl config apply --file=c.json --section=resolver
 ```
 
-Nine sections are replaced whole, the ones a single setter owns: site, daemon, resolver, time, zswap, swap, backup, dns_forwarders, ldap. Lists keyed by a name -- among them package_sources and package_repositories (ADR-0324) -- are reconciled element by element. The rest show in a diff and refuse an apply; use their own commands (`container`, `network`, `dns`, `pkg`, …). A section is replaced whole, so send back every field it renders. Secrets cannot be set this way: the document never carries them, and applying a section leaves its secret untouched.
+Eleven sections are replaced whole, the ones a single setter owns: site, daemon, resolver, time, zswap, wireless, storage_quota, swap, backup, dns_forwarders, ldap. Lists keyed by a name -- among them package_sources and package_repositories (ADR-0324) -- are reconciled element by element. The rest show in a diff and refuse an apply; use their own commands (`container`, `network`, `dns`, `pkg`, …). A section is replaced whole, so send back every field it renders. Secrets cannot be set this way: the document never carries them, and applying a section leaves its secret untouched.
 
 ## Session and identity
 
 | Command | |
 |---|---|
-| `login [--username=NAME] [--password=PASS]` | Authenticate. Prompts for whichever is not given, with echo off for the password. Saves the session token to `~/.cixctl_token` (mode `0600`). Succeeds with nothing enforced on a daemon where gating was never activated. In the interactive shell the prompt reads `HOST (login required)>` when the host is gated and there is no session (#544) |
+| `login [--username=NAME] [--password=PASS]` | Authenticate. Prompts for whichever is not given, with echo off for the password. Saves the session token to `~/.cixctl_token` (mode `0600`). Succeeds with nothing enforced while no user holds `identity:write`. In the interactive shell the prompt reads `HOST (login required)>` when the host is gated and there is no session (#544) |
 | `logout` | End the current session, if any, and remove the saved token. Always succeeds |
 | `site show` | This install's `instance_name`/`site_name`/`domain_suffix` |
 | `site set [--instance-name=NAME] [--site-name=NAME] [--domain-suffix=NAME]` | Set them |
 | `hostauth config show` | `admin_groups`, `idle_timeout_seconds` and the LDAP backend settings |
-| `hostauth config set [--admin-group=NAME ...] [--idle-timeout-seconds=N] [--ldap-enable \| --ldap-disable] [--ldap-server=HOST ...] [--ldap-port=N] [--ldap-tls \| --no-ldap-tls] [--ldap-base-dn=NAME]` | Change only the flags given (the command fetches the current config first). Write-gating activates as soon as a real user is a member of one of `admin_groups`. `--ldap-tls` (#416) is the daemon's own bind over LDAPS; `ldap config set --client-tls` is the separate switch for LDAP clients in containers. `--ldap-enable` is refused (409) when no root CA is bootstrapped |
+| `hostauth config set [--admin-group=NAME ...] [--idle-timeout-seconds=N] [--ldap-enable \| --ldap-disable] [--ldap-server=HOST ...] [--ldap-port=N] [--ldap-tls \| --no-ldap-tls] [--ldap-base-dn=NAME]` | Change only the flags given (the command fetches the current config first). Logins are required as soon as a user who can log in holds `identity:write`, which every admin group grants (ADR-0317, ADR-0369). `--ldap-tls` (#416) is the daemon's own bind over LDAPS; `ldap config set --client-tls` is the separate switch for LDAP clients in containers. `--ldap-enable` is refused (409) when no root CA is bootstrapped |
 | `hostauth session ls` | Every active session (username, source address, login time, expires-in), never a token ([ADR-0152](../adr/0152-hostauth-session-introspection.md)) |
 | `hostauth session revoke USERNAME` | Revoke every session that user holds |
 | `hostauth permission ls` | Which permissions each group grants ([ADR-0317](../adr/0317-permissions-are-declared-by-the-api-contract.md)); a user holds the union over their groups |
@@ -160,7 +160,7 @@ Nine sections are replaced whole, the ones a single setter owns: site, daemon, r
 | `boot` | Build version and time, A/B slot, kernel version |
 | `shutdown` | Stop `cixd`; powers the host off too when `cixd` is PID 1 (an installed system) |
 | `reboot` | Stop `cixd`; restarts the host too when `cixd` is PID 1 |
-| `update [--image=PATH \| --image-url=URL --image-sha256=HEX] [--kernel=PATH]` | Write a control-plane squashfs and/or a kernel to the inactive A/B slot and stage a loader entry for it. Does not reboot. `--image=`/`--kernel=` are paths already on the box; on an installed host, which has no shell, use `--image-url=` with its required `--image-sha256=` |
+| `update [--image=PATH \| --image-url=URL --image-sha256=HEX] [--kernel=PATH]` | Write a control-plane squashfs and/or a kernel to the inactive A/B slot and stage a loader entry for it. Does not reboot. For repairing a host; releases and kernels reach a host through the host roll ([`staying-updated.md`](staying-updated.md)). `--image=`/`--kernel=` are paths already on the box; on an installed host, which has no shell, use `--image-url=` with its required `--image-sha256=` |
 | `boot next [a\|b\|clear]` | Boot the given slot once on the next boot, then return to normal selection. No argument reports what is armed. This is the rollback tool: pinning the loader default instead is sticky and breaks the next update |
 | `boot manager [--path=FILE \| --url=URL --sha256=HEX]` | Report or replace `\EFI\BOOT\BOOTX64.EFI`, the boot manager both slots share (#469). Does not reboot |
 | `assembly status` | What control-plane assembly is doing, and where the assembled root is (`image_path`, ready for `update --image=`) with its size, mtime and completeness |
@@ -171,10 +171,10 @@ Nine sections are replaced whole, the ones a single setter owns: site, daemon, r
 | `boot console show` | The boot console parameters, and the options line each loader entry carries (#24) |
 | `boot console set [--console=NAME ...] [--extra="..."]` | Set them. `--console` is repeatable and ordered (`--console=tty0 --console=ttyS0,115200n8`). Rewrites the loader entries; takes effect at the next boot. Everything from `root=` onward is left alone |
 | `kmod build [--version=VERSION] [--symbol=CONFIG_FOO ...] [--upgrade] [--wait] [--keep-on-failure]` | A `pkg hostbuild kernel` with extra `=m` module symbols merged into the kernel config (ADR-0159). Takes effect after a reboot onto the new kernel |
-| `iso build [--disk=DEV] [--ip=A.B.C.D] [--prefix=N] [--gateway=A.B.C.D] [--interface=IFNAME] [--wait]` | Assemble an installer ISO on the host from the latest `cix` and `kernel` hostbuild artifacts and the `iso-builder` image ([ADR-0064](../adr/0064-rest-driven-iso-assembly.md), [ADR-0358](../adr/0358-the-installer-iso-is-built-from-the-iso-builder-image.md)). Every flag is optional; with none, the installer asks for everything at install time |
+| `iso build [--disk=DEV] [--ip=A.B.C.D] [--prefix=N] [--gateway=A.B.C.D] [--interface=IFNAME] [--wait]` | Assemble an installer ISO on the host from the assembled root, the `kernel` hostbuild's `bzImage`, and the `iso-builder` image, whose `cix-installer-tools` must be the root's release ([ADR-0064](../adr/0064-rest-driven-iso-assembly.md), [ADR-0358](../adr/0358-the-installer-iso-is-built-from-the-iso-builder-image.md)). Every flag is optional; with none, the installer asks for everything at install time |
 | `iso status` | State, `iso_path` and error of the most recent ISO build |
 | `iso publish [--wait]` | Put the ISO and its signature in the artifact cache |
-| `iso published` | Installer ISOs this host has published, newest first — one line per (ISO, repository), since a publish to three repositories is three facts. A log of what left the box, separate from `iso status`, which is the one on it now ([#428](https://git.home.arpa/itdlabs/cix/issues/428)) |
+| `iso published` | Installer ISOs this host has published, newest first — one line per (ISO, repository), since a publish to three repositories is three facts. A log of what left the box, separate from `iso status`, which is the one on it now (#428) |
 | `signing-keys [show]` | Whether this host holds the Secure Boot signing key pair `iso build` needs, and the certificate's identity |
 | `signing-keys set --key=PATH --cert=PATH` | Install the pair ([ADR-0212](../adr/0212-signing-keys-over-rest.md)). The private key is never returned by any endpoint |
 | `signing-keys clear` | Remove it from this host |
@@ -233,7 +233,7 @@ Runbooks: [`kernel-build-and-ab-updates.md`](kernel-build-and-ab-updates.md) and
 |---|---|
 | `sysctl [show]` | Every host-level sysctl persisted for reapply at boot (ADR-0160) |
 | `sysctl get KEY` | The live value of one key, persisted or not |
-| `sysctl set KEY --value=V [--value=V ...] [--no-persist]` | Write `/proc/sys` live. No allowlist; host-auth write-gating is the only access control. Repeat `--value=` for a tuple (`net.ipv4.ip_local_port_range --value=32768 --value=60999`). Persisted for boot unless `--no-persist` |
+| `sysctl set KEY --value=V [--value=V ...] [--no-persist]` | Write `/proc/sys` live. No allowlist; the `system:write` permission is the only access control. Repeat `--value=` for a tuple (`net.ipv4.ip_local_port_range --value=32768 --value=60999`). Persisted for boot unless `--no-persist` |
 | `sysctl rm KEY` | Stop reapplying it at boot; the live value is untouched |
 | `kmod [ls]` | Loaded kernel modules (`/proc/modules`, ADR-0159) |
 | `kmod show NAME` | `modinfo`: description, parameters, dependencies, in-tree or not |
@@ -312,12 +312,13 @@ container run --name=NAME --image=IMAGE
     [--console=NAME=/path [args] ...]
     [--memory-max=BYTES] [--memory-swap-max=BYTES] [--pids-max=N]
     [--cpu-max="QUOTA PERIOD"] [--cpuset=0-1,3]
-    [--disk-quota=BYTES] [--disk=NAME] [--volume=NAME:/path[:ro] ...]
+    [--disk-quota=BYTES] [--volume=NAME:/path[:ro] ...]
     [--network=NAME[:IP] ...] [--ip-forward] [--route=DEST/PREFIX:VIA ...]
     [--interface=NAME ...] [--dns-register] [--dns-server=A.B.C.D ...]
     [--device=ID ...] [--optional-device=ID ...] [--reserve-devices] [--cap-add=CAP_NAME ...]
-    [--userns] [--ksm] [--capture-output]
-    [--ldap-client] [--ldap-allow-group=NAME ...]
+    [--userns] [--ksm] [--capture-output] [--rootfs=ephemeral|persistent]
+    [--ldap-client] [--ldap-allow-group=NAME ...] [--ldap-deny-group=NAME ...]
+    [--ldap-login-shell=PATH] [--ldap-login-home=PATH]
     [--ldap-provision] [--ldap-user=NAME] [--ldap-group=NAME] [--ldap-uid=N] [--ldap-secret-dir=PATH]
     [--pki-issue | --pki-cert=NAME] [--pki-cert-dir=PATH] [--pki-days=N]
     [--restart=always|on-failure|unless-stopped] [--restart-delay=N]
@@ -363,7 +364,7 @@ The web dashboard's console is a real VT as well ([ADR-0243](../adr/0243-the-das
 
 ## Deployments
 
-A deployment is a stored container definition: what to run and where. Deployment recipes live in the [cix-recipes](https://git.home.arpa/itdlabs/cix-recipes) repository as `recipes/deployment/<name>@<version>.json` ([ADR-0308](../adr/0308-recipes-are-their-own-repository-flat.md)) and arrive through `pkg sync`, or are published directly:
+A deployment is a stored container definition: what to run and where. Deployments are a site's own: they live in the site's own repository, added as a recipe source, as `recipes/deployment/<name>@<version>.json` ([ADR-0396](../adr/0396-a-sites-deployments-live-in-the-sites-own-repository.md)), never in the public cix-recipes. They arrive through `pkg sync`, or are published directly:
 
 | Command | |
 |---|---|
@@ -379,7 +380,7 @@ A volume's lifetime is independent of any container: deleting a container never 
 
 | Command | |
 |---|---|
-| `volume create --name=NAME [--disk=DISK] [--owner-uid=N --owner-gid=N]` | Create one. Without an owner it belongs to root, which a non-root workload cannot write to (#102) |
+| `volume create --name=NAME [--disk=DISK] [--owner-uid=N --owner-gid=N] [--adopt] [--nocow]` | Create one. Without an owner it belongs to root, which a non-root workload cannot write to (#102). `--adopt` makes an existing filesystem on `--disk` the volume, and Cix never changes its data ([ADR-0390](../adr/0390-a-volume-can-adopt-an-existing-filesystem.md)); `--nocow` turns off btrfs copy-on-write on the new, empty root, for a database ([ADR-0405](../adr/0405-a-volume-can-be-created-without-copy-on-write.md)) |
 | `volume owner NAME --uid=N --gid=N [--recursive]` | Hand it to an account. `--recursive` also rewrites ownership of what is already inside |
 | `volume owner NAME --root` | Hand it back to root |
 | `volume ls` / `volume show NAME` | List / inspect one (disk, host path, creation time) |
@@ -491,7 +492,7 @@ See [`networking.md`](networking.md).
 | `pkg ls` | Every known package, installed or in flight. A failure names the pipeline stage it reached and what happened there, `STATE:STAGE[.PHASE]/STATUS`, such as `failed:fetch/failed` or `failed:build.check/failed` (#101, ADR-0256) |
 | `pkg install --name=NAME [--image=IMAGE] [--version=VERSION] [--upgrade] [--keep-on-failure]` | Install or upgrade a package; an omitted version resolves by the package's policy. `--keep-on-failure` keeps a failed build's container for inspection ([Debugging a failed build](../api/README.md#debugging-a-failed-build-keep_on_failure-adr-0175-issue-35)) |
 | `pkg rm NAME[@IMAGE]` | Uninstall |
-| `pkg hostbuild NAME [--version=VERSION] [--wait] [--deploy] [--upgrade] [--keep-on-failure]` | Build or fetch a host artifact (`kernel`, `cix`) instead of installing into an image ([the hostbuild variant](writing-recipes.md#the-hostbuild-variant)). `--upgrade` reruns an installed one whose recipe version moved. `--deploy` implies `--wait` and then writes the result to the inactive slot with `update` (`kernel` and `cix`); it does not reboot |
+| `pkg hostbuild NAME [--version=VERSION] [--wait] [--deploy] [--upgrade] [--keep-on-failure]` | Build or fetch a host artifact (`kernel`) instead of installing into an image ([the hostbuild variant](writing-recipes.md#the-hostbuild-variant)); `cix` is refused, since a release reaches a host as a rolling entry of `cix-root` ([ADR-0380](../adr/0380-cix-is-followed-in-cix-root-and-a-release-is-a-publish.md)). The host roll runs this for the kernel itself. `--upgrade` reruns an installed one whose recipe version moved. `--deploy` implies `--wait` and then runs `update --kernel=` with the new `bzImage`; it does not reboot, and the update is refused (409) while the running root carries no modules for that kernel (#568) |
 | `pkg resume --name=NAME [--image=IMAGE] [--version=VERSION] [--keep-on-failure]` | Continue a kept failed build in place, keeping its extracted source ([Continuing a kept build](../api/README.md#continuing-a-kept-build-in-place-post-pkgresume-adr-0177-issue-46)) |
 | `pkg cancel --name=NAME [--image=IMAGE]` | Stop an in-flight build, or release a slot whose build container has gone (#213, #339) |
 | `pkg update-all` | Start an upgrade for the first installed package whose recipe version has moved on; run it again to take the next |
@@ -519,7 +520,7 @@ See [`networking.md`](networking.md).
 | `pkg policy clear NAME` | Back to the default |
 | `pkg upstreams` | The upstream discovery kinds a recipe may declare, and their channels ([ADR-0255](../adr/0255-a-recipe-is-a-rule-not-a-version.md)) |
 | `pkg source catalogue` | What upstream has published, against what this platform has recipes for |
-| `pkg trusted-origins ls \| add ORIGIN \| rm ORIGIN \| set [ORIGIN...]` | The origins trusted to authenticate a release by origin (ADR-0323, rung 4): a recipe's `verify origin` counts only when its source's origin is listed. A fresh host trusts none; add the owner's forge with `add https://git.home.arpa` |
+| `pkg trusted-origins ls \| add ORIGIN \| rm ORIGIN \| set [ORIGIN...]` | The origins trusted to authenticate a release by origin (ADR-0323, rung 4): a recipe's `verify origin` counts only when its source's origin is listed. A fresh host trusts none; add your own forge with `add https://<forge>` |
 | `pkg bad-versions ls \| clear NAME VERSION` | Package versions that failed at runtime after a roll (ADR-0323): the container went back, and rolling skips any image version carrying one until the package has a newer recipe or it is cleared here. `@IMAGE` names an image version marked when no package differed |
 | `pkg upstream-keys ls NAME \| add NAME --fingerprint=FPR --file=KEY.asc \| rm NAME FPR` | OpenPGP keys that may authenticate NAME's upstream releases (ADR-0318), with the SOURCE whose catalogue supplied each (ADR-0326) -- the normal route, as `recipes/keys/NAME@FPR.asc`. `add` and `rm` are for a host's own key: `add` is refused unless FPR is the key's own fingerprint, and neither touches a catalogue key |
 | `pkg source policy ls` | Which upstream release each package builds |
@@ -531,7 +532,7 @@ See [`networking.md`](networking.md).
 | `pkg cache sources drop --recipe=NAME --version=VERSION` / `pkg cache sources drop --sha256=HEX` | Drop one source's cached or partial files, without clearing the rest: by recipe, the files its fetch left in the sources directory and its source-cache entries; by sha256, one source-cache entry. Lists what it removes. 404 when nothing matches, 409 while a package job may be fetching that recipe (#808) |
 | `pkg repository ls` / `pkg repository add NAME --url=URL [--token=TOKEN] [--push=on\|off]` / `pkg repository set NAME [--url=URL] [--token=TOKEN \| --clear-token] [--push=on\|off]` / `pkg repository rm NAME` | Where built packages come from, in order ([ADR-0324](../adr/0324-many-recipe-sources-and-many-package-repositories.md)): mirrors tried in turn, every copy verified, so order is speed and never trust. `--push=on` makes a fresh build publish its result there ([ADR-0201](../adr/0201-artifacts-are-retrievable-and-self-publishing.md)); off by default, needs a token. Every repository marked push gets its own copy |
 | `pkg artifact-publish NAME` | Publish an already-built artifact without rebuilding it |
-| `pkg artifact-export NAME [--out=FILE]` | Download a hostbuild package's artifact (`kernel`, `cix`) to a local file, a `.cixpkg` written by `cbs package` and named `{name}-{version}.cixpkg` by default (ADR-0328) |
+| `pkg artifact-export NAME [--out=FILE]` | Download a hostbuild package's artifact (`kernel`) to a local file, a `.cixpkg` written by `cbs package` and named `{name}-{version}.cixpkg` by default (ADR-0328) |
 
 ### The pipeline
 
@@ -544,4 +545,4 @@ See [`networking.md`](networking.md).
 | `pipeline revoke publish\|roll\|deploy TARGET` | Take back an approval that has not been used yet (#381) |
 | `pipeline config [--run-retention=N] [--gate-publish=on\|off] [--gate-roll=on\|off] [--gate-deploy=on\|off]` | Pipeline settings |
 
-See [`writing-recipes.md`](writing-recipes.md) for the recipe format, and [`kernel-build-and-ab-updates.md`](kernel-build-and-ab-updates.md) / [`building-cix.md`](building-cix.md) for the runbooks built on `pkg hostbuild`.
+See [`writing-recipes.md`](writing-recipes.md) for the recipe format, [`kernel-build-and-ab-updates.md`](kernel-build-and-ab-updates.md) for how the kernel reaches a host, and [`building-cix.md`](building-cix.md) for releasing Cix itself.

@@ -1,6 +1,6 @@
 # Images
 
-An image is what a container runs from: a root filesystem made of **the files of its declared packages and nothing else** ([ADR-0333](../adr/0333-an-images-content-comes-only-from-packages.md)). It used to also carry a small platform-created baseline — device nodes, directories, `nsswitch.conf`, the host's CA bundle — and that is gone: all of it was per-container state and is now created for each container when it starts, so a change to it reaches containers on existing images instead of only newly created ones. Nothing else enters an image — nothing is copied from any host ([ADR-0209](../adr/0209-derived-images-and-one-container-mechanism.md), [ADR-0225](../adr/0225-build-images-are-composed-from-packages.md)).
+An image is what a container runs from: a root filesystem made of **the files of its declared packages and nothing else** ([ADR-0333](../adr/0333-an-images-content-comes-only-from-packages.md)). Device nodes, `/run`, `nsswitch.conf` and the CA bundle are per-container state, created for each container when it starts. Nothing else enters an image — nothing is copied from any host ([ADR-0209](../adr/0209-derived-images-and-one-container-mechanism.md), [ADR-0225](../adr/0225-build-images-are-composed-from-packages.md)).
 
 Three ideas carry the whole model:
 
@@ -12,7 +12,7 @@ Every command below is `cixctl` against a real host (`--host=` implied). The req
 
 ## Building an image from its recipe
 
-The normal path. Image recipes live in the [cix-recipes](https://git.home.arpa/itdlabs/cix-recipes) repository as `recipes/image/<name>@<version>.json` and reach a host with the recipe sync (`cixctl pkg sync`); for each image name, the highest recipe version is the one used. Then:
+The normal path. Image recipes live in the [cix-recipes](https://github.com/The-Cix-Project/cix-recipes) repository as `recipes/image/<name>@<version>.json` and reach a host with the recipe sync (`cixctl pkg sync`); for each image name, the highest recipe version is the one used. Then:
 
 ```sh
 cixctl image recipe ls
@@ -69,7 +69,7 @@ An image recipe is a JSON document ([ADR-0311](../adr/0311-an-image-recipe-is-js
 }
 ```
 
-Each entry is a package, a mode (`pinned` or `rolling`) and a version. The old `image_packages=` line in a `.sh` file is no longer read (cix#569). An image that runs containers needs a C library in it — a freshly created image has none, and creating a container from one is refused with `image "NAME" has no C library -- install a libc package (glibc) into it before running a container from it`. Declare `glibc` like any other package.
+Each entry is a package, a mode (`pinned` or `rolling`) and a version. An image that runs containers needs a C library in it — a freshly created image has none, and creating a container from one is refused with `image "NAME" has no C library -- install a libc package (glibc) into it before running a container from it`. Declare `glibc` like any other package.
 
 Publish it to the host:
 
@@ -110,8 +110,8 @@ cixctl image manifest rm --image=tools --package=curl
 ## How an image moves forward
 
 - **Installing produces a new version.** Each install into an image produces a new immutable version and makes it current. New containers are created from the current version.
-- **Rolling entries rebuild on their own.** Publishing a new recipe version of a package queues a rebuild of every image that tracks that package as `rolling` with a floor at or below it. `cixctl pkg rebuilds` lists rebuilds queued but not started; `cixctl pipeline` shows where each one stands. Which version counts as highest can be changed per package ([ADR-0188](../adr/0188-per-package-rolling-policy.md)).
-- **Existing containers stay where they are** unless they were created with `--follow-rolling` (or `follow_rolling` in a deployment), in which case they are restarted onto the new version, spread over the jitter window from `cixctl rolling-config` ([ADR-0124](../adr/0124-pkg-redesign-part5-rolling-containers-and-restart-jitter.md)). When a container's pinned version moves, its root filesystem is seeded again from the new version ([ADR-0277](../adr/0277-a-container-rootfs-is-derived-from-its-image.md)).
+- **Rolling entries rebuild on their own.** Publishing a new recipe version of a package queues a rebuild of every image that tracks that package as `rolling` with a floor at or below it. `cixctl pkg rebuilds` lists rebuilds queued but not started; `cixctl pipeline` shows where each one stands. Which version counts as highest can be changed per package ([ADR-0188](../adr/0188-per-package-rolling-policy.md)). In an image with at least one rolling entry, a dependency the image did not declare follows its newest published version too ([ADR-0378](../adr/0378-a-rolling-images-dependencies-roll-with-it.md)).
+- **Existing containers stay where they are** unless they were created with `--follow-rolling` (or `follow_rolling` in a deployment), in which case they are restarted onto the new version once the image has settled (no package job in flight for it, [ADR-0374](../adr/0374-a-container-rolls-once-its-image-has-settled.md)), spread over the jitter window from `cixctl rolling-config` ([ADR-0124](../adr/0124-pkg-redesign-part5-rolling-containers-and-restart-jitter.md)), one member of a roll group at a time (ADR-0385). A container that fails on the new version goes back to the previous one, and that package version is marked bad (`cixctl pkg bad-versions ls`, [ADR-0323](../adr/0323-every-package-can-roll-discovery-authentication-and-a-green-build.md)). A container's root filesystem is a snapshot of its image version, taken again at every start unless it declares `rootfs: persistent` ([ADR-0421](../adr/0421-a-container-starts-from-its-image-unless-it-declares-otherwise.md)).
 - **The same manifest is the same version.** Because a version is a hash of the resolved package set, reinstalling a package at the version it already has reproduces an existing hash, and the image points back at that existing version instead of the tree just built. When content changed but the package set did not, a new version appears only once the set itself changes ([ADR-0155](../adr/0155-baseline-reseed-manifest-hash-dedup-gap.md)).
 
 ## Reclaiming old versions

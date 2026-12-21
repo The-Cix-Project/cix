@@ -4,7 +4,7 @@ Building and using the installer ISO — from a set of already-built binaries (`
 
 ## One-time: the Cix Secure Boot signing key
 
-The current certificate is published as [`docs/keys/cix-secureboot-2026-11.crt`](../keys/README.md) (from 2026-11-22; media built before then was signed with `cix-secureboot.crt`, so a machine that enrolled that one enrols this one once to boot newer media); its private key is held by the one host that cuts media, installed with `cixctl signing-keys set` ([ADR-0212](../adr/0212-signing-keys-over-rest.md)), and `cixctl iso build` signs with that pair. Nothing in `image/keys/` is committed: it is the local place for the pair a hand build below uses, and it must be the *same* pair as that host's, since every machine that has enrolled the certificate (see [Secure Boot](#secure-boot) below) needs the same key for future installs to keep working. Until 2026-10-30 this directory held a committed certificate that the 2026-09-06 rotation had retired (#628); it is now `docs/keys/cix-secureboot-2026-08.crt`. A new pair, made only when the key itself is replaced, comes from:
+The current certificate is published as [`docs/keys/cix-secureboot-2026-11.crt`](../keys/README.md). Media built before 2026-11-22 was signed with an older key, so a machine that enrolled that one enrols this one once to boot newer media; the retired certificates stay in [`docs/keys/`](../keys/README.md). The private key is held by the one host that cuts media, installed with `cixctl signing-keys set` ([ADR-0212](../adr/0212-signing-keys-over-rest.md)), and `cixctl iso build` signs with that pair. Nothing in `image/keys/` is committed: it is the local place for the pair a hand build below uses, and it must be the *same* pair as that host's, since every machine that has enrolled the certificate (see [Secure Boot](#secure-boot) below) needs the same key for future installs to keep working. A new pair, made only when the key itself is replaced, comes from:
 
 ```sh
 openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 7300 \
@@ -38,7 +38,7 @@ sudo build/mkinstalleriso build/iso_stage build/cix-install build/cix-recover \
      <gpt-disk-guid>
 ```
 
-`mkbootroot` takes three arguments: an image tree, the squashfs to write, and a staging directory. The tree is the rootfs of a `cix-root` image version ([ADR-0371](../adr/0371-the-control-plane-root-is-one-image.md)): on a host, `image_version_rootfs_path()` of its current version, which is what `cixd` passes. Every program, library and file in the root comes from that image's packages, the firmware and the kernel's module tree included; `mkbootroot` copies it, adds the mount points, an empty `/etc/resolv.conf` and `/etc/os-release`, and refuses to seal a tree missing `cixd`, `cix-init`, the dashboard, a program `include/controlplane_programs.h` lists, or a library something in it needs. It runs the tree's own `mksquashfs`. Before ADR-0371 phase 3a it took nine arguments naming a host-tools rootfs, firmware, a module tree and module tools separately, and assembled them; 0.2.57-681 accepted both, for the 680 daemon that assembled it, and 682 takes only the three.
+`mkbootroot` takes three arguments: an image tree, the squashfs to write, and a staging directory. The tree is the rootfs of a `cix-root` image version ([ADR-0371](../adr/0371-the-control-plane-root-is-one-image.md)): on a host, `image_version_rootfs_path()` of its current version, which is what `cixd` passes. Every program, library and file in the root comes from that image's packages, the firmware and the kernel's module tree included; `mkbootroot` copies it, adds the mount points, an empty `/etc/resolv.conf` and `/etc/os-release`, and refuses to seal a tree missing `cixd`, `cix-init`, the dashboard, a program `include/controlplane_programs.h` lists, or a library something in it needs. It runs the tree's own `mksquashfs`.
 
 `mkinstalleriso` takes sixteen. The last five are worth a word. **isotools-root** is a rootfs with the ISO toolchain's packages installed: on a host, the `iso-builder` image's ([ADR-0358](../adr/0358-the-installer-iso-is-built-from-the-iso-builder-image.md)). `mkinstalleriso` reads `grub-mkrescue`, `xorriso`, `sbsign`, `mokutil`, shim, `mkfs.fat` and their libraries at their package paths beneath it. It is an argument because the control-plane root carries none of them.
 
@@ -54,7 +54,7 @@ This produces `build/cix-install.iso`, which boots from a USB stick or an optica
 
 **Pick the entry matching your media at the GRUB menu** — "Cix Install (USB media)" or "Cix Install (CD/DVD media)". With no initramfs there is nothing to go and find the installer's own filesystem, so the device holding it is named on the kernel command line, and the two are named differently.
 
-The **USB** entries name the media by `root=PARTUUID=`, so they work whatever the stick enumerates as ([#430](https://git.home.arpa/itdlabs/cix/issues/430), [ADR-0336](../adr/0336-the-installer-iso-carries-a-partition-over-its-own-filesystem.md)). This matters more than it sounds: these entries used to say `/dev/sda`, and an installer's target machine usually has a disk of its own that is just as likely to be `sda` as the stick is. The PARTUUID is derived from the release, so every ISO built from one release carries the same one and two different releases never collide.
+The **USB** entries name the media by `root=PARTUUID=`, so they work whatever the stick enumerates as (#430, [ADR-0336](../adr/0336-the-installer-iso-carries-a-partition-over-its-own-filesystem.md)). This matters more than it sounds: these entries used to say `/dev/sda`, and an installer's target machine usually has a disk of its own that is just as likely to be `sda` as the stick is. The PARTUUID is derived from the release, so every ISO built from one release carries the same one and two different releases never collide.
 
 The **CD/DVD** entries still name `/dev/sr0`, and always will — the kernel creates no partition devices for an optical drive, so there is nothing for a PARTUUID to name. An optical drive is also not enumerated among the disks, so the ambiguity does not arise there anyway. That is why there are four entries rather than two, and it is the correct shape rather than something awaiting a tidy-up.
 
@@ -68,7 +68,7 @@ Supply real values in that argument instead to build media that installs one spe
 
 **Why an interface name at all**: this is a one-time bootstrap value, used to attach a physical NIC to the network `cixd`'s management address sits on at first boot. It does *not* need to be perfect. That network is an ordinary, API-managed network afterward (`GET /v1/networks`), and its interfaces can be changed without reinstalling.
 
-**Kernel modules** (ADR-0061): the installed system's module tree and `kmod`'s tools are packages in the `cix-root` image -- `kernel-modules`, an output of the `kernel` recipe, and `kmod` -- so they are in the root `mkbootroot` seals, and `cixd`'s boot-time `modprobe` (a curated set of common NICs; see the ADR) has something to load on hardware whose driver is not built into the kernel. `mkinstalleriso`'s two module arguments are for the installer itself: `/path/to/kernel-hostbuild-artifact/lib/modules` is the `kernel-modules` package's tree for the hostbuilt kernel (`cixctl pkg hostbuild kernel --wait`, see [`kernel-build-and-ab-updates.md`](kernel-build-and-ab-updates.md)); `/path/to/kmod-usr-bin` is a `usr/bin` holding `kmod`'s `modprobe` and `modinfo`, such as the `cix-root` image's; only those two are staged. Pass `""` for both for a QEMU/CI boot test, where nothing needs a driver module.
+**Kernel modules** (ADR-0061): the installed system's module tree and `kmod`'s tools are packages in the `cix-root` image -- `kernel-modules`, an output of the `kernel` recipe, and `kmod` -- so they are in the root `mkbootroot` seals, and `cixd`'s boot-time `modprobe` (a curated set of common NICs; see the ADR) has something to load on hardware whose driver is not built into the kernel. `mkinstalleriso`'s two module arguments are for the installer itself: `/path/to/kernel-hostbuild-artifact/lib/modules` is the `kernel-modules` package's tree for the host's kernel hostbuild (see [`kernel-build-and-ab-updates.md`](kernel-build-and-ab-updates.md)); `/path/to/kmod-usr-bin` is a `usr/bin` holding `kmod`'s `modprobe` and `modinfo`, such as the `cix-root` image's; only those two are staged. Pass `""` for both for a QEMU/CI boot test, where nothing needs a driver module.
 
 **Target disk**: **VirtIO Block** (`/dev/vda`), **VirtIO SCSI** and **SATA/PATA** (`/dev/sda`) disks work, as do NVMe (`/dev/nvme0n1`) and software RAID (`/dev/mdN`). The kernel config (`image/kernel/qemu-part1.config`) builds in `CONFIG_SCSI_VIRTIO` and the common hardware RAID/HBA drivers, since a kernel with no initramfs cannot load a module off a disk it cannot yet see.
 
@@ -95,10 +95,10 @@ It then formats, writes the system, and reboots into a running `cixd` at the IP 
 **You can also install with no network at all.** Pick `lo` and the box comes up running, answering on `127.0.0.1`, with no off-box address. Give it one once it has booted, from the console:
 
 ```
-cixctl network create --name=lan --subnet=192.168.15.0 --prefix=24
+cixctl network create --name=lan --subnet=192.0.2.0 --prefix=24
 cixctl network attach-interface lan --interface=eth0
-cixctl management-address set --address=192.168.15.95
-cixctl routes add --default --gateway=192.168.15.1
+cixctl management-address set --address=192.0.2.10
+cixctl routes add --default --gateway=192.0.2.1
 ```
 
 `management-address set` requires the address to fall inside an existing network's subnet, and the network follows from the address ([ADR-0287](../adr/0287-the-management-address-is-the-single-truth.md)). It applies immediately and persists across reboots, and it is also how an addressed box moves to another address later. The default route is separate, under `routes`. This is the route to take whenever the port you want is not in the installer's list: install on loopback, boot, and set it then.
@@ -141,9 +141,9 @@ network attach-interface management --interface=<the right name>
 
 Set the host's resolvers with `cixctl resolv set --nameservers=A.B.C.D[,A.B.C.D...]` (up to three). It takes effect immediately, with no reboot, and anything the box fetches for itself (an artifact cache, a package source) resolves through them.
 
-This platform's own `.internal` DNS (the `dns-1`/`dns-2` containers) is a
-separate mechanism; see the DNS section of
-[`docs/api/README.md`](../api/README.md).
+The platform's own `.internal` DNS, served by registered DNS containers, is a
+separate mechanism; see [`network-services.md`](network-services.md) and the DNS
+section of [`docs/api/README.md`](../api/README.md).
 
 ### Recipes and artifacts on a fresh install
 
@@ -156,25 +156,31 @@ A host that has never had its package sources set starts on the public ones ([AD
 
 The host fetches the catalogue at first boot and every 6 hours after, through the `recipe-sync` schedule ([ADR-0316](../adr/0316-a-fresh-host-syncs-recipes-on-a-schedule.md)); `cixctl pkg sync-status` says how the last one went, and `cixctl pkg sync --wait` runs one now. A first-boot sync fails if DNS was not set yet, so after setting it, run one by hand rather than waiting 6 hours. Once the catalogue is in, `pkg install` fetches a package from the cache instead of building it when its recipe carries an artifact checksum (`artifact_sha256`), or when the artifact is signed by a key this host trusts. Both need the outbound DNS above. A package missing from the cache, or a cache that cannot be reached, is built from its recipe instead.
 
-**The host keeps itself current too.** The `host-roll` schedule runs `system.roll` nightly at 03:00 with a 3-hour window ([ADR-0327](../adr/0327-the-host-follows-its-rolling-packages-in-a-nightly-window.md)). When a newer kernel or cix release has been published, it builds it on the host and stages it on the inactive slot.
-- **Same kernel:** it switches into the new root in place, and every container keeps running ([ADR-0375](../adr/0375-the-control-plane-upgrades-in-place.md)).
-- **New kernel, or a refused switch:** it reboots into the new slot inside the window.
+**The host keeps itself current too.** Two paths, both driven by the `host-roll` schedule (`system.roll`, nightly at 03:00 with a 3-hour window, [ADR-0327](../adr/0327-the-host-follows-its-rolling-packages-in-a-nightly-window.md)):
+- **A cix release** is a new `cixd` in the `cix-root` image. Once `cix-root` settles on it, a root-only roll assembles the root, stages it on the inactive slot and switches into it in place, at any hour; every container keeps running ([ADR-0379](../adr/0379-the-host-roll-deploys-the-root-when-cix-root-has-moved.md), [ADR-0380](../adr/0380-cix-is-followed-in-cix-root-and-a-release-is-a-publish.md), [ADR-0375](../adr/0375-the-control-plane-upgrades-in-place.md)).
+- **A new kernel** is built by the nightly roll, staged with a fresh root, and booted by a reboot inside the window.
 
-Either way, a slot that does not confirm falls back to the one that ran. `cixctl schedule` shows how the last night went, and `cixctl logs` names each step. To pick another time, edit the schedule; to choose the moment yourself, delete it, and the newer release waits until you run `cixctl schedule run host-roll` or deploy by hand.
+Either way, a slot that does not confirm falls back to the one that ran. `cixctl schedule show host-roll` says what the roll is doing, and `cixctl logs` names each step. To roll now rather than at 03:00, run `cixctl schedule run host-roll`. To hold cix releases for the window, set the job's params to `{"root":"window"}`; to stop both paths, store the schedule disabled. `schedule set` replaces the whole job, so give its action and time again:
 
-To use your own sources, set them; to use none, clear them with `--url=` (an empty value). To change how often it syncs, or stop it, edit or delete the schedule (`cixctl schedule`). Each of these is saved and survives reboots and upgrades, and a cleared source or deleted schedule stays that way. The defaults apply only to a host that has never saved that setting.
+```sh
+cixctl schedule set host-roll --action=system.roll --daily-at=03:00 --window-minutes=180 \
+    --params='{"root":"window"}'
+cixctl schedule set host-roll --action=system.roll --daily-at=03:00 --window-minutes=180 --disabled
+```
 
-**Console login**: the installed system drops straight into an interactive `cixctl` shell on both the video console and the serial console once boot completes, with no username or password to start it ([ADR-0034](../adr/0034-console-login-via-supervised-cixctl.md)). The shell is an ordinary API client on `127.0.0.1`: once host-auth write-gating is active ([ADR-0144](../adr/0144-host-authentication-and-real-ldap.md)), commands there, reads included, need `login` like anywhere else. Typing `exit`/`quit`/Ctrl-D ends the session and a fresh one starts automatically a couple of seconds later.
+To use your own sources, set them; to use none, remove them (`cixctl pkg source rm NAME`, `cixctl pkg repository rm NAME`). To change how often it syncs, or stop it, edit or delete the schedule (`cixctl schedule`). Each of these is saved and survives reboots and upgrades, and a cleared source or deleted schedule stays that way. The defaults apply only to a host that has never saved that setting.
+
+**Console login**: the installed system drops straight into an interactive `cixctl` shell on both the video console and the serial console once boot completes, with no username or password to start it ([ADR-0034](../adr/0034-console-login-via-supervised-cixctl.md)). The shell is an ordinary API client on `127.0.0.1`: once any user holds `identity:write` ([ADR-0317](../adr/0317-permissions-are-declared-by-the-api-contract.md)), commands there, reads included, need `login` like anywhere else. Typing `exit`/`quit`/Ctrl-D ends the session and a fresh one starts automatically a couple of seconds later.
 
 ## Changing the address, port, or enabling HTTPS after install
 
-The `--ip=`/`--prefix=`/`--gateway=`/`--interface=` values above are a one-time bootstrap. After install, where `cixd` answers off-box is the management address (`cixctl management-address show|set|reset`, `GET`/`PUT`/`DELETE /v1/system/management-address`), the default route is under `cixctl routes`, and `cixd`'s listen ports and HTTP/HTTPS exposure are `daemon-config` (`GET`/`PUT /v1/system/daemon-config`). See [The management address and cixd's own listeners](../api/README.md#the-management-address-and-cixds-own-listeners) for the contract, and [`cli-reference.md`](cli-reference.md) for the commands:
+The `--ip=`/`--prefix=`/`--gateway=`/`--interface=` values above are a one-time bootstrap. After install, where `cixd` answers off-box is the management address (`cixctl management-address show|set|rm`, `GET`/`PUT`/`DELETE /v1/system/management-address`), the default route is under `cixctl routes`, and `cixd`'s listen ports and HTTP/HTTPS exposure are `daemon-config` (`GET`/`PUT /v1/system/daemon-config`). See [The management address and cixd's own listeners](../api/README.md#the-management-address-and-cixds-own-listeners) for the contract, and [`cli-reference.md`](cli-reference.md) for the commands:
 
 ```sh
 cixctl --host=<install-ip> daemon-config show
 cixctl --host=<install-ip> daemon-config set --port=8080
 cixctl --host=<install-ip> daemon-config set --https-enabled=true
-cixctl --host=<install-ip> management-address set --address=192.168.20.5
+cixctl --host=<install-ip> management-address set --address=192.0.2.20
 ```
 
 The same calls with `curl`:
@@ -187,7 +193,7 @@ curl -X PUT http://<install-ip>:80/v1/system/daemon-config \
      -d '{"https_enabled": true}'
 ```
 
-Once write-gating is active, every `curl` call here, read or write, needs `-H "Authorization: Bearer <token>"`.
+Once any user holds `identity:write`, every `curl` call here, read or write, needs `-H "Authorization: Bearer <token>"`.
 
 Every change here is applied live (no reboot, no restart — `cixd` runs as real PID 1 on an installed system, so there is no restart to fall back on) and persisted, so it survives a real one too. `https_enabled` (and `http_enabled`) both already default to `true` on a fresh install (ADR-0171), on ports 80/443 — but HTTPS has nothing to actually serve TLS with until a PKI root CA is bootstrapped (`POST /v1/pki/ca`, which also auto-issues the `"host"` leaf certificate HTTPS reuses), so a genuinely fresh install's own first boot just has the HTTPS listener silently not come up (logged, non-fatal). Once PKI is bootstrapped, re-running `daemon-config set --https-enabled=true` (even though it's already logically enabled) brings the listener up immediately, live, with no reboot needed — the handler checks whether the listener is actually running, not just the persisted flag. `management-address set` needs an existing network whose subnet contains the new address, and refuses (400) otherwise. Check that you can reach the new address before relying on it: a mistake here has no remote undo, only the console (above), which always answers on `127.0.0.1`.
 

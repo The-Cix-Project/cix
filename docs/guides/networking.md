@@ -47,8 +47,8 @@ See [Giving a container a radio](#giving-a-container-a-radio) below for the wire
 ## Giving a container a radio
 
 ```sh
-cixctl container run --name=ar-1 --image=wifi_router --interface=wlan0 \
-    --network=access:192.168.151.110 \
+cixctl container run --name=ap-1 --image=wifi_router --interface=wlan0 \
+    --network=lan:198.51.100.110 \
     --service="hostapd=/usr/bin/hostapd /etc/hostapd/hostapd.conf"
 ```
 
@@ -63,6 +63,7 @@ By the time a container exists, the adapter's USB endpoint has already been clai
 - while the container runs, `cixctl device ls` shows `phy:phy0` and `net:wlan0` as `held` by it, under the USB dongle they belong to, and the host cannot use that radio for anything
 - a second container asking for it — or for the dongle's raw USB node — is refused with `409`, naming the container that holds it
 - deleting the container moves the PHY back, and the host has it again in about a second
+- unplugging the dongle fails the container, and its restart policy brings it back when the dongle returns ([ADR-0347](../adr/0347-a-container-whose-interface-leaves-the-host-has-failed.md))
 - if you want both an AP and a client interface on one adapter, both must live in the *same* container — a wiphy cannot be split across namespaces
 
 **Driver loading follows the module policy.** A radio driver is a kernel module (see [administration.md](administration.md#kernel-modules)), so the interface only exists once the module is loaded. By default the daemon loads the module a device's alias names, at start and when the device is plugged in, so a present dongle needs nothing more ([ADR-0348](../adr/0348-a-device-gets-its-driver-and-one-policy-decides-every-module-load.md)); `cixctl kmod scan` shows what each alias resolved to. When the policy's `autoload` is off or its allowlist leaves the driver out, mark it to load on every boot instead:
@@ -75,16 +76,18 @@ The driver is a module on purpose: built into the kernel, it probes the USB devi
 
 **Bridging the radio to a wired segment** needs `container_bridge`, because the two halves arrive from opposite directions: `hostapd` puts the radio into whatever bridge its `bridge=` names and will create that bridge itself, but it knows nothing about the container's other interfaces and will never enslave one. Cix builds the bridge first with the wired attachment already in it, and `hostapd` then adds the radio to the bridge it finds. See [ADR-0264](../adr/0264-a-container-may-bridge-its-own-interfaces.md).
 
-`container_bridge` is a field of a network attachment in the `POST /v1/containers` body and has no `cixctl container run` flag, so a bridged access point is created from a deployment (see [`containers-and-services.md`](containers-and-services.md#deployments)) or a direct API call. The attachment from the `ar-1` deployment:
+`container_bridge` is a field of a network attachment in the `POST /v1/containers` body and has no `cixctl container run` flag, so a bridged access point is created from a deployment (see [`containers-and-services.md`](containers-and-services.md#deployments)) or a direct API call. The attachment from an access point's deployment:
 
 ```json
 "interfaces": ["wlan0"],
 "networks": [
-  {"name": "access", "ip": "192.168.151.110", "ifname": "access", "container_bridge": "br0"}
+  {"name": "lan", "ip": "198.51.100.110", "ifname": "lan", "container_bridge": "br0"}
 ]
 ```
 
-The address goes on the bridge `br0` inside the container, never on the port. The field contract is in [`docs/api/README.md`](../api/README.md#creating-a-container).
+The address goes on the bridge `br0` inside the container, never on the port.
+
+**The wireless country is a host setting**, set with `cixctl wireless set --country=GB` (`cixctl help wireless`), never in the access point's `hostapd.conf`: the kernel holds one regulatory domain and accepts it only from the host, not from a container ([ADR-0354](../adr/0354-the-wireless-regulatory-domain-is-a-host-setting.md)). The field contract is in [`docs/api/README.md`](../api/README.md#creating-a-container).
 
 ## The management network
 

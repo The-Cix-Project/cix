@@ -6,17 +6,17 @@ This guide covers standing each service up, feeding it, and taking a server out 
 
 ## The shape every service shares
 
-1. **A container runs the server.** It is created from a deployment ([ADR-0151](../adr/0151-container-recipes.md)) — `dns-1`/`dns-2`, `ntp-1`/`ntp-2`, `syslog-1`/`syslog-2` in the [cix-recipes](https://git.home.arpa/itdlabs/cix-recipes) repository — and runs from an image (`dns`, `chrony`, `syslog`) that must already hold its packages. Running containers and deployments is covered in [`containers-and-services.md`](containers-and-services.md); building an image is covered in [`images.md`](images.md).
+1. **A container runs the server.** It is created from a deployment ([ADR-0151](../adr/0151-container-recipes.md)) — `dns-1`/`dns-2`, `ntp-1`/`ntp-2`, `syslog-1`/`syslog-2` in the examples below, kept in the site's own repository ([ADR-0396](../adr/0396-a-sites-deployments-live-in-the-sites-own-repository.md)) — and runs from an image (`dns`, `chrony`, `syslog`) that must already hold its packages. Running containers and deployments is covered in [`containers-and-services.md`](containers-and-services.md); building an image is covered in [`images.md`](images.md).
 2. **The container is registered** as a server of its kind. Registration is what makes the daemon write configuration into it and track its health. Deleting a container forgets its registration.
 3. **Health is probed**, and a server can be drained by hand. See [Health, drain and undrain](#health-drain-and-undrain).
 
-A deployment can declare its own registration, so recreating the container from its recipe restores the server and not only the process: `dns_server` (`{"hosts_path": ...}`), `ntp_server: true`, `syslog_target: true` and `ldap_server` in the recipe are each equivalent to the matching register call after creation (see the `ContainerCreateRequest` schema in [`openapi.yaml`](../api/openapi.yaml)). The shipped `dns-1`/`dns-2` recipes declare `dns_server`, the `ntp-*` recipes `ntp_server` and the `syslog-*` recipes `syslog_target`, so applying any of them registers it. DHCP registration needs no recipe field: deleting a DHCP server's or relay's container keeps its registration and its place in ranges, so recreating it from its deployment restores it ([ADR-0386](../adr/0386-dhcp-is-served-by-an-isc-dhcpd-failover-pair.md)).
+A deployment can declare its own registration, so recreating the container from its recipe restores the server and not only the process: `dns_server` (`{"hosts_path": ...}`), `ntp_server: true`, `syslog_target: true` and `ldap_server` in the recipe are each equivalent to the matching register call after creation (see the `ContainerCreateRequest` schema in [`openapi.yaml`](../api/openapi.yaml)). A deployment that declares its role is registered when it is applied. DHCP registration needs no recipe field: deleting a DHCP server's or relay's container keeps its registration and its place in ranges, so recreating it from its deployment restores it ([ADR-0386](../adr/0386-dhcp-is-served-by-an-isc-dhcpd-failover-pair.md)).
 
-The recipes, images and deployments reach a host through the recipe repository sync (`cixctl pkg sync`, configured with `cixctl pkg source`, ADR-0324), which publishes package recipes, image recipes and deployments together.
+Package and image recipes come from the public catalogue, and deployments from the site's own repository added as a further source; one recipe sync (`cixctl pkg sync`, configured with `cixctl pkg source`, ADR-0324) brings in all of them.
 
 ## DNS
 
-Records are daemon state; dnsmasq containers serve them. Every record change rewrites each registered server's hosts file and signals it to reload, so a change is live on every replica at once.
+Records are daemon state; dnsmasq containers serve them. Every record change rewrites each registered server's hosts file and has it reload, through the service's declared `reload_signal` ([ADR-0384](../adr/0384-a-service-declares-how-it-reloads.md)), so a change is live on every replica at once. The files are also staged at create, so a restarted server starts with the current records. Each server answers the `localhost` zone itself and never forwards it.
 
 ### Standing up DNS in one call
 
@@ -24,7 +24,7 @@ Records are daemon state; dnsmasq containers serve them. Every record change rew
 cixctl dns provision
 ```
 
-This creates each replica from its deployment, registers it as a DNS server, and points the host's own resolver at the addresses the replicas actually got. With no flags it provisions this platform's default topology, `dns-1` and `dns-2`; name others with `--replica=NAME` (repeatable). `--no-resolver` leaves the host resolver alone.
+This creates each replica from its deployment, registers it as a DNS server, and points the host's own resolver at the addresses the replicas actually got. With no flags it provisions `dns-1` and `dns-2`; name others with `--replica=NAME` (repeatable). Each name needs a deployment of that name on the host, which comes from the site's own repository: the public catalogue carries no deployments. `--no-resolver` leaves the host resolver alone.
 
 - The replicas are created directly from their deployments, so the `dns` image must already be built: `cixctl image materialize dns` ([`images.md`](images.md)).
 - It is safe to re-run. A replica that already exists counts as success, which is what makes it the right command to repeat after fixing whatever failed.
@@ -42,13 +42,13 @@ cixctl dns server ls
 cixctl dns server unregister dns-3
 ```
 
-`--hosts-path` is the path, as the container sees it, that dnsmasq reads with `-H`/`--addn-hosts`. Registration writes the current record set there immediately. Unregistering stops the updates; it touches neither the file nor the container. The dnsmasq flags a minimal Cix image needs are in the shipped `dns-1` deployment and explained in [DNS: records + a real dnsmasq container](../api/README.md#dns-records--a-real-dnsmasq-container).
+`--hosts-path` is the path, as the container sees it, that dnsmasq reads with `-H`/`--addn-hosts`. Registration writes the current record set there immediately. Unregistering stops the updates; it touches neither the file nor the container. The dnsmasq flags a minimal Cix image needs are explained in [DNS: records + a real dnsmasq container](../api/README.md#dns-records--a-real-dnsmasq-container).
 
 ### Records
 
 ```sh
-cixctl dns record create --name=db --ip=192.168.150.20
-cixctl dns record update --name=db --ip=192.168.150.21
+cixctl dns record create --name=db --ip=192.0.2.20
+cixctl dns record update --name=db --ip=192.0.2.21
 cixctl dns record ls
 cixctl dns record rm db
 ```
@@ -87,7 +87,7 @@ DHCP is served by ISC dhcpd, in containers of its own, and it is its own service
 
 ### Servers
 
-A server container runs `/usr/sbin/dhcpd -f -cf /etc/dhcpd.conf -lf /var/lib/dhcp/dhcpd.leases --no-pid` from an image with the `isc-dhcp` package, with a volume at `/var/lib/dhcp` and, for a pair, a common `roll_group`. The shipped `dhcp-1` and `dhcp-2` deployments are the reference.
+A server container runs `/usr/sbin/dhcpd -f -cf /etc/dhcpd.conf -lf /var/lib/dhcp/dhcpd.leases --no-pid` from an image with the `isc-dhcp` package, with a volume at `/var/lib/dhcp` and, for a pair, a common `roll_group`.
 
 ```sh
 cixctl deployment apply dhcp-1
@@ -102,9 +102,9 @@ dhcpd will not start until its container is registered: before that it has no co
 ### A range on a network
 
 ```sh
-cixctl dhcp enable --network=access --range=192.168.151.100-192.168.151.200 \
-    --server=dhcp-1 --server=dhcp-2 --relay=cr-1 --relay=cr-2 \
-    --lease-seconds=3600 --router=192.168.151.254 --dns=192.168.150.101 --dns=192.168.150.102
+cixctl dhcp enable --network=lan --range=198.51.100.100-198.51.100.200 \
+    --server=dhcp-1 --server=dhcp-2 --relay=rtr-1 --relay=rtr-2 \
+    --lease-seconds=3600 --router=198.51.100.254 --dns=192.0.2.101 --dns=192.0.2.102
 cixctl dhcp show
 ```
 
@@ -117,28 +117,28 @@ cixctl dhcp show
 
 ### A range relayed to servers on another network
 
-A relay serves a network the DHCP servers have no interface on: a container on that network (the cores, `cr-1` and `cr-2`) runs dnsmasq as a relay and carries the requests to the servers ([ADR-0383](../adr/0383-a-dhcp-range-may-be-relayed.md)). The relay container declares a `dhcp-relay` service running `/usr/sbin/dnsmasq -k -u root --pid-file= --conf-file=/etc/dnsmasq-relay.conf` with `on_exit: restart`; the daemon writes that file, with one line per server, so a pair is two.
+A relay serves a network the DHCP servers have no interface on: a container on that network (here the routers `rtr-1` and `rtr-2`) runs dnsmasq as a relay and carries the requests to the servers ([ADR-0383](../adr/0383-a-dhcp-range-may-be-relayed.md)). The relay container declares a `dhcp-relay` service running `/usr/sbin/dnsmasq -k -u root --pid-file= --conf-file=/etc/dnsmasq-relay.conf` with `on_exit: restart`; the daemon writes that file, with one line per server, so a pair is two.
 
 ```sh
-cixctl dhcp relay add cr-1            # --service=NAME if the service is not called dhcp-relay
-cixctl dhcp relay add cr-2
+cixctl dhcp relay add rtr-1           # --service=NAME if the service is not called dhcp-relay
+cixctl dhcp relay add rtr-2
 cixctl dhcp relay ls
 ```
 
 - Each relay must be attached to the range's network and share a network with each server it reaches. Each such server needs a route back to the relay's address on the relayed network; a default route counts, including the one a container gets automatically via its first network's address.
-- Changing the range rewrites the relays' file and restarts only their relay service, never the relay container, so a core's routing stays up.
-- A container is a DHCP server or a relay, never both. `cixctl dhcp relay rm cr-1` drops it from every range; a range left with no way to reach a server is disabled.
+- Changing the range rewrites the relays' file and restarts only their relay service, never the relay container, so a router's routing stays up.
+- A container is a DHCP server or a relay, never both. `cixctl dhcp relay rm rtr-1` drops it from every range; a range left with no way to reach a server is disabled.
 - A client renews by unicast to the server that leased it, through its default route, so the range's `--router=` must route to the servers' network.
 
 ```sh
-cixctl dhcp disable --network=access   # stop serving, keep the range
-cixctl dhcp remove --network=access    # delete the range entirely
+cixctl dhcp disable --network=lan   # stop serving, keep the range
+cixctl dhcp remove --network=lan    # delete the range entirely
 ```
 
 ### Reservations and leases
 
 ```sh
-cixctl dhcp static add --mac=aa:bb:cc:dd:ee:01 --ip=192.168.151.50 --hostname=printer
+cixctl dhcp static add --mac=aa:bb:cc:dd:ee:01 --ip=198.51.100.50 --hostname=printer
 cixctl dhcp static rm aa:bb:cc:dd:ee:01
 cixctl dhcp leases
 ```
@@ -149,7 +149,7 @@ The dashboard's **Services > DHCP** page has the same tabs (Servers, Relays, Ran
 
 ## NTP
 
-The host clock is synced by the daemon itself over SNTP, hourly and on demand ([ADR-0110](../adr/0110-ntp-host-clock-sync.md)). It tries registered NTP server containers first, then the configured upstream addresses.
+The host clock is synced by the daemon itself over SNTP, hourly and on demand ([ADR-0110](../adr/0110-ntp-host-clock-sync.md)), from the configured upstream addresses only. A registered NTP container serves the network and is never a source for the host it runs on, since its own clock is the host's ([ADR-0391](../adr/0391-the-hosts-clock-comes-from-outside-the-box.md)).
 
 ```sh
 cixctl ntp set --upstream=192.0.2.123,198.51.100.123   # up to 3, tried in order
@@ -158,7 +158,7 @@ cixctl ntp sync       # start one attempt now
 cixctl ntp status show  # outcome of the most recent attempt
 ```
 
-`ntp set --upstream=` clears the upstream list; the host then relies on registered servers alone. `ntp sync` is refused when there is nothing to sync from, and while an attempt is already in flight.
+`ntp set --upstream=` clears the upstream list, and the host clock is then not synced. `ntp sync` is refused when there is nothing to sync from, and while an attempt is already in flight; a failed attempt says why in `ntp status show`.
 
 To serve time to containers and the LAN, run `ntp-1`/`ntp-2` (chrony, from the `chrony` image); their deployments register them. `register` is for an NTP container whose definition does not:
 
@@ -169,7 +169,7 @@ cixctl ntp server ls
 cixctl ntp server rm ntp-1
 ```
 
-Registration is bookkeeping only: the container's address is looked up fresh at every sync, and nothing is written into it. The shipped `ntp-*` deployments carry chrony's own configuration as a staged file and grant it `CAP_SYS_TIME` with `cap_add`.
+Registration is bookkeeping only, and nothing is written into the container. An NTP deployment carries chrony's own configuration as a staged file and grants it `CAP_SYS_TIME` with `cap_add`.
 
 The clock can be set by hand with `cixctl time set --unixtime=N` (`cixctl time show` shows it); the next sync overwrites it. Full contract: [NTP: host clock sync](../api/README.md#ntp-host-clock-sync-adr-0110).
 
@@ -220,7 +220,7 @@ cixctl server-health undrain dns dns-2
 | Forwarders are daemon-owned | [ADR-0203](../adr/0203-dns-forwarders-are-daemon-owned-config.md) |
 | Host resolver | [ADR-0076](../adr/0076-host-dns-resolver-config.md) |
 | Container resolver | [ADR-0143](../adr/0143-container-dns-servers-field.md), [ADR-0295](../adr/0295-a-container-in-the-directory-can-read-it.md) |
-| DHCP | [ADR-0197](../adr/0197-dhcp-served-by-the-dns-server.md) |
-| NTP and the host clock | [ADR-0110](../adr/0110-ntp-host-clock-sync.md) |
+| DHCP | [ADR-0197](../adr/0197-dhcp-served-by-the-dns-server.md), [ADR-0386](../adr/0386-dhcp-is-served-by-an-isc-dhcpd-failover-pair.md), [ADR-0383](../adr/0383-a-dhcp-range-may-be-relayed.md) |
+| NTP and the host clock | [ADR-0110](../adr/0110-ntp-host-clock-sync.md), [ADR-0391](../adr/0391-the-hosts-clock-comes-from-outside-the-box.md) |
 | Syslog forwarding | [ADR-0127](../adr/0127-syslog-forward-targets.md) |
 | Server health | [ADR-0182](../adr/0182-registered-server-health-probing.md) |

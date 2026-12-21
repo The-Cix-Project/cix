@@ -47,7 +47,7 @@ directory itself, fixed when the control plane is assembled
 (`cixd --data-dir=`), and no endpoint relocates it. So
 `POST /storage/{name}/unmount` naming this partition (its device name,
 e.g. `vda5`) is refused with a `409` saying why
-([#249](https://git.home.arpa/itdlabs/cix/issues/249)).
+(#249).
 
 Moving everything *out* of it does not change that. `rebuildable-storage`
 and `log-storage` each move with their own call, and each volume moves
@@ -62,7 +62,7 @@ storage on a dedicated disk later, size `cix-containers` small at
 install rather than large. The free space you leave after it is
 ordinary space: `cixctl storage partition add vda ...` appends into it
 without touching the four structural partitions
-([#140](https://git.home.arpa/itdlabs/cix/issues/140)). The space you
+(#140). The space you
 put inside it does not come back.
 
 **Attached disks mount at `/mnt/cix/<device>`**, on a tmpfs, outside the
@@ -101,7 +101,7 @@ disk or partition takes one of these roles:
 
 | Role | One per host? | What lives there | What puts it there |
 |---|---|---|---|
-| `volume-storage` | No — many disks can have it | Volumes: the data that outlives a container ([ADR-0183](../adr/0183-persistent-volumes.md)). It was `container-storage` and also placed a container's base, until [ADR-0360](../adr/0360-the-container-store-is-btrfs-and-build-containers-are-snapshots.md) | `cixctl volume create --name=NAME --disk=DISK`; an existing volume moves with `cixctl volume migrate NAME --disk=DISK` |
+| `volume-storage` | No — many disks can have it | Volumes: the data that outlives a container ([ADR-0183](../adr/0183-persistent-volumes.md)). A container has no disk of its own; a volume is how its data reaches a disk ([ADR-0360](../adr/0360-the-container-store-is-btrfs-and-build-containers-are-snapshots.md)) | `cixctl volume create --name=NAME --disk=DISK`; an existing volume moves with `cixctl volume migrate NAME --disk=DISK` |
 | `rebuildable-storage` | Yes | Anything regenerable from recipes and sources: container images, every container's rootfs, installed packages, build artifacts, staged ISOs. **btrfs, required** ([ADR-0360](../adr/0360-the-container-store-is-btrfs-and-build-containers-are-snapshots.md)): a move or a format onto anything else is refused | `cixctl storage rebuildable migrate --disk=NAME` |
 | `log-storage` | Yes | The consolidated log store | `cixctl storage logs migrate --disk=NAME` |
 | `swap` | Yes | Backs a host swap file | `cixctl swap enable --size-mb=N --disk=NAME` ([ADR-0069](../adr/0069-host-swap-file.md)) |
@@ -117,7 +117,7 @@ partition, and its durability is a backup (`cixctl backup`,
 `backup config`), not a disk placement. A `state-storage` role left on
 an upgraded box is dropped at boot with a log line; the disk and its
 contents are untouched (`daemon/src/diskrole.c`,
-[#251](https://git.home.arpa/itdlabs/cix/issues/251)).
+#251).
 
 **The split between state and rebuildable content matters.** State is
 what you cannot get back — lose it and your CA, your networks and your
@@ -197,8 +197,7 @@ There is no other way. The image store is **btrfs, required**
 every container's rootfs is a snapshot, a user-namespaced one presented
 through an id-mapped mount, and build containers are snapshots of their
 build environment too. A host whose image store is not btrfs runs no
-container, and a create says so. The OverlayFS and full-copy fallbacks
-that used to cover a failed snapshot or an ext4 image store are gone.
+container, and a create says so. There is no overlay or copy fallback.
 
 Consequences worth knowing:
 
@@ -211,10 +210,13 @@ Consequences worth knowing:
 - **`used_bytes` on a btrfs disk counts shared extents once.** Adding up
   per-container usage will exceed the disk's own figure. That is
   correct, not a bug.
-- **The rootfs is derived from the image version.** When a container's
-  image pin moves, its rootfs is discarded and seeded again, so data
-  that must outlive an image update belongs on a volume
-  ([ADR-0277](../adr/0277-a-container-rootfs-is-derived-from-its-image.md),
+- **The rootfs is derived from the image version.** By default it is a
+  new snapshot at every start, so anything a container writes outside
+  its volumes is gone after a restart; one that declares
+  `rootfs: "persistent"` keeps it until its image version moves. Data
+  that must outlive either belongs on a volume
+  ([ADR-0421](../adr/0421-a-container-starts-from-its-image-unless-it-declares-otherwise.md),
+  [ADR-0277](../adr/0277-a-container-rootfs-is-derived-from-its-image.md),
   [`containers-and-services.md`](containers-and-services.md#volumes)).
 
 ---
@@ -309,8 +311,8 @@ are `POST /v1/system/rebuildable-storage/migrate` and
 volume moves with `cixctl volume migrate NAME --disk=DISK`
 (`POST /v1/volumes/{volume_name}/migrate`), synchronously. A container
 has nothing of its own to move: its rootfs is a snapshot beside the
-image store, and `container migrate-storage` went with the container
-`disk` ([ADR-0360](../adr/0360-the-container-store-is-btrfs-and-build-containers-are-snapshots.md)).
+image store, and moves with `rebuildable-storage`
+([ADR-0360](../adr/0360-the-container-store-is-btrfs-and-build-containers-are-snapshots.md)).
 
 A disk that is the active placement for any of these cannot be
 unmounted — the daemon refuses with a message naming the reason, because
@@ -334,8 +336,10 @@ survive different events:
 | **Attached disks** | Survive | Survive (not touched by the installer) | Their mountpoints under `/mnt/cix` are removed; the disks themselves are never reformatted |
 
 - **An upgrade replaces the operating system and nothing else.**
-  `POST /system/update` writes the inactive root slot and the ESP. It
-  does not touch `/config` or `cix-containers`.
+  The host roll writes the inactive root slot and the ESP, then switches
+  to it in place or reboots into it
+  ([`staying-updated.md`](staying-updated.md)). It does not touch
+  `/config` or `cix-containers`.
 - **A reinstall is a clean slate for the OS disk.** `cix-install`
   rewrites the partition table and makes new filesystems. The one
   exception: if `cix-config` already carries a CA, the installer keeps
@@ -414,7 +418,9 @@ doing; nothing starts one by itself
 |---|---|
 | Roles, format and mount as separate confirmed actions | [ADR-0071](../adr/0071-disk-format-mount.md) |
 | Choosing a filesystem at format time | [ADR-0104](../adr/0104-btrfs-disk-format.md) |
-| Per-container disk selection | [ADR-0102](../adr/0102-per-container-disk-selection.md) |
+| The image and container store is btrfs, and a container has no disk of its own | [ADR-0360](../adr/0360-the-container-store-is-btrfs-and-build-containers-are-snapshots.md) |
+| A container starts from its image unless it declares otherwise | [ADR-0421](../adr/0421-a-container-starts-from-its-image-unless-it-declares-otherwise.md) |
+| A disk with an operator's data is adopted, never formatted | [ADR-0390](../adr/0390-a-volume-can-adopt-an-existing-filesystem.md) |
 | State / rebuildable / log placement model | [ADR-0141](../adr/0141-multi-disk-storage-placement.md) |
 | btrfs substrate and snapshot-backed containers | [ADR-0207](../adr/0207-btrfs-storage-substrate-userns-by-default.md) |
 | A container's rootfs is derived from its image | [ADR-0277](../adr/0277-a-container-rootfs-is-derived-from-its-image.md) |

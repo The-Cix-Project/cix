@@ -3,7 +3,7 @@
 Reinstalling wipes a Cix host's disk and puts a fresh control plane on it. It is
 the route to a change the running system cannot make to itself — moving the
 platform's own partitions to a different filesystem is the case this guide was
-written for ([#161](https://git.home.arpa/itdlabs/cix/issues/161)).
+written for (#161).
 
 It is **destructive**. The part that needs planning is not the container
 definitions, which a backup carries; it is the private keys and volume data.
@@ -74,14 +74,13 @@ snapshot schedule (`PUT /v1/system/volume-backup config`), `cixctl volume backup
 NAME` takes one now, and `cixctl volume restore NAME SNAPSHOT` replaces the
 volume's contents with one. **Enable them before you reinstall**, and make sure
 the snapshots live on a disk the installer will not format — they are no use on
-the partition you are about to lose.
-
-This section used to end "copy it out with the workload's own export tooling",
-which was the only answer before that feature existed and is no longer one.
+the partition you are about to lose. A volume placed on, or adopted from, an
+attached disk is not on that partition at all, and the installer does not touch
+it.
 
 `GET /v1/containers/{name}/files` can read content out, but it returns content
 only — no mode, no ownership
-([#139](https://git.home.arpa/itdlabs/cix/issues/139)) — so anything executable
+(#139) — so anything executable
 or permission-sensitive does not survive that route faithfully.
 
 ---
@@ -110,8 +109,10 @@ cixctl --host=<host> iso build --wait
 cixctl --host=<host> iso publish --wait
 ```
 
-The build needs the `cix` and `kernel` hostbuild artifacts, the `iso-builder` image and the
-Secure Boot signing pair, and fails with a 400 naming what is missing.
+The build needs the assembled control-plane root, the `kernel` hostbuild's
+`bzImage`, the `iso-builder` image carrying the same release's
+`cix-installer-tools`, and the Secure Boot signing pair, and fails naming what
+is missing or mismatched.
 `iso publish` puts the ISO and its signature in the artifact cache, so the media
 can be fetched from somewhere other than the host about to be wiped. The cache
 refuses an ISO whose signature is not there first (409); publish uploads the
@@ -143,6 +144,9 @@ installer kept `cix-config`. `restore` writes the bundle's fields back to their
 state files and does not hot-reload, so reboot for them to take effect. Fields
 are independent and all optional, so a partial restore is legitimate: container
 definitions alone, or networks alone. Every field is validated on the way in.
+The bundle carries only the recipes no source owns; a restore starts a recipe
+sync for the rest, and reports its outcome as `recipe_sync`
+([ADR-0351](../adr/0351-a-backup-carries-only-the-recipes-no-source-gives-back.md)).
 
 The `pkg_installed` field records which packages were installed into which
 images; the built files are not in the bundle. After the reboot, check
@@ -164,10 +168,14 @@ The point of the exercise is usually a specific property, so check that one
 directly rather than checking that the box is up:
 
 ```sh
-curl http://<host>/v1/storage        # cix-config and cix-containers fs_type
-curl http://<host>/v1/system/boot    # build_version, slot
-curl http://<host>/v1/containers     # the fleet came back
+cixctl --host=<host> login
+cixctl --host=<host> storage ls       # cix-config and cix-containers fs_type
+cixctl --host=<host> boot             # build_version, slot
+cixctl --host=<host> container ls     # the fleet came back
 ```
 
-`GET /v1/storage` reads the superblock, so it answers what the filesystem
-actually is rather than what was intended.
+`storage ls` reports the filesystem type read from each device's superblock
+(by a helper child, [ADR-0377](../adr/0377-a-block-device-is-read-only-in-a-helper-child.md)),
+so it answers what the filesystem actually is rather than what was intended.
+Every read needs a login once a user holds `identity:write`, as on any host
+with an admin group ([ADR-0317](../adr/0317-permissions-are-declared-by-the-api-contract.md)).
