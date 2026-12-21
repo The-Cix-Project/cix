@@ -599,13 +599,13 @@ and never applied, and its schema description says why:
   keys the document never holds.
 - `routes` is declared since the release after 0.3.0-9: the routes this
   host keeps (ADR-0387), never the kernel's table, keyed by destination,
-  prefix and gateway. A changed gateway adds the new route, kept as
-  `conflict` while the old one is in force, then removes the old one,
-  which puts the new one in at once. A removal that would remove the
-  route carrying the apply's own connection is refused as
-  `DELETE /v1/system/routes` refuses it, unless the apply is sent as
-  `POST /v1/config?force=true` (`cixctl config apply --force=true`), the
-  owner's choice of 2026-12-21.
+  prefix and gateway. A changed gateway adds the new route beside the
+  old one, then removes the old one, so a route to the destination is
+  in the kernel throughout. A removal that would cut off the apply's
+  own connection is refused as `DELETE /v1/system/routes` refuses it,
+  unless the apply is sent as `POST /v1/config?force=true`
+  (`cixctl config apply --force=true`), the owner's choice of
+  2026-12-21.
 - `networks`, `dhcp` and `ldap_users` were decided declared by the owner
   on 2026-12-21. Each becomes `reconcile` in the release that brings its
   applier, and until then it is state.
@@ -1316,9 +1316,9 @@ DELETE /v1/system/routes
 
 `204` on success (ADR-0067 Part 3). **A route added here is kept** ([ADR-0387](../adr/0387-a-route-an-operator-adds-is-kept.md)): it is put back at every start and retried every few seconds while its gateway is unreachable, which matters when the gateway is a container's address. A route the kernel already has, gateway included, is kept too and answers `204`. `DELETE` removes it from the kernel and forgets it; a kept route still waiting for its gateway is not in the kernel, and deleting it is still `204`. Every field is optional: an empty body (or `prefix` omitted/`0`) identifies the default route; `gateway` omitted means a direct/on-link route. A `dest` with no `prefix` (or `prefix` `0`) is `400` on both methods unless it is `0.0.0.0`, so a body missing its prefix can never touch the default route (#592). `POST` `400`s if the kernel refuses the route (an unreachable gateway among the reasons), and a refused route is not kept; `DELETE` `404`s if no matching route exists. There is no interface/`RTA_OIF` binding and no route-replace.
 
-**A kept route's `state`** is `applied` (the kernel has it, gateway included), `waiting` (the kernel refuses it for now, almost always because its gateway is not reachable yet), or `conflict` (#823): the kernel routes the same destination and prefix by another gateway, named in `kernel_gateway`. The kernel's add answers EEXIST whatever the gateway, so cixd reads the table to tell these apart, logs a conflict once, and puts the kept route in as soon as the other one is removed. A `POST` of a route that would conflict keeps it so and answers `202` with the kept route. That is how a gateway is changed from across the network: add the new route (`202`, conflict), then remove the old one, and the removal puts the new one in at once.
+**A kept route's `state`** is `applied` (the kernel has it) or `waiting` (the kernel refuses it for now, almost always because its gateway is not reachable yet). **A destination can have a route per gateway**: the add is plain `NLM_F_CREATE`, so a second gateway for the same destination and prefix is added beside the first and answers `204`, and both are kept. A `DELETE` naming a gateway removes that one route; one naming none removes every route to the destination and prefix. So a gateway is changed from across the network by adding the new route and then removing the old one by its gateway.
 
-**A removal that would cut off the caller is refused.** When the route a `DELETE` names is the one the kernel's longest-prefix match picks for the request's own address, the answer is `409` and nothing is removed, unless the body says `"force": true` (ADR-0419, the owner's choice of 2026-12-21). Removing a less specific route than the one carrying the caller (a default route, for a caller on a connected network or on the host itself) is never refused. The check is in the operation, so cixctl (`routes rm --force=true`), the dashboard (a second confirmation) and an MCP call meet it the same way, and so does the routes section of a config apply, which runs this operation (forced only by `POST /v1/config?force=true`).
+**A removal that would cut off the caller is refused.** When a `DELETE` would remove the destination the kernel's longest-prefix match picks for the request's own address and leave no route to it, the answer is `409` and nothing is removed, unless the body says `"force": true` (ADR-0419, the owner's choice of 2026-12-21). A removal that leaves another route to that destination, and one of a less specific route than the one carrying the caller (a default route, for a caller on a connected network or on the host itself), are never refused. The check is in the operation, so cixctl (`routes rm --force=true`), the dashboard (a second confirmation) and an MCP call meet it the same way, and so does the routes section of a config apply, which runs this operation (forced only by `POST /v1/config?force=true`).
 
 ## A host swap file
 

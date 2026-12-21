@@ -154,62 +154,27 @@ void handle_route_add(int fd, const char *body, size_t body_len)
 	 * refusal is the kernel's verdict now, keeps nothing, and names the
 	 * cause.
 	 *
-	 * #823: EEXIST names the destination and prefix, never the gateway,
-	 * so it is not evidence of this route. The table decides. The same
-	 * gateway is the route already there: 204. Another gateway is a
-	 * conflict: the route is kept, answered 202 with the kept route
-	 * (state "conflict", kernel_gateway), and goes in as soon as the
-	 * other route is removed. Keeping it is what lets an operator change
-	 * a gateway from across the network: add the new one, then remove
-	 * the old, and the removal puts the new one in at once.
+	 * A route by another gateway to the same destination is added
+	 * beside the first, not refused: the add does not ask for
+	 * NLM_F_EXCL, so EEXIST means this exact route is there (measured on
+	 * a Cix host, 2026-12-21; #823's premise was false).
 	 */
-	{
-		enum route_saved_state state = ROUTE_SAVED_APPLIED;
-		uint32_t kgw = 0;
+	if (rtnl_route_add_ipv4(rtfd, dest_be, prefix_len, gateway_be) != 0 && errno != EEXIST) {
+		char msg[160];
+		int err = errno;
 
-		if (rtnl_route_add_ipv4(rtfd, dest_be, prefix_len, gateway_be) != 0) {
-			int err = errno;
-
-			rtnl_close(rtfd);
-			if (err != EEXIST) {
-				char msg[160];
-
-				snprintf(msg, sizeof(msg), "the kernel refused the route: %s%s", strerror(err),
-				         err == ENETUNREACH
-				             ? " -- no network this host is on contains the gateway"
-				             : "");
-				respond_error(fd, 400, "Bad Request", msg);
-				return;
-			}
-			if (routeconfig_kernel_state(dest_be, prefix_len, gateway_be, &state, &kgw) != 0) {
-				respond_error(fd, 500, "Internal Server Error",
-				              "could not read the kernel routing table");
-				return;
-			}
-		} else {
-			rtnl_close(rtfd);
-		}
-		if (routeconfig_add(dest_be, prefix_len, gateway_be, state, kgw) != 0) {
-			respond_error(fd, 500, "Internal Server Error",
-			              state == ROUTE_SAVED_APPLIED
-			                  ? "the route is in the kernel, but could not be saved, so it will "
-			                    "not survive a reboot"
-			                  : "the route could not be saved");
-			return;
-		}
-		if (state != ROUTE_SAVED_APPLIED) {
-			struct json_writer w;
-
-			jw_init(&w);
-			if (routeconfig_write_route_json(&w, dest_be, prefix_len, gateway_be) != 0) {
-				jw_free(&w);
-				respond_error(fd, 500, "Internal Server Error", "the kept route vanished");
-				return;
-			}
-			respond_json(fd, 202, "Accepted", &w);
-			jw_free(&w);
-			return;
-		}
+		rtnl_close(rtfd);
+		snprintf(msg, sizeof(msg), "the kernel refused the route: %s%s", strerror(err),
+		         err == ENETUNREACH ? " -- no network this host is on contains the gateway" : "");
+		respond_error(fd, 400, "Bad Request", msg);
+		return;
+	}
+	rtnl_close(rtfd);
+	if (routeconfig_add(dest_be, prefix_len, gateway_be, 1) != 0) {
+		respond_error(fd, 500, "Internal Server Error",
+		              "the route is in the kernel, but could not be saved, so it will not "
+		              "survive a reboot");
+		return;
 	}
 
 	http_set_blocking(fd);
@@ -289,11 +254,12 @@ void handle_route_del(int fd, const char *body, size_t body_len, const char *pee
 	/*
 	 * ADR-0419 (the owner's choice, 2026-12-21): a removal that would
 	 * cut off the request asking for it is refused unless the body says
-	 * "force": true. The route a peer is reached through is the one the
-	 * kernel would pick for it, so the decision is the kernel's
-	 * longest-prefix match over its whole table (route_removal_cuts_peer())
-	 * -- a peer on a connected network or on the host itself is never
-	 * refused. It is asked here, in the operation, so the endpoint and a
+	 * "force": true. A peer is reached through the destination the
+	 * kernel's longest-prefix match picks for it, and is cut off only when
+	 * no route to that destination would be left (route_removal_cuts_peer())
+	 * -- a route left beside the removed one still carries it, so a
+	 * gateway changed by add-then-remove is never refused. It is asked
+	 * here, in the operation, so the endpoint and a
 	 * config apply (which runs this operation, ADR-0419) both get it. A
 	 * caller with no IPv4 peer (the daemon itself) is not guarded.
 	 */
@@ -329,23 +295,28 @@ void handle_route_del(int fd, const char *body, size_t body_len, const char *pee
 	{
 		/* ADR-0387: forgotten as well, so it does not come back at the
 		 * next start; a kept route waiting for its gateway is not in the
-		 * kernel, and deleting it is still a success. */
-		int in_kernel = rtnl_route_del_ipv4(rtfd, dest_be, prefix_len, gateway_be) == 0;
+		 * kernel, and deleting it is still a success.
+		 *
+		 * A destination can have a route per gateway (the add does not
+		 * ask for NLM_F_EXCL). Named by gateway, one route goes; with no
+		 * gateway, the kernel's delete takes the first match, so it is
+		 * repeated until none is left. That removes what
+		 * routeconfig_del() forgets and what route_removal_cuts_peer()
+		 * judged, so the three agree. */
+		int in_kernel = 0, tries;
 		int was_kept = routeconfig_del(dest_be, prefix_len, gateway_be);
 
+		for (tries = 0; tries < ROUTECONFIG_MAX; tries++) {
+			if (rtnl_route_del_ipv4(rtfd, dest_be, prefix_len, gateway_be) != 0)
+				break;
+			in_kernel = 1;
+			if (gateway_be != 0)
+				break;
+		}
 		rtnl_close(rtfd);
 		if (!in_kernel && !was_kept) {
 			respond_error(fd, 404, "Not Found", "no matching route to delete");
 			return;
-		}
-		/* #823: a kept route waiting on the one just removed (in
-		 * conflict with it) goes in now, not at the next pass, so a
-		 * gateway changed by add-then-remove leaves no gap to wait
-		 * through. */
-		if (in_kernel) {
-			int changed;
-
-			(void)routeconfig_apply(&changed);
 		}
 	}
 

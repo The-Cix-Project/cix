@@ -1709,9 +1709,9 @@ static const struct cfg_elem_ops cfg_ops_ldap_groups = { cfg_ldap_groups_create,
  * ADR-0419: the routes this host keeps (ADR-0387). A route is its
  * destination, prefix and gateway -- the section's key -- so there is
  * no update: a changed gateway is a new route and the old one's
- * removal, and reconcile_list() adds before it removes. The new route
- * is kept as `conflict` while the old one is in force, and the removal
- * puts it in at once (#823), so the change leaves no gap.
+ * removal, and reconcile_list() adds before it removes. The kernel
+ * holds the new route beside the old one, so the old one's removal
+ * leaves a route behind and the delete's guard does not refuse it.
  *
  * Both run POST and DELETE /v1/system/routes as the caller, so the
  * delete's guard (a removal that would cut off the caller is a 409)

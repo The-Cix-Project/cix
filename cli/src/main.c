@@ -611,25 +611,6 @@ static void fmt_added(const struct json_value *v)
 	printf("added\n");
 }
 
-/* POST /v1/system/routes: 204 is "added"; a 202 carries the kept route,
- * which is not in force yet (#823). */
-static void fmt_route_added(const struct json_value *v)
-{
-	const char *state = json_str_field(v, "state");
-	const char *kgw = json_str_field(v, "kernel_gateway");
-
-	if (state == NULL) {
-		printf("added\n");
-		return;
-	}
-	if (strcmp(state, "conflict") == 0)
-		printf("kept, not in force: the kernel routes it via %s -- remove that route and "
-		       "this one goes in (#823)\n",
-		       kgw != NULL ? kgw : "on-link");
-	else
-		printf("kept, %s\n", state);
-}
-
 static void fmt_swap(const struct json_value *v)
 {
 	int enabled = json_object_get(v, "enabled") != NULL &&
@@ -771,15 +752,8 @@ static void fmt_route_list(const struct json_value *v)
 			snprintf(dest_buf, sizeof(dest_buf), "default");
 		else
 			snprintf(dest_buf, sizeof(dest_buf), "%s/%ld", dest != NULL ? dest : "", prefix);
-		printf("%-20s via %-16s %s", dest_buf, gateway != NULL ? gateway : "-",
+		printf("%-20s via %-16s %s\n", dest_buf, gateway != NULL ? gateway : "-",
 		       state != NULL ? state : "-");
-		/* #823: say what the kernel uses instead. */
-		if (state != NULL && strcmp(state, "conflict") == 0) {
-			const char *kgw = json_str_field(s, "kernel_gateway");
-
-			printf(" (the kernel routes it via %s)", kgw != NULL ? kgw : "on-link");
-		}
-		printf("\n");
 	}
 }
 
@@ -1629,7 +1603,7 @@ static int cmd_routes_add(const struct cix_client *c, int json_mode, int argc, c
 	}
 	jw_free(&w);
 
-	return emit(&r, json_mode, fmt_route_added);
+	return emit(&r, json_mode, fmt_added);
 }
 
 static int cmd_routes_rm(const struct cix_client *c, int json_mode, int argc, char **argv)
@@ -1652,11 +1626,17 @@ static int cmd_routes_rm(const struct cix_client *c, int json_mode, int argc, ch
 			gateway = argv[i] + 10;
 		else if (strcmp(argv[i], "--default") == 0)
 			is_default = 1;
-		else if (strcmp(argv[i], "--force=true") == 0)
-			force = 1; /* ADR-0419: remove a route carrying this connection */
-		else if (strcmp(argv[i], "--force=false") == 0)
-			force = 0;
-		else {
+		else if (strncmp(argv[i], "--force=", 8) == 0) {
+			/* ADR-0419: remove a route carrying this connection */
+			if (strcmp(argv[i] + 8, "true") == 0) {
+				force = 1;
+			} else if (strcmp(argv[i] + 8, "false") == 0) {
+				force = 0;
+			} else {
+				fprintf(stderr, "cixctl: --force= takes true or false\n");
+				return 2;
+			}
+		} else {
 			fprintf(stderr, "cixctl: unknown routes rm option '%s'\n", argv[i]);
 			return 2;
 		}
@@ -18897,8 +18877,16 @@ static int cmd_config(const struct cix_client *c, int json_mode, int argc, char 
 	for (i = 1; i < argc; i++) {
 		if (strncmp(argv[i], "--file=", 7) == 0) {
 			file = argv[i] + 7;
-		} else if (strcmp(sub, "apply") == 0 && strcmp(argv[i], "--force=true") == 0) {
-			force = 1; /* ADR-0419: a route removal may cut off this connection */
+		} else if (strcmp(sub, "apply") == 0 && strncmp(argv[i], "--force=", 8) == 0) {
+			/* ADR-0419: a route removal may cut off this connection */
+			if (strcmp(argv[i] + 8, "true") == 0) {
+				force = 1;
+			} else if (strcmp(argv[i] + 8, "false") == 0) {
+				force = 0;
+			} else {
+				fprintf(stderr, "cixctl: --force= takes true or false\n");
+				return 2;
+			}
 		} else if (strncmp(argv[i], "--section=", 10) == 0) {
 			if (section_count >= CLI_CONFIG_MAX_SECTIONS) {
 				fprintf(stderr, "cixctl: too many --section= flags (max %d)\n",

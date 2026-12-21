@@ -2395,12 +2395,13 @@ paths:
         that is a container's address is reachable only once that
         container runs). A route the kernel already has, gateway
         included, is kept too and answers 204. The same destination and
-        prefix by another gateway is kept as `conflict` and answers 202
-        with the kept route, naming the gateway in force (#823): the
-        kernel answers EEXIST for it whatever the gateway, so the table
-        decides. It goes in as soon as that other route is removed, which
-        is how a gateway is changed from across the network: add the new
-        route, then remove the old one. Scoped to exactly what that primitive supports --
+        prefix by another gateway is added beside the first, not
+        refused: the add is plain NLM_F_CREATE, never NLM_F_EXCL
+        (measured on a Cix host, 2026-12-21). So a gateway is changed
+        from across the network by adding the new route and then
+        removing the old one by its gateway, which the removal guard
+        does not refuse because a route to the destination is left.
+        Scoped to exactly what that primitive supports --
         no interface/RTA_OIF binding, no route-replace semantics beyond
         plain NLM_F_CREATE.
       operationId: postSystemRoute
@@ -2417,15 +2418,6 @@ paths:
       responses:
         "204":
           description: Route added (or already present) and kept
-        "202":
-          description: >
-            Kept, but not in force: the kernel routes this destination
-            and prefix by another gateway (#823). The body is the kept
-            route, `state` "conflict" with `kernel_gateway`.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/SavedRoute"
         "400":
           description: >
             Invalid JSON body, prefix out of [0, 32], dest missing/invalid
@@ -2448,18 +2440,19 @@ paths:
       summary: Remove a route from the host's own kernel routing table (ADR-0067 Part 3)
       description: >
         The mirror-image of the POST above, via rtnl_route_del_ipv4() --
-        same body shape identifies which route to remove. The route is
-        forgotten too (ADR-0387); with no gateway in the body, a kept
-        route is matched whatever its gateway, as the kernel's own
-        delete matches it. A kept route waiting for its gateway is not
-        in the kernel, and deleting it is still a 204. A removal that
-        would remove the route carrying the request's own connection --
-        the route the kernel's longest-prefix match picks for the
-        caller's address -- is a 409 unless the body says
-        `"force": true` (ADR-0419, the owner's choice of 2026-12-21). A
-        removal of a less specific route than the one carrying the
-        caller (a default route, for a caller on a connected network
-        or on the host itself) is never refused.
+        same body shape identifies which route to remove. Named by its
+        gateway, that one route is removed; with no gateway, every route
+        to the destination and prefix is removed, kept and in the
+        kernel alike. A kept route waiting for its gateway is not in the
+        kernel, and deleting it is still a 204. A removal that would cut
+        off the request's own connection is a 409 unless the body says
+        `"force": true` (ADR-0419, the owner's choice of 2026-12-21): it
+        removes the destination the kernel's longest-prefix match picks
+        for the caller's address, and leaves no route to it. A removal
+        that leaves another route to the destination (a gateway changed
+        by add-then-remove), and one of a less specific route than the
+        one carrying the caller (a default route, for a caller on a
+        connected network or on the host itself), are never refused.
       operationId: deleteSystemRoute
       x-cix-invalidates: [getSystemRoutes]
       x-cix-permission: networks:write
@@ -18399,11 +18392,11 @@ components:
           x-cix-config-apply: state
           x-cix-config-state: "has_address,address,interfaces"
         routes:
-          description: "The routes this host keeps and puts back at every start (ADR-0387), as GET /v1/system/routes lists them in `saved` -- never the kernel's table, which that read reports beside them. Declared (ADR-0419, the owner on 2026-12-21). A route is its destination, prefix and gateway, so a changed gateway is a new route and the old one's removal: the new one is added first (kept as `conflict` while the old one is in force), then the old one removed, which puts the new one in at once. A removal that would remove the route carrying the apply's own connection is refused unless the apply says `force=true`, as DELETE /v1/system/routes refuses it. `state` and `kernel_gateway` are observed."
+          description: "The routes this host keeps and puts back at every start (ADR-0387), as GET /v1/system/routes lists them in `saved` -- never the kernel's table, which that read reports beside them. Declared (ADR-0419, the owner on 2026-12-21). A route is its destination, prefix and gateway, so a changed gateway is a new route and the old one's removal: the new one is added first, beside the old one, then the old one removed, so a route to the destination is in the kernel throughout and the removal guard does not refuse it. A removal that would cut off the apply's own connection (no route to that destination left) is refused unless the apply says `force=true`, as DELETE /v1/system/routes refuses it. `state` is observed."
           x-cix-config-kind: array
           x-cix-config-key: "dest,prefix,gateway"
           x-cix-config-apply: reconcile
-          x-cix-config-state: "state,kernel_gateway"
+          x-cix-config-state: "state"
         dhcp:
           description: "DHCP ranges and static reservations. State (ADR-0419): the owner decided on 2026-12-21 that both are declared; until that applier exists they change through their own operations."
           x-cix-config-kind: object
@@ -25830,21 +25823,11 @@ components:
           description: Null for an on-link route.
         state:
           type: string
-          enum: [applied, waiting, conflict]
+          enum: [applied, waiting]
           description: >
-            applied: the kernel has it, this gateway included. waiting:
-            the kernel refuses it for now, almost always because its
-            gateway is not reachable yet, and it is tried again every few
-            seconds. conflict: the kernel routes this destination and
-            prefix by another gateway, `kernel_gateway` (#823); it is
-            logged once, looked at every few seconds, and goes in as soon
-            as that route is removed.
-        kernel_gateway:
-          type: string
-          nullable: true
-          description: >
-            Present only in conflict: the gateway the kernel uses
-            instead, null when that route is on-link.
+            applied: the kernel has it. waiting: the kernel refuses it for
+            now, almost always because its gateway is not reachable yet,
+            and it is tried again every few seconds.
 
     RouteMutationRequest:
       type: object
