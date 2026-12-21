@@ -115,7 +115,7 @@ One ordered, redacted view of every configurable subsystem ([ADR-0206](../adr/02
 
 ```
 cixctl config diff  --file=c.json [--section=NAME ...]   # what it would change
-cixctl config apply --file=c.json [--section=NAME ...]   # change it
+cixctl config apply --file=c.json [--section=NAME ...] [--force=true]   # change it
 ```
 
 Both take the document `cixctl --json show running-config` writes, so the workflow is fetch, edit, send back ([ADR-0292](../adr/0292-configuration-applies-section-by-section.md)). `diff` changes nothing.
@@ -132,7 +132,7 @@ resolver             changed    appliable
 $ cixctl config apply --file=c.json --section=resolver
 ```
 
-Eleven sections are replaced whole, the ones a single setter owns: site, daemon, resolver, time, zswap, wireless, storage_quota, swap, backup, dns_forwarders, ldap. Lists keyed by a name -- among them package_sources and package_repositories (ADR-0324) -- are reconciled element by element. A replaced section is sent back with every field it renders. The other eleven are state: a diff shows them as `state, not applied`, and they change through their own commands (`container`, `network`, `dhcp`, `pkg`, …). A secret (a source's token, the directory's bind password) is never in the document: a document carrying one is refused, and an apply keeps the stored one.
+Eleven sections are replaced whole, the ones a single setter owns: site, daemon, resolver, time, zswap, wireless, storage_quota, swap, backup, dns_forwarders, ldap. Lists keyed by a name -- among them package_sources and package_repositories (ADR-0324), and `routes`, the routes this host keeps (ADR-0387) -- are reconciled element by element. A replaced section is sent back with every field it renders. A route is its destination, prefix and gateway, so a changed gateway adds the new route, then removes the old one; a removal that would cut off the apply's own connection is refused unless `--force=true`. The other ten are state: a diff shows them as `state, not applied`, and they change through their own commands (`container`, `network`, `dhcp`, `pkg`, …). A secret (a source's token, the directory's bind password) is never in the document: a document carrying one is refused, and an apply keeps the stored one.
 
 ## Session and identity
 

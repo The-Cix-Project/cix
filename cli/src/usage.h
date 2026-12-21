@@ -694,7 +694,9 @@ static const char USAGE_TEXT[] =
 	        "               document applies: state sections (packages, images,\n"
 	        "               containers ...) are shown and never applied, and a secret\n"
 	        "               is never in it, so the stored one is kept. --section=NAME\n"
-	        "               narrows it to the sections being changed (ADR-0419)\n";
+	        "               narrows it to the sections being changed (ADR-0419).\n"
+	        "               --force=true lets it remove a route carrying this\n"
+	        "               connection, which it otherwise refuses\n";
 
 /* An entry begins on a line indented by exactly two spaces (#438). */
 static int usage_is_entry_start(const char *line)

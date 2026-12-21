@@ -17,7 +17,10 @@
  * the whole request if any part of it cannot be applied.
  */
 void handle_config_diff(int fd, const char *containers_dir, const char *body, size_t body_len);
-void handle_config_apply(int fd, const char *containers_dir, const char *body, size_t body_len);
+/* force: the apply's ?force=true, passed to a route removal that would
+ * cut off the caller (ADR-0419, the owner's choice of 2026-12-21). */
+void handle_config_apply(int fd, const char *containers_dir, const char *body, size_t body_len,
+                         int force);
 
 /*
  * #783, ADR-0419: one change of an apply, run as the caller's own

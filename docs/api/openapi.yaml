@@ -195,6 +195,18 @@ paths:
       x-cix-permission: config:write
       x-cix-mcp: none
       x-cix-expose: [cli]
+      parameters:
+        - name: force
+          in: query
+          required: false
+          schema:
+            type: string
+          description: >
+            `true` lets the apply remove a route that carries its own
+            connection, which DELETE /v1/system/routes otherwise refuses
+            (ADR-0419, the owner's choice of 2026-12-21). Anything else,
+            a bare `?force=` included, is false: a malformed value must
+            never be the one that can cut the caller off.
       requestBody:
         required: true
         content:
@@ -18380,18 +18392,18 @@ components:
           description: Backup destination and schedule (ADR-0141), not the backup contents.
           x-cix-config-kind: object
           x-cix-config-apply: replace
-        routes:
-          description: "The kernel's routing table. State (ADR-0419): the owner decided on 2026-12-21 that the routes an operator keeps (ADR-0387) are declared here; until that applier exists the section reports the table, and a route is kept through POST /v1/system/routes."
-          x-cix-config-kind: array
-          x-cix-config-key: "dest,prefix,interface"
-          x-cix-config-apply: state
-          x-cix-config-state: "dest,prefix,gateway,interface,protocol,scope"
         networks:
           description: "Virtual networks. Before containers, which attach to them. State (ADR-0419): the owner decided on 2026-12-21 that networks are declared; until that applier exists they change through their own operations."
           x-cix-config-kind: array
           x-cix-config-key: "name"
           x-cix-config-apply: state
           x-cix-config-state: "has_address,address,interfaces"
+        routes:
+          description: "The routes this host keeps and puts back at every start (ADR-0387), as GET /v1/system/routes lists them in `saved` -- never the kernel's table, which that read reports beside them. Declared (ADR-0419, the owner on 2026-12-21). A route is its destination, prefix and gateway, so a changed gateway is a new route and the old one's removal: the new one is added first (kept as `conflict` while the old one is in force), then the old one removed, which puts the new one in at once. A removal that would remove the route carrying the apply's own connection is refused unless the apply says `force=true`, as DELETE /v1/system/routes refuses it. `state` and `kernel_gateway` are observed."
+          x-cix-config-kind: array
+          x-cix-config-key: "dest,prefix,gateway"
+          x-cix-config-apply: reconcile
+          x-cix-config-state: "state,kernel_gateway"
         dhcp:
           description: "DHCP ranges and static reservations. State (ADR-0419): the owner decided on 2026-12-21 that both are declared; until that applier exists they change through their own operations."
           x-cix-config-kind: object

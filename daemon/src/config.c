@@ -61,6 +61,7 @@
 #include "kmodconfig.h"
 #include "ldap.h"
 #include "network.h"
+#include "routeconfig.h"
 #include "ntp.h"
 #include "pkg.h"
 #include "pkgrepo.h"
@@ -148,21 +149,11 @@ static void cfg_backup(struct json_writer *w)
 }
 
 /*
- * The one section that can fail: reading the kernel routing table needs
- * an rtnetlink socket. network_write_routes_json() returns non-zero
- * BEFORE writing anything (checked -- it opens the socket and dumps
- * before its first jw_arr_open), so an empty array is safe and the
- * document stays well-formed. A failed read renders as "no routes"
- * rather than aborting the whole document, because one unavailable
- * subsystem should not deny an operator every other section.
+ * ADR-0419: the routes this host keeps (ADR-0387), never the kernel's
+ * table -- what was declared, with what the kernel does about each as
+ * its observed `state`. It cannot fail: the list is in memory.
  */
-static void cfg_routes(struct json_writer *w)
-{
-	if (network_write_routes_json(w) != 0) {
-		jw_arr_open(w);
-		jw_arr_close(w);
-	}
-}
+static void cfg_routes(struct json_writer *w) { routeconfig_write_json(w); }
 
 static void cfg_networks(struct json_writer *w) { network_write_json_list(w); }
 static void cfg_dhcp(struct json_writer *w) { dhcp_write_json(w); }

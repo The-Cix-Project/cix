@@ -1582,9 +1582,16 @@ static const char *const n_config_flags[] = {
 	NULL,
 };
 
+static const char *const n_config_apply_flags[] = {
+	"--file=",
+	"--force=",
+	"--section=",
+	NULL,
+};
+
 static const struct cli_node n_config_subs[] = {
 	{ "diff", n_config_flags, NULL },
-	{ "apply", n_config_flags, NULL },
+	{ "apply", n_config_apply_flags, NULL },
 	{ NULL, NULL, NULL },
 };
 

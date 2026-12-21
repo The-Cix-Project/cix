@@ -18882,12 +18882,14 @@ static int cmd_config(const struct cix_client *c, int json_mode, int argc, char 
 	const char *body;
 	int section_count = 0;
 	int applying;
+	int force = 0;
 	int filtered_built = 0;
 	int rc;
 	int i;
 
 	if (argc < 1 || (strcmp(argv[0], "diff") != 0 && strcmp(argv[0], "apply") != 0)) {
-		fprintf(stderr, "usage: cixctl config diff|apply --file=PATH [--section=NAME ...]\n");
+		fprintf(stderr, "usage: cixctl config diff|apply --file=PATH [--section=NAME ...] "
+		                "[--force=true]\n");
 		return 2;
 	}
 	sub = argv[0];
@@ -18895,6 +18897,8 @@ static int cmd_config(const struct cix_client *c, int json_mode, int argc, char 
 	for (i = 1; i < argc; i++) {
 		if (strncmp(argv[i], "--file=", 7) == 0) {
 			file = argv[i] + 7;
+		} else if (strcmp(sub, "apply") == 0 && strcmp(argv[i], "--force=true") == 0) {
+			force = 1; /* ADR-0419: a route removal may cut off this connection */
 		} else if (strncmp(argv[i], "--section=", 10) == 0) {
 			if (section_count >= CLI_CONFIG_MAX_SECTIONS) {
 				fprintf(stderr, "cixctl: too many --section= flags (max %d)\n",
@@ -18909,7 +18913,7 @@ static int cmd_config(const struct cix_client *c, int json_mode, int argc, char 
 	}
 	if (file == NULL) {
 		fprintf(stderr,
-		        "usage: cixctl config %s --file=PATH [--section=NAME ...]\n"
+		        "usage: cixctl config %s --file=PATH [--section=NAME ...] [--force=true]\n"
 		        "       PATH holds a configuration document -- what `cixctl show "
 		        "running-config --json` writes.\n",
 		        sub);
@@ -18931,7 +18935,9 @@ static int cmd_config(const struct cix_client *c, int json_mode, int argc, char 
 		body = filtered.buf;
 	}
 	if (applying)
-		rc = cix_client_request(c, CIX_API_applyConfig_METHOD, CIX_API_applyConfig, body, &r);
+		rc = cix_client_request(c, CIX_API_applyConfig_METHOD,
+		                        force ? CIX_API_applyConfig "?force=true" : CIX_API_applyConfig,
+		                        body, &r);
 	else
 		rc = cix_client_request(c, CIX_API_diffConfig_METHOD, CIX_API_diffConfig, body, &r);
 	free(content);

@@ -1706,6 +1706,89 @@ static const struct cfg_elem_ops cfg_ops_ldap_groups = { cfg_ldap_groups_create,
                                                          cfg_ldap_groups_remove };
 
 /*
+ * ADR-0419: the routes this host keeps (ADR-0387). A route is its
+ * destination, prefix and gateway -- the section's key -- so there is
+ * no update: a changed gateway is a new route and the old one's
+ * removal, and reconcile_list() adds before it removes. The new route
+ * is kept as `conflict` while the old one is in force, and the removal
+ * puts it in at once (#823), so the change leaves no gap.
+ *
+ * Both run POST and DELETE /v1/system/routes as the caller, so the
+ * delete's guard (a removal that would cut off the caller is a 409)
+ * meets an apply exactly as it meets the endpoint. `force` is the
+ * apply's own ?force=true, the owner's choice of 2026-12-21.
+ */
+static int g_cfg_force; /* this apply's ?force=true; set only by handle_config_apply() */
+
+static int cfg_route_fields(const struct json_value *el, char *err, size_t errsz)
+{
+	const char *dest, *gateway;
+	long long prefix;
+	struct in_addr a;
+
+	if (need_string(el, "dest", &dest, err, errsz) != 0 ||
+	    need_int(el, "prefix", &prefix, err, errsz) != 0 ||
+	    need_string_or_null(el, "gateway", &gateway, err, errsz) != 0)
+		return -1;
+	if (prefix < 0 || prefix > 32) {
+		snprintf(err, errsz, "\"prefix\" must be 0-32");
+		return -1;
+	}
+	if (inet_pton(AF_INET, dest, &a) != 1 ||
+	    (gateway != NULL && inet_pton(AF_INET, gateway, &a) != 1)) {
+		snprintf(err, errsz, "a route's dest and gateway are dotted-quad IPv4 addresses");
+		return -1;
+	}
+	return 0;
+}
+
+static int cfg_routes_create(const struct json_value *el, int dry_run, char *err, size_t errsz)
+{
+	if (cfg_route_fields(el, err, errsz) != 0)
+		return -1;
+	if (dry_run)
+		return 0;
+	return cfg_send_fields("POST", CIX_API_postSystemRoute, el, "dest,prefix,gateway", err,
+	                       errsz);
+}
+
+static int cfg_routes_remove(const struct json_value *el, int dry_run, char *err, size_t errsz)
+{
+	struct json_writer w;
+	char *body;
+	int rc;
+
+	if (cfg_route_fields(el, err, errsz) != 0)
+		return -1;
+	if (dry_run)
+		return 0;
+	jw_init(&w);
+	jw_obj_open(&w);
+	jw_key(&w, "dest");
+	jw_value(&w, json_object_get(el, "dest"));
+	jw_key(&w, "prefix");
+	jw_value(&w, json_object_get(el, "prefix"));
+	jw_key(&w, "gateway");
+	jw_value(&w, json_object_get(el, "gateway"));
+	if (g_cfg_force) {
+		jw_key(&w, "force");
+		jw_bool(&w, 1);
+	}
+	jw_obj_close(&w);
+	body = w.buf != NULL ? strndup(w.buf, w.len) : NULL;
+	jw_free(&w);
+	if (body == NULL) {
+		snprintf(err, errsz, "out of memory");
+		return -1;
+	}
+	rc = config_apply_run_op("DELETE", CIX_API_deleteSystemRoute, body, err, errsz);
+	free(body);
+	return rc;
+}
+
+static const struct cfg_elem_ops cfg_ops_routes = { cfg_routes_create, NULL, cfg_routes_remove };
+
+/*
  * The table, generated. Same guard the replace appliers have: a
  * section the schema calls `reconcile` with no operations here does
  * not compile, and operations for a section that is no longer
@@ -2107,7 +2190,8 @@ void handle_config_diff(int fd, const char *containers_dir, const char *body, si
 	json_free(doc);
 }
 
-void handle_config_apply(int fd, const char *containers_dir, const char *body, size_t body_len)
+void handle_config_apply(int fd, const char *containers_dir, const char *body, size_t body_len,
+                         int force)
 {
 	struct section_plan *plans = NULL;
 	struct json_writer w;
@@ -2146,6 +2230,7 @@ void handle_config_apply(int fd, const char *containers_dir, const char *body, s
 		json_free(doc);
 		return;
 	}
+	g_cfg_force = force;
 	for (i = 0; i < n; i++) {
 		struct section_plan *p = &plans[i];
 		const struct config_applier *ap;
@@ -2182,6 +2267,7 @@ void handle_config_apply(int fd, const char *containers_dir, const char *body, s
 		}
 		p->applied = 1;
 	}
+	g_cfg_force = 0;
 	jw_init(&w);
 	write_plan(&w, plans, n, 1, applied_ok);
 	respond_json(fd, applied_ok ? 200 : 500, applied_ok ? "OK" : "Internal Server Error", &w);

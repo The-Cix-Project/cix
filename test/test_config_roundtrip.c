@@ -297,6 +297,12 @@ int main(void)
 	 * persists; userns_default changes nothing running. */
 	expect(&a, "PUT", "/v1/system/daemon-config", "{\"https_port\":8443,\"userns_default\":false}",
 	       200, "the daemon's https port and userns default");
+	/* ADR-0419: a kept route (ADR-0387). Both daemons share this host's
+	 * kernel, so B's apply meets the route already in force with the
+	 * same gateway, and keeps it as applied. */
+	expect(&a, "POST", "/v1/system/routes",
+	       "{\"dest\":\"198.51.100.0\",\"prefix\":24,\"gateway\":\"127.0.0.1\"}", 204,
+	       "a kept route");
 
 	memset(&r, 0, sizeof(r));
 	if (cix_client_request(&a, "GET", "/v1/config", NULL, &r) != 0 || r.status != 200 ||
@@ -327,6 +333,12 @@ int main(void)
 	      "after the apply, a diff of A's document against B finds nothing (ADR-0419)");
 	expect(&b, "GET", "/v1/pkg/policies", NULL, 200, "B's policies read back");
 	expect(&b, "GET", "/v1/dns/records/rt1.example.test", NULL, 200, "B has A's record");
+	memset(&r, 0, sizeof(r));
+	check(cix_client_request(&b, "GET", "/v1/system/routes", NULL, &r) == 0 && r.body != NULL &&
+	          strstr(r.body, "\"saved\":[{\"dest\":\"198.51.100.0\",\"prefix\":24,"
+	                         "\"gateway\":\"127.0.0.1\",\"state\":\"applied\"}]") != NULL,
+	      "B keeps A's route, applied (ADR-0419)");
+	cix_response_free(&r);
 
 	/*
 	 * ADR-0419 stage 2. Every state section of the whole document is in
@@ -417,6 +429,15 @@ int main(void)
 	check(test_assert_no_drift(&a, NULL) == 0, "A's reads were all announced");
 	check(test_assert_no_drift(&b, NULL) == 0, "B's reads were all announced");
 
+	/* The kept route leaves the shared kernel and both lists. */
+	memset(&r, 0, sizeof(r));
+	(void)cix_client_request(&a, "DELETE", "/v1/system/routes",
+	                         "{\"dest\":\"198.51.100.0\",\"prefix\":24}", &r);
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	(void)cix_client_request(&b, "DELETE", "/v1/system/routes",
+	                         "{\"dest\":\"198.51.100.0\",\"prefix\":24}", &r);
+	cix_response_free(&r);
 out:
 	free(doc);
 	free(dropped);

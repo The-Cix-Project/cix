@@ -563,7 +563,7 @@ you send the same language.
 
 **Except what the section OBSERVES.** A container's `pid` and `status`,
 a volume's `created_at`, what the kernel currently has under
-`zswap.kernel`, the whole of `routes` -- those are reported, not set.
+`zswap.kernel`, a kept route's `state` -- those are reported, not set.
 Each section declares them in the schema (`x-cix-config-state`), they
 are left out of the comparison entirely, and they may be omitted from
 what you send. So a document survives a change to itself, a container
@@ -583,11 +583,11 @@ is set through its section's own operation (`PUT /v1/pkg/sources/{name}`,
 `PUT /v1/ldap/config`).
 
 **Each section is declared or state** (ADR-0419). `replace` (11
-sections) means one setter replaces it whole. `reconcile` (15) means it
+sections) means one setter replaces it whole. `reconcile` (16) means it
 is applied element by element, each through the section's own
 operation: **what the document names is created or updated, and what it
 does not name is removed** -- the same thing `replace` already means for
-a list like `resolver.nameservers`. `state` (11) means it is reported
+a list like `resolver.nameservers`. `state` (10) means it is reported
 and never applied, and its schema description says why:
 
 - `packages`, `images`, `image_recipes`, `deployments` and `containers`
@@ -597,9 +597,18 @@ and never applied, and its schema description says why:
 - `volumes` hold data a document cannot describe, so a document that
   leaves one out must never remove it; `pki` certificates carry private
   keys the document never holds.
-- `routes`, `networks`, `dhcp` and `ldap_users` were decided declared by
-  the owner on 2026-12-21. Each becomes `reconcile` in the release that
-  brings its applier, and until then it is state.
+- `routes` is declared since the release after 0.3.0-9: the routes this
+  host keeps (ADR-0387), never the kernel's table, keyed by destination,
+  prefix and gateway. A changed gateway adds the new route, kept as
+  `conflict` while the old one is in force, then removes the old one,
+  which puts the new one in at once. A removal that would remove the
+  route carrying the apply's own connection is refused as
+  `DELETE /v1/system/routes` refuses it, unless the apply is sent as
+  `POST /v1/config?force=true` (`cixctl config apply --force=true`), the
+  owner's choice of 2026-12-21.
+- `networks`, `dhcp` and `ldap_users` were decided declared by the owner
+  on 2026-12-21. Each becomes `reconcile` in the release that brings its
+  applier, and until then it is state.
 
 A state section's differences are shown with `"appliable": false` and a
 `reason`, are counted in `summary.state_differs`, and **never refuse the
@@ -1309,7 +1318,7 @@ DELETE /v1/system/routes
 
 **A kept route's `state`** is `applied` (the kernel has it, gateway included), `waiting` (the kernel refuses it for now, almost always because its gateway is not reachable yet), or `conflict` (#823): the kernel routes the same destination and prefix by another gateway, named in `kernel_gateway`. The kernel's add answers EEXIST whatever the gateway, so cixd reads the table to tell these apart, logs a conflict once, and puts the kept route in as soon as the other one is removed. A `POST` of a route that would conflict keeps it so and answers `202` with the kept route. That is how a gateway is changed from across the network: add the new route (`202`, conflict), then remove the old one, and the removal puts the new one in at once.
 
-**A removal that would cut off the caller is refused.** When the route a `DELETE` names is the one the kernel's longest-prefix match picks for the request's own address, the answer is `409` and nothing is removed, unless the body says `"force": true` (ADR-0419, the owner's choice of 2026-12-21). Removing a less specific route than the one carrying the caller (a default route, for a caller on a connected network or on the host itself) is never refused. The check is in the operation, so cixctl (`routes rm --force=true`), the dashboard (a second confirmation) and an MCP call meet it the same way, and so will the routes section of a config apply, which runs this operation once its applier exists.
+**A removal that would cut off the caller is refused.** When the route a `DELETE` names is the one the kernel's longest-prefix match picks for the request's own address, the answer is `409` and nothing is removed, unless the body says `"force": true` (ADR-0419, the owner's choice of 2026-12-21). Removing a less specific route than the one carrying the caller (a default route, for a caller on a connected network or on the host itself) is never refused. The check is in the operation, so cixctl (`routes rm --force=true`), the dashboard (a second confirmation) and an MCP call meet it the same way, and so does the routes section of a config apply, which runs this operation (forced only by `POST /v1/config?force=true`).
 
 ## A host swap file
 

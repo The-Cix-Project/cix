@@ -30827,8 +30827,15 @@ static const struct api_ctx *g_config_apply_ctx;
 
 static void op_applyConfig(const struct api_ctx *ctx)
 {
+	char force[8];
+
+	/* ADR-0419: only `true` forces; a malformed value must never be the
+	 * one that can cut the caller off. */
+	int forced = url_query_param(ctx->req->path, "force", force, sizeof(force)) == 0 &&
+	             strcmp(force, "true") == 0;
+
 	g_config_apply_ctx = ctx;
-	handle_config_apply(ctx->fd, CONTAINERS_DIR, ctx->req->body, ctx->req->body_len);
+	handle_config_apply(ctx->fd, CONTAINERS_DIR, ctx->req->body, ctx->req->body_len, forced);
 	g_config_apply_ctx = NULL;
 }
 
