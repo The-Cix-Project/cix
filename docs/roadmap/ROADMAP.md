@@ -7566,3 +7566,14 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
 - Compile probe `0.3.0-25` (5cd89791) passed the full suite. `test_pkg_sync` checks that a sync leaves a staged file under the old shared name alone, and that a stale one is gone after start.
 - On 2026-12-22 a root-only roll switched the box in place to 0.3.0-16 with 38 containers taken over.
 - Not verified: the two publishers racing. The test checks that they no longer share a name, not the race itself.
+
+## Part 414: a held interface keeps its record when another card takes its name (0.3.0-17, #793, #817)
+
+**What shipped.** A container's interface whose host name another card now has is listed as `net:<ifname>@<container>`, told apart by address, and an `interfaces[]` reference resolves to a record instead of a name. Before, the held record was dropped, so its container's mapping matched no interface and a re-apply was refused.
+
+**How it was verified.**
+- `probe-devgrant@1-1` ran `test_devicegrant` and `test_device_hotplug` with their output visible. Both passed with nothing skipped, and six checks of `test_devicegrant` failed with the fault put back.
+- `test_device_hotplug` re-applies a running container that holds a real USB device: its own device is accepted, and one that nothing has, or that another container holds, is refused with the container untouched.
+- Compile probe `0.3.0-26` (629abb0c) passed the full suite.
+- On 2026-12-22 a root-only roll switched the box in place to 0.3.0-17 with 40 containers taken over. Its four held interfaces read the same before and after.
+- Not verified on the box: two cards sharing a name, which it does not have today, and a re-apply of a container holding an interface, since every one there is in live use.
