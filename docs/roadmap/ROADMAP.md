@@ -7546,3 +7546,13 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
 - The box's own running configuration, planned against itself, reported `ldap_users` (13 users), `routes` and the DHCP sections unchanged: 38 sections, 0 changed, 0 blocked.
 - `cixctl routes` on the box reads the kept default route as `applied in_use=yes`.
 - Not verified on the box: two routes to one destination, since adding a second gateway there would change the site's routing.
+
+## Part 412: a follower that is down when its image moves is rolled and watched (0.3.0-15, #798)
+
+**What shipped.** The rolling pass records a roll for a follower waiting out a crash backoff, so a version that fails is gone back from and marked. One that was already failing on its old version is moved with no rollback window, and the log says so. A crash restart and boot autostart ask the bad marks before they start a pending roll's version.
+
+**How it was verified.**
+- `test_rolling_restart` kills a follower so that it is down when the pass runs. On the unfixed daemon (probe `0.3.0-23`) it was moved onto the broken version, nothing was logged, and it never came back.
+- With the fix (d8512823), probe `0.3.0-24` passed the full suite.
+- On 2026-12-22 a root-only roll switched the box in place to 0.3.0-15 with 39 containers taken over and no drift.
+- Not verified: the boot autostart check has no test, and no container on the box has been rolled while down since the switch.
