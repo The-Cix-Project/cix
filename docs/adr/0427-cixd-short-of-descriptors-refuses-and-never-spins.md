@@ -39,3 +39,11 @@ Two jobs, the firmware scan and re-probe, ran on every pass and stayed wanted wh
 - A program holding a connection open to cixd without completing a request for over a minute is disconnected. HTTP clients reconnect; none in this repository does it.
 - A new per-pass job must pace its own retry. The rule is in `CLAUDE.md`.
 - `test_headroom` holds decisions 1 to 4 and 6 on a daemon whose limit it moves. Decision 5 has no test, for the reason above.
+
+## Addition, 2026-12-22 (#826)
+
+The owner was asked whether to raise the host's process limit rather than put one on each container, and answered *"I think so?"*.
+
+7. **cixd raises `kernel.pid_max`** from the kernel's default of 32768 to 4194304, the most a 64-bit kernel takes. That one number is shared by the host and every container. It does so at every start of a real host, only while the value is still the default, and never when a persisted sysctl names the key.
+
+The limit after it is `kernel.threads-max`, which the kernel sizes by memory: 232323 on the site box. So the gain there is about seven times. `headroom.tasks_limit` is the lower of the two. A container can still run away with processes; it now has to get much further, past the 80% warning, before others cannot start. Its own `pids_max` remains the way to stop it sooner.

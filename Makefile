@@ -786,7 +786,7 @@ $(BUILD)/test_kmod_build: test/test_kmod_build.c test/test_image_fixture.c test/
 $(BUILD)/test_device_hotplug: test/test_device_hotplug.c test/test_image_fixture.c test/test_drift.c $(CLIENT_SRCS) | $(BUILD)
 	$(CC) $(CLIENT_CFLAGS) $^ -o $@
 
-$(BUILD)/test_headroom: test/test_headroom.c test/test_image_fixture.c test/test_drift.c $(CLIENT_SRCS) | $(BUILD)
+$(BUILD)/test_headroom: test/test_headroom.c daemon/src/headroom.c test/test_image_fixture.c test/test_drift.c $(CLIENT_SRCS) | $(BUILD)
 	$(CC) $(CLIENT_CFLAGS) $^ -o $@
 
 $(BUILD)/test_storage_placement: test/test_storage_placement.c test/test_image_fixture.c test/test_drift.c $(CLIENT_SRCS) | $(BUILD)

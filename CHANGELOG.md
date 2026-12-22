@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### The host has more process slots, and the reading uses the real limit (#826)
+
+- **cixd raises `kernel.pid_max`** from the kernel's default of 32768, which the host and every container share, to 4194304. It leaves the value alone when a persisted sysctl sets it, or when it is no longer the default.
+- **`headroom.tasks_limit` is the lower of `kernel.pid_max` and `kernel.threads-max`.** The kernel sizes the second by memory, and it is now the one that is reached first.
+
 ### cixd short of descriptors refuses clients and never spins (#810)
 
 - **The cause of the 2026-12-18 outage.** cixd ran out of its 1024 descriptors, spun at 100% of a CPU on a client it could not accept, and on every turn started a helper it could not watch. Each was left as a zombie, until no process on the host could start. It was not short of memory.

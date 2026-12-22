@@ -22914,7 +22914,8 @@ components:
           description: >
             What stops the whole host when it runs out (#810): the
             descriptors cixd has open against its own limit, and the
-            processes and threads on the host against kernel.pid_max.
+            processes and threads on the host against the lower of
+            kernel.pid_max and kernel.threads-max.
             cixd logs an error when either reaches 80% of its limit, and
             again when it is below. A value that could not be read is -1.
           properties:

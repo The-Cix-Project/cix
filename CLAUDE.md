@@ -462,6 +462,7 @@ Stated by the owner on 2026-09-26, in these words: *"we should never ever have a
 - **A workload never inherits cixd's limits:** `container_default_limits()` in every child that becomes one.
 - **Close inherited descriptors with `close_from()`**, never a loop to a number: cixd's limit is 65536.
 - `headroom` in the host stats is where the site alarms. A new limit that can stop the host goes there.
+- **`kernel.pid_max` is raised at start** (#826), only from the kernel's default and never over a persisted sysctl. No name may assume a process id of five digits.
 
 ## A block device is read only in a helper child
 

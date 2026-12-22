@@ -16,6 +16,10 @@
 #define SYS_close_range 436
 #endif
 
+#define PID_MAX_PATH "/proc/sys/kernel/pid_max"
+#define PID_MAX_KERNEL_DEFAULT 32768
+#define PID_MAX_64BIT 4194304
+
 void headroom_raise_nofile(void)
 {
 	struct rlimit rl, want;
@@ -51,17 +55,51 @@ static long tasks_now(void)
 	return total;
 }
 
-static long tasks_limit(void)
+/* The number in a one-number file, or -1. */
+static long number_in(const char *path)
 {
-	long max = -1;
-	FILE *f = fopen("/proc/sys/kernel/pid_max", "re");
+	long n = -1;
+	FILE *f = fopen(path, "re");
 
 	if (f == NULL)
 		return -1;
-	if (fscanf(f, "%ld", &max) != 1)
-		max = -1;
+	if (fscanf(f, "%ld", &n) != 1)
+		n = -1;
 	fclose(f);
-	return max;
+	return n;
+}
+
+/* The kernel stops at whichever of the two comes first. */
+static long tasks_limit(void)
+{
+	long pids = number_in(PID_MAX_PATH), threads = number_in("/proc/sys/kernel/threads-max");
+
+	if (pids < 0 || threads < 0)
+		return pids < 0 ? threads : pids;
+	return pids < threads ? pids : threads;
+}
+
+long headroom_pid_max_wanted(long current, int configured)
+{
+	return !configured && current == PID_MAX_KERNEL_DEFAULT ? PID_MAX_64BIT : 0;
+}
+
+long headroom_raise_pid_max(int configured)
+{
+	long want = headroom_pid_max_wanted(number_in(PID_MAX_PATH), configured);
+	FILE *f;
+	int failed;
+
+	if (want == 0)
+		return 0;
+	f = fopen(PID_MAX_PATH, "we");
+	if (f == NULL)
+		return -1;
+	failed = fprintf(f, "%ld\n", want) < 0;
+	/* The kernel's refusal of the value arrives at the flush. */
+	if (fclose(f) != 0)
+		failed = 1;
+	return failed ? -1 : want;
 }
 
 void headroom_read(struct headroom *h)

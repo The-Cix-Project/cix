@@ -28,7 +28,7 @@
 #define MAIN_C "daemon/src/main.c"
 #define MAX_LINES 4000
 #define WINDOW 25
-#define BARE_INIT_MODE_ALLOWED 4
+#define BARE_INIT_MODE_ALLOWED 5
 
 static char g_lines[MAX_LINES][512];
 static int g_n;

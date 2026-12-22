@@ -13,6 +13,7 @@
 #include "json.h"
 #include "test_image_fixture.h"
 #include "test_drift.h"
+#include "headroom.h"
 
 #include <arpa/inet.h>
 #include <dirent.h>
@@ -351,6 +352,34 @@ int main(void)
 	CHECK(stat_field(&c, "descriptors_limit") == was, "and descriptors_limit is its limit");
 	CHECK(stat_field(&c, "tasks") > 0 && stat_field(&c, "tasks_limit") > 0,
 	      "and the host's process slots are there");
+
+	/*
+	 * #826: the process slots. The write itself happens only on a real
+	 * host; the decision and the reported limit are held here.
+	 */
+	CHECK(headroom_pid_max_wanted(32768, 0) == 4194304, "the kernel's default is raised");
+	CHECK(headroom_pid_max_wanted(32768, 1) == 0, "not when the operator configured it");
+	CHECK(headroom_pid_max_wanted(100000, 0) == 0 && headroom_pid_max_wanted(-1, 0) == 0,
+	      "nor when it is no longer the default, or cannot be read");
+	{
+		long pids = -1, threads = -1;
+		FILE *f = fopen("/proc/sys/kernel/pid_max", "r");
+
+		if (f != NULL) {
+			if (fscanf(f, "%ld", &pids) != 1)
+				pids = -1;
+			fclose(f);
+		}
+		f = fopen("/proc/sys/kernel/threads-max", "r");
+		if (f != NULL) {
+			if (fscanf(f, "%ld", &threads) != 1)
+				threads = -1;
+			fclose(f);
+		}
+		CHECK(pids > 0 && threads > 0 &&
+		          stat_field(&c, "tasks_limit") == (pids < threads ? pids : threads),
+		      "tasks_limit is the lower of the kernel's two limits");
+	}
 	destroy(&c, "hr1");
 	sleep(17); /* past the stop's own 15 s timer, so the count is settled */
 

@@ -24,11 +24,27 @@
  */
 void headroom_raise_nofile(void);
 
+/*
+ * #826: raises kernel.pid_max from the kernel's own default, 32768 for
+ * the host and every container together, to the most a 64-bit kernel
+ * takes. One container with no pids_max could use all of the old number.
+ * kernel.threads-max, which the kernel sizes by memory, is the limit
+ * after it.
+ *
+ * Only from the default, and never when the operator configured the key
+ * (`configured`): their number stands, whatever it is. Returns what it
+ * set, 0 when there was nothing to do, or -1 with errno set.
+ */
+long headroom_raise_pid_max(int configured);
+
+/* That decision alone: the number to set, or 0 to leave it. */
+long headroom_pid_max_wanted(long current, int configured);
+
 struct headroom {
 	long descriptors_open;	/* of this process */
 	long descriptors_limit;
 	long tasks;		/* processes and threads on the host, zombies too; -1 unknown */
-	long tasks_limit;	/* kernel.pid_max; -1 unknown */
+	long tasks_limit;	/* the lower of kernel.pid_max and threads-max; -1 unknown */
 };
 
 /* Reads both, now. A read that itself finds no descriptor free reports

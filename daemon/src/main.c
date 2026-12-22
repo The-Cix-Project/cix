@@ -2581,6 +2581,36 @@ static void apply_configured_sysctls(void)
 	sysctlconfig_foreach(apply_one_configured_sysctl, NULL);
 }
 
+static void note_pid_max_configured(const char *key, const char *value, void *ctx)
+{
+	(void)value;
+	if (strcmp(key, "kernel.pid_max") == 0)
+		*(int *)ctx = 1;
+}
+
+/*
+ * #826: the host's process slots, raised from the kernel's default. At
+ * every start of a real host rather than once per kernel, so a switch in
+ * place brings it (ADR-0375): it acts only on the untouched default, so
+ * a second run finds nothing to do.
+ */
+static void raise_process_slots(void)
+{
+	int configured = 0;
+	long now;
+
+	sysctlconfig_foreach(note_pid_max_configured, &configured);
+	now = headroom_raise_pid_max(configured);
+	if (now > 0)
+		logstore_write("cixd", "info",
+		               "kernel.pid_max raised from the kernel's default to %ld (#826); "
+		               "cixctl sysctl set kernel.pid_max holds another number",
+		               now);
+	else if (now < 0)
+		logstore_write("cixd", "warn", "kernel.pid_max could not be raised: %s (#826)",
+		               strerror(errno));
+}
+
 /*
  * ADR-0159 Phase A: the REST-managed autoload counterpart to
  * load_boot_modules() above -- runs last of the four (after
@@ -46811,6 +46841,8 @@ static int cixd_main(int argc, char **argv)
 	 * behaves. */
 	if (first_in_kernel())
 		apply_configured_sysctls();
+	if (init_mode)
+		raise_process_slots(); /* again on a handover: it is idempotent */
 	/*
 	 * daemon_config MUST be initialized before bootstrap_management_network()
 	 * (ADR-0287). The bootstrap now READS the persisted management address
