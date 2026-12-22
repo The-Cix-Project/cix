@@ -7587,3 +7587,14 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
 - `test_headroom` holds the new behaviour under the same conditions. Compile probe `0.3.0-27` (4890565a) passed the full suite.
 - On 2026-12-22 a root-only roll switched the box in place to 0.3.0-18 with 40 containers taken over. Two minutes later it read 377 of 65536 descriptors, 855 of 32768 process slots, and no zombie under cixd.
 - Not verified: the storm itself. The firmware jobs that made it run only on a real host, so their part is read from the code. What used the last of the 1024 descriptors that day is not established.
+
+## Part 416: a cached install leaves nothing open, and the host has more process slots (0.3.0-20, #810, #826)
+
+**What shipped.** An install served from the package cache closes its build log and output pipe. It used to leave both open, two descriptors each, until cixd was replaced, which is what used the last of the 1024 on 2026-12-18. cixd also raises `kernel.pid_max` from the kernel's default, and `headroom.tasks_limit` is the lower of the kernel's two process limits.
+
+**How it was verified.**
+- `headroom` showed the leak within three hours of going live: 377 to 547 descriptors with the same 40 containers, rising only with package installs in the site's 30 s series.
+- `test_pkg_cache` makes five cached installs. On the unfixed daemon (probe `0.3.0-30`) cixd went from 63 descriptors to 73. With the fix (1d63aa03) probe `0.3.0-29` passed the full suite.
+- On 2026-12-22 a root-only roll switched the box in place from 0.3.0-18 to 0.3.0-20 with 42 containers taken over. Descriptors went from 712 to 394, `kernel.pid_max` from 32768 to 4194304, and `tasks_limit` reads 232323, the box's `threads-max`.
+- 0.3.0-19 was tagged and never published.
+- Not verified yet: that the count stays level through a wave of package updates on the box.
