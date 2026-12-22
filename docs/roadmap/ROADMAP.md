@@ -7577,3 +7577,13 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
 - Compile probe `0.3.0-26` (629abb0c) passed the full suite.
 - On 2026-12-22 a root-only roll switched the box in place to 0.3.0-17 with 40 containers taken over. Its four held interfaces read the same before and after.
 - Not verified on the box: two cards sharing a name, which it does not have today, and a re-apply of a container holding an interface, since every one there is in live use.
+
+## Part 415: cixd short of descriptors refuses clients and never spins (0.3.0-18, #810, ADR-0427)
+
+**What shipped.** The fix for the outage of 2026-12-18, when no process on the site box could start. cixd raises its own descriptor limit, creates no helper it cannot watch, reaps the ones it abandons, refuses a client it has no descriptor for, lets go of one that has been quiet for 60 s, and paces the firmware jobs' retry. `GET /v1/system/stats` carries `headroom` for cixd's descriptors and the host's process slots.
+
+**How it was verified.**
+- `probe-exhaustion@1-3` and `@1-4` measured the old behaviour in a test daemon: 998 of 1000 CPU ticks with one client waiting and no descriptor free, zombies never reaped, and 200 idle clients all still held after 90 s.
+- `test_headroom` holds the new behaviour under the same conditions. Compile probe `0.3.0-27` (4890565a) passed the full suite.
+- On 2026-12-22 a root-only roll switched the box in place to 0.3.0-18 with 40 containers taken over. Two minutes later it read 377 of 65536 descriptors, 855 of 32768 process slots, and no zombie under cixd.
+- Not verified: the storm itself. The firmware jobs that made it run only on a real host, so their part is read from the code. What used the last of the 1024 descriptors that day is not established.
