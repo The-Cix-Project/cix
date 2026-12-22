@@ -7556,3 +7556,13 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
 - With the fix (d8512823), probe `0.3.0-24` passed the full suite.
 - On 2026-12-22 a root-only roll switched the box in place to 0.3.0-15 with 39 containers taken over and no drift.
 - Not verified: the boot autostart check has no test, and no container on the box has been rolled while down since the switch.
+
+## Part 413: a sync and a publish no longer share a staging file (0.3.0-16, #825)
+
+**What shipped.** A recipe is staged under a name of its own process before it is renamed into its store, for package recipes, image recipes and deployments. A start removes the staging files an earlier process left.
+
+**How it was verified.**
+- The fault was seen on the box on 2026-12-22: a publish failed because its staging file was gone, and the sync running beside it had stored that version, which git never got.
+- Compile probe `0.3.0-25` (5cd89791) passed the full suite. `test_pkg_sync` checks that a sync leaves a staged file under the old shared name alone, and that a stale one is gone after start.
+- On 2026-12-22 a root-only roll switched the box in place to 0.3.0-16 with 38 containers taken over.
+- Not verified: the two publishers racing. The test checks that they no longer share a name, not the race itself.
