@@ -159,3 +159,9 @@ Everything below was measured on 192.168.15.95 on 2026-10-20 or read from the co
 - **A bare `serial` kind.** Rejected for the reason given under section 2: a serial is unique only within a vendor and product.
 - **The mapping's name as the in-container name, with no `ifname`.** Rejected because ADR-0259 already made `ifname` the in-container name. Two sources for one name is the parallel the maxims forbid, and it would force every `mac` mapping name through interface-name rules for one container's sake.
 - **Pick the first match for an ambiguous exclusive selector.** Rejected because which match comes first is enumeration order, the very instability this ADR removes.
+
+## Correction, 2026-12-22 (#793, #817)
+
+Section 1 left net ids as kernel names, and its gate refuses two records with one id. The kernel gives an interface's name out again once a container has taken the interface, so a held card and a new one can both be `wlan0`. The held one's record was then dropped for sharing an id: its container's own mapping matched nothing, so a re-apply was refused (#793), and a held wired card's claim landed on the newcomer. The site box showed it on 2026-12-16.
+
+A held interface whose host name another card now has is `net:<ifname>@<container>`, which is where it is. The two are told apart by address. An `interfaces[]` reference resolves to a record, never to a name. A raw kernel name still means whatever has that name on the host now.

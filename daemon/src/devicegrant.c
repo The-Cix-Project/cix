@@ -89,25 +89,36 @@ static void claim_reference(struct device_snapshot *s, const char *container, co
 
 /*
  * ADR-0345: an interfaces[] reference -- a mac mapping, or a kernel name
- * as before -- to the host kernel name it means now. 0 with host set, or
- * the HTTP status of the refusal with a sentence in err. One resolver,
- * for a grant and for a stopped definition's claim alike.
+ * as before -- to the net record it means now. 0 with idx set, or the
+ * HTTP status of the refusal with a sentence in err. One resolver, for a
+ * grant and for a stopped definition's claim alike.
+ *
+ * A record, not a name (#817): a card can take the host name of one a
+ * container holds, and then two records carry that name.
  */
-static int interface_host_name(const struct device_snapshot *s, const char *ref, char *host,
-                               size_t host_size, char *err, size_t err_size)
+static int interface_net_record(const struct device_snapshot *s, const char *ref, int *idx,
+                                char *err, size_t err_size)
 {
 	const struct discovered_device *m[1];
 	int n = devicemap_resolve(ref, s->recs, s->n, m, 1, err, err_size);
 
+	*idx = -1;
 	if (n == DEVICEMAP_NOT_A_MAPPING) {
+		char id[DEVICE_ID_MAX];
+
 		/* A kernel name is at most 15 bytes; a longer one would be
 		 * cut short here and then reported as some other name. */
-		if (strlen(ref) >= host_size) {
+		if (strlen(ref) >= CONTAINER_IFNAME_MAX) {
 			snprintf(err, err_size, "%s is no mapping, and too long to be a kernel interface name",
 			         ref);
 			return 400;
 		}
-		snprintf(host, host_size, "%s", ref);
+		snprintf(id, sizeof(id), "net:%s", ref);
+		*idx = device_record_index(s->recs, s->n, id);
+		if (*idx < 0) {
+			snprintf(err, err_size, "unknown interface %s (see GET /v1/devices)", ref);
+			return 400;
+		}
 		return 0;
 	}
 	if (!devicemap_names_interface(ref)) {
@@ -122,26 +133,18 @@ static int interface_host_name(const struct device_snapshot *s, const char *ref,
 		snprintf(err, err_size, "device mapping %s matches no interface now", ref);
 		return 400;
 	}
-	/* A mac mapping matches net records only, and a net id is "net:" and
-	 * the host's name for it. */
-	snprintf(host, host_size, "%s", m[0]->id + 4);
+	/* A mac mapping matches net records only. */
+	*idx = (int)(m[0] - s->recs);
 	return 0;
 }
 
-/* The record an interfaces[] entry is really a grant of: its PHY when
- * it is a radio, itself otherwise. */
-static const char *interface_grant_id(const struct device_snapshot *s, const char *ifname,
-                                      char *buf, size_t buf_size)
+/* The record a grant of net record net_idx is really of: its PHY when it
+ * is a radio, itself otherwise. -1 when the PHY has no record. */
+static int interface_grant_record(const struct device_snapshot *s, int net_idx)
 {
-	int idx;
-
-	snprintf(buf, buf_size, "net:%s", ifname);
-	idx = device_record_index(s->recs, s->n, buf);
-	if (idx < 0)
-		return NULL;
-	if (strncmp(s->recs[idx].parent, "phy:", 4) == 0)
-		return s->recs[idx].parent;
-	return s->recs[idx].id;
+	if (strncmp(s->recs[net_idx].parent, "phy:", 4) == 0)
+		return device_record_index(s->recs, s->n, s->recs[net_idx].parent);
+	return net_idx;
 }
 
 /* A stopped definition's claims, read from the body it will be started
@@ -179,19 +182,17 @@ static void claim_definition(struct device_snapshot *s, const struct container_d
 			const char *ref = item->type == JSON_OBJECT
 			                      ? json_as_string(json_object_get(item, "interface"))
 			                      : json_as_string(item);
-			char host[CONTAINER_IFNAME_MAX];
 			char why[256];
-			char buf[DEVICE_ID_MAX];
-			const char *id;
+			int idx;
 
 			/* What it would be granted at start; a reference that
 			 * cannot resolve now claims nothing. */
-			if (ref == NULL ||
-			    interface_host_name(s, ref, host, sizeof(host), why, sizeof(why)) != 0)
+			if (ref == NULL || interface_net_record(s, ref, &idx, why, sizeof(why)) != 0)
 				continue;
-			id = interface_grant_id(s, host, buf, sizeof(buf));
-			if (id != NULL)
-				devicegrant_add_claim(s, DEVICE_CLAIM_RESERVATION, def->name, id, 0, binding);
+			idx = interface_grant_record(s, idx);
+			if (idx >= 0)
+				devicegrant_add_claim(s, DEVICE_CLAIM_RESERVATION, def->name,
+				                      s->recs[idx].id, 0, binding);
 		}
 	}
 	json_free(root);
@@ -221,7 +222,8 @@ const struct device_snapshot *devicegrant_snapshot(void)
 		const struct registry_entry *e = registry_find(names[i]);
 
 		if (e != NULL && e->running)
-			devicegrant_add_moved(s, e->interfaces, e->interface_records, e->interface_count);
+			devicegrant_add_moved(s, e->name, e->interfaces, e->interface_records,
+			                      e->interface_count);
 	}
 	for (i = 0; i < count; i++) {
 		const struct registry_entry *e = registry_find(names[i]);
@@ -336,22 +338,15 @@ int devicegrant_check_interface(const char *ref, const char *requester,
 {
 	const struct device_snapshot *s = devicegrant_snapshot();
 	struct device_verdict v;
-	char net_id[DEVICE_ID_MAX];
-	char buf[DEVICE_ID_MAX];
-	const char *grant_id;
-	const char *ifname;
 	int net_idx, idx, code;
 
-	code = interface_host_name(s, ref, host, host_size, err, err_size);
+	code = interface_net_record(s, ref, &net_idx, err, err_size);
 	if (code != 0)
 		return code;
-	ifname = host;
-	snprintf(net_id, sizeof(net_id), "net:%s", ifname);
-	net_idx = device_record_index(s->recs, s->n, net_id);
-	grant_id = interface_grant_id(s, ifname, buf, sizeof(buf));
-	idx = grant_id != NULL ? device_record_index(s->recs, s->n, grant_id) : -1;
-	if (net_idx < 0 || idx < 0) {
-		snprintf(err, err_size, "unknown interface %s (see GET /v1/devices)", ifname);
+	snprintf(host, host_size, "%s", s->recs[net_idx].ifname);
+	idx = interface_grant_record(s, net_idx);
+	if (idx < 0) {
+		snprintf(err, err_size, "unknown interface %s (see GET /v1/devices)", host);
 		return 400;
 	}
 	code = device_grant_verdict(s->recs, s->n, idx, s->claims, s->claim_count, 0, requester, &v);

@@ -6,6 +6,12 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A held interface keeps its record when another card takes its name (#793, #817)
+
+- **A container's own radio or NIC no longer vanishes from the device list.** Once a container has taken `wlan0`, the kernel can give that name to the next card. The held interface's record was then dropped for sharing the id `net:wlan0`, so its container's mapping read `matches no interface now` and a re-apply was refused (#793, whose cause had not been found). For a wired card, the newcomer was shown as held by that container.
+- The held one is now `net:wlan0@<container>`; the other card keeps `net:wlan0`. Nothing changes where no name is shared.
+- `test_devicegrant` covers both cases. `test_device_hotplug` re-applies a running container that holds a device (#817): naming its own device restarts it, and a device nothing has, or one another container holds, is refused with the container untouched.
+
 ### Two publishers of one recipe no longer share a staging file (#825)
 
 - A recipe is staged under a name of its own process before it is renamed into its store. The name used to be fixed per recipe, and a sync merges in a child process while the daemon serves publishes, so one could overwrite the other's text. On 2026-12-22 a sync stored a version only the daemon had been given, the publish failed, and git never got it.

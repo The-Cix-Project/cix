@@ -612,6 +612,7 @@ static int enumerate_net_one(const char *ifname, struct discovered_device *e)
 	memset(e, 0, sizeof(*e));
 	snprintf(e->bus, sizeof(e->bus), "net");
 	snprintf(e->id, sizeof(e->id), "net:%s", ifname);
+	snprintf(e->ifname, sizeof(e->ifname), "%s", ifname);
 
 	snprintf(addr_attr, sizeof(addr_attr), "%s/address", link_path);
 	read_sysfs_attr(addr_attr, mac, sizeof(mac));

@@ -163,6 +163,156 @@ static int held_by_says(struct cix_client *client, const char *id, const char *c
 	return found;
 }
 
+/* name's pid while it runs, or 0. */
+static long running_pid(struct cix_client *client, const char *name)
+{
+	struct cix_response r;
+	char path[128];
+	long pid = 0;
+
+	snprintf(path, sizeof(path), "/v1/containers/%s", name);
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(client, "GET", path, NULL, &r) == 0 && r.status == 200 &&
+	    str_eq(json_str_field(r.json, "status"), "running"))
+		pid = (long)json_as_number(json_object_get(r.json, "pid"));
+	cix_response_free(&r);
+	return pid;
+}
+
+/* A container body running for <seconds>, granted <device> when it is not
+ * NULL. quote is what a double quote is written as: "\"" for a create,
+ * "\\\"" inside a deployment's content string. */
+static void held_body(char *out, size_t out_size, const char *name, int seconds,
+                      const char *device, const char *quote)
+{
+	char plain[600];
+	size_t i, n = 0;
+
+	snprintf(plain, sizeof(plain),
+	         "{'name':'%s','image':'hotplugtest','services':[{'name':'main','on_exit':"
+	         "'fail-container','cmd':['/bin/daemon_child','%d','0']}]%s%s%s}",
+	         name, seconds, device != NULL ? ",'devices':['" : "", device != NULL ? device : "",
+	         device != NULL ? "']" : "");
+	out[0] = '\0';
+	for (i = 0; plain[i] != '\0' && n + 3 < out_size; i++) {
+		if (plain[i] == '\'')
+			n += (size_t)snprintf(out + n, out_size - n, "%s", quote);
+		else {
+			out[n++] = plain[i];
+			out[n] = '\0';
+		}
+	}
+}
+
+/* Stores name's deployment with <device> and applies it to the running
+ * container: the apply's status, its body copied to why. */
+static int reapply(struct cix_client *client, const char *name, int seconds,
+                   const char *device, char *why, size_t why_size)
+{
+	struct cix_response r;
+	char content[900], body[1100], path[128];
+	int status = -1;
+
+	why[0] = '\0';
+	held_body(content, sizeof(content), name, seconds, device, "\\\"");
+	snprintf(body, sizeof(body), "{\"name\":\"%s\",\"content\":\"%s\"}", name, content);
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(client, "POST", "/v1/deployments", body, &r) != 0 || r.status != 204) {
+		snprintf(why, why_size, "storing it answered %d %.200s", r.status,
+		         r.body != NULL ? r.body : "");
+		cix_response_free(&r);
+		return -1;
+	}
+	cix_response_free(&r);
+	snprintf(path, sizeof(path), "/v1/deployments/%s/apply", name);
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(client, "POST", path, "{}", &r) == 0) {
+		status = r.status;
+		snprintf(why, why_size, "%s", r.body != NULL ? r.body : "");
+	}
+	cix_response_free(&r);
+	return status;
+}
+
+/*
+ * #817: the check a re-apply makes before it stops a running container
+ * (#775), for one that holds a device. Its own grant is no obstacle to
+ * it; a device nothing has, or that another container holds, is refused
+ * and the container keeps running.
+ */
+static int check_reapply_of_a_holder(struct cix_client *client, const char *device)
+{
+	struct cix_response r;
+	char body[900], why[400];
+	long before, after = 0, other;
+	int i, status, ok = 1;
+
+	held_body(body, sizeof(body), "devheld", 600, device, "\"");
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(client, "POST", "/v1/containers", body, &r) != 0 || r.status != 201) {
+		fprintf(stderr, "FAIL: #817: POST devheld holding %s: %d %.200s\n", device, r.status,
+		        r.body != NULL ? r.body : "");
+		cix_response_free(&r);
+		return 0;
+	}
+	cix_response_free(&r);
+	before = running_pid(client, "devheld");
+
+	status = reapply(client, "devheld", 601, device, why, sizeof(why));
+	if (status != 202) {
+		fprintf(stderr, "FAIL: #817: a holder's changed definition, still naming its own "
+		                "device: expected 202, got %d %s\n",
+		        status, why);
+		ok = 0;
+	}
+	for (i = 0; ok && i < 300 && (after == 0 || after == before); i++) {
+		usleep(100000);
+		after = running_pid(client, "devheld");
+	}
+	if (ok && (after == 0 || after == before)) {
+		fprintf(stderr, "FAIL: #817: devheld did not restart (pid %ld, then %ld)\n", before, after);
+		ok = 0;
+	}
+	if (ok && held_by_says(client, device, "devheld") != 1) {
+		fprintf(stderr, "FAIL: #817: devheld does not hold %s after its restart\n", device);
+		ok = 0;
+	}
+
+	status = reapply(client, "devheld", 602, "usb:0000:0000:nonexistent", why, sizeof(why));
+	if (status != 400 || strstr(why, "nonexistent") == NULL ||
+	    running_pid(client, "devheld") != after) {
+		fprintf(stderr, "FAIL: #817: a device nothing has: expected 400 naming it and an "
+		                "untouched container, got %d %s\n",
+		        status, why);
+		ok = 0;
+	}
+
+	held_body(body, sizeof(body), "devother", 600, NULL, "\"");
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(client, "POST", "/v1/containers", body, &r) != 0 || r.status != 201) {
+		fprintf(stderr, "FAIL: #817: POST devother: %d\n", r.status);
+		ok = 0;
+	}
+	cix_response_free(&r);
+	other = running_pid(client, "devother");
+	status = reapply(client, "devother", 601, device, why, sizeof(why));
+	if (status != 409 || strstr(why, "devheld") == NULL || other == 0 ||
+	    running_pid(client, "devother") != other) {
+		fprintf(stderr, "FAIL: #817: a device devheld holds: expected 409 naming devheld and an "
+		                "untouched container, got %d %s\n",
+		        status, why);
+		ok = 0;
+	}
+
+	memset(&r, 0, sizeof(r));
+	cix_client_request(client, "DELETE", "/v1/containers/devother", NULL, &r);
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	cix_client_request(client, "DELETE", "/v1/containers/devheld", NULL, &r);
+	cix_response_free(&r);
+	return ok;
+}
+
 
 int main(void)
 {
@@ -558,6 +708,10 @@ int main(void)
 			}
 			cix_response_free(&r);
 		}
+
+		/* #817: the re-apply check, for a container holding this device. */
+		if (ok && !check_reapply_of_a_holder(&client, first_assignable_id))
+			ok = 0;
 
 		/* A create-time grant is never live-detachable (409). */
 		if (ok) {

@@ -76,6 +76,7 @@ struct discovered_device {
 	char wwid[256];		/* disk: the kernel's WWID, trailing padding removed; "" for none.
 				 * NVMe's fallback form (the kernel's wwid_show) spells serial and model in hex */
 	char fs_uuid[40];	/* disk: its filesystem's UUID, read with its type in the walk */
+	char ifname[16];	/* net: the kernel name on the host, which the id is built from (#817) */
 	char mac[32];		/* net: the current hardware address */
 	int mac_permanent;	/* net: addr_assign_type is NET_ADDR_PERM (0) */
 

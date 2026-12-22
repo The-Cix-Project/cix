@@ -23559,7 +23559,10 @@ components:
             disk or a partition, "gpu:{index}:{node-name}" for a DRM
             node, "gpu:kfd" for the one host-wide ROCm compute node,
             "phy:{name}" for a wireless PHY, and "net:{ifname}" for a
-            network interface. A disk or DRM node is never reported
+            network interface. The kernel gives an interface's name to the
+            next card once a container has taken it, so one held by a
+            container whose name another card now has is
+            "net:{ifname}@{container}". A disk or DRM node is never reported
             under a "pci:" id. Never derived from USB busnum/devnum
             (reassigned on every replug). GPU indices are stable only
             within one enumeration (first-seen order among distinct

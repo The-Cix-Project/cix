@@ -49,7 +49,28 @@ static void hold(const char *container, const char *host, const struct registry_
 
 	memset(&g_snap, 0, sizeof(g_snap));
 	snprintf(hosts[0], sizeof(hosts[0]), "%s", host);
-	devicegrant_add_moved(&g_snap, hosts, r, 1);
+	devicegrant_add_moved(&g_snap, container, hosts, r, 1);
+	devicegrant_add_interface_claims(&g_snap, container, hosts, r, 1);
+}
+
+/* The same, on a host whose own walk already found a card called
+ * <host> at <mac>, on <parent>. */
+static void hold_beside(const char *container, const char *host,
+                        const struct registry_interface_record *r, const char *parent,
+                        const char *mac)
+{
+	char hosts[1][CONTAINER_IFNAME_MAX];
+	char id[DEVICE_ID_MAX];
+	struct discovered_device *d;
+
+	memset(&g_snap, 0, sizeof(g_snap));
+	snprintf(id, sizeof(id), "net:%s", host);
+	d = devicegrant_append_record(&g_snap, id, "net", parent, "the host's own card", "");
+	snprintf(d->ifname, sizeof(d->ifname), "%s", host);
+	snprintf(d->mac, sizeof(d->mac), "%s", mac);
+	d->mac_permanent = 1;
+	snprintf(hosts[0], sizeof(hosts[0]), "%s", host);
+	devicegrant_add_moved(&g_snap, container, hosts, r, 1);
 	devicegrant_add_interface_claims(&g_snap, container, hosts, r, 1);
 }
 
@@ -138,9 +159,50 @@ static void test_degraded(void)
 	      "the claim still holds the interface by its host name");
 }
 
+/*
+ * #793: once an interface has moved into a container the kernel gives its
+ * name to the next card. The site box's list on 2026-12-16 had a second
+ * card called wlan0, free, and nothing for the access point's own wlan0.
+ */
+static void test_name_taken_by_another_card(void)
+{
+	struct registry_interface_record r;
+	int first, other;
+
+	printf("  a held radio whose host name another card has taken\n");
+	record(&r, "phy:phy0", "phy0", "pci:0000:01:00.0", MAC_A, 1);
+	hold_beside("ap-1", "wlan0", &r, "usb:1-2", MAC_B);
+	check(mac_matches(MAC_A, &first) == 1, "the holder's mapping still finds its radio");
+	check(first >= 0 && strcmp(g_snap.recs[first].id, "net:wlan0@ap-1") == 0 &&
+	          strcmp(g_snap.recs[first].ifname, "wlan0") == 0 &&
+	          strcmp(g_snap.recs[first].parent, "phy:phy0") == 0,
+	      "as net:wlan0@ap-1, under its own PHY");
+	check(mac_matches(MAC_B, &other) == 1 && other >= 0 &&
+	          strcmp(g_snap.recs[other].id, "net:wlan0") == 0,
+	      "and the other card is net:wlan0");
+	check(verdict_for("phy:phy0", "ap-1") == 0, "the holder is granted its radio again");
+	check(verdict_for("net:wlan0", "other") == 0, "the other card is free");
+
+	printf("  a held NIC whose host name another card has taken\n");
+	record(&r, "net:eth0", "", "pci:0000:02:00.0", MAC_A, 1);
+	hold_beside("legacy-1", "eth0", &r, "pci:0000:03:00.0", MAC_B);
+	check(mac_matches(MAC_A, &first) == 1 && first >= 0 &&
+	          strcmp(g_snap.recs[first].id, "net:eth0@legacy-1") == 0,
+	      "the holder's mapping finds its NIC, as net:eth0@legacy-1");
+	check(verdict_for("net:eth0", "other") == 0, "the new eth0 is not held by legacy-1");
+	check(verdict_for("net:eth0@legacy-1", "other") == 409, "legacy-1's own is");
+	check(verdict_for("net:eth0@legacy-1", "legacy-1") == 0, "and not against legacy-1");
+
+	printf("  the same card, back on the host while still recorded as held\n");
+	hold_beside("legacy-1", "eth0", &r, "pci:0000:02:00.0", MAC_A);
+	check(g_snap.n == 1, "one card is one record");
+	check(verdict_for("net:eth0", "other") == 409, "still held");
+}
+
 int main(void)
 {
 	printf("test_devicegrant:\n");
+	test_name_taken_by_another_card();
 	test_phy_grant();
 	test_net_grant();
 	test_degraded();
