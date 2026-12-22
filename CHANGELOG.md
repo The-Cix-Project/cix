@@ -6,6 +6,12 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### Two publishers of one recipe no longer share a staging file (#825)
+
+- A recipe is staged under a name of its own process before it is renamed into its store. The name used to be fixed per recipe, and a sync merges in a child process while the daemon serves publishes, so one could overwrite the other's text. On 2026-12-22 a sync stored a version only the daemon had been given, the publish failed, and git never got it.
+- Package recipes, image recipes and deployments all stage through `recipe_staging_path()`. A start removes the staging files an earlier process left.
+- `test_pkg_sync` checks that a sync leaves another publisher's staged file alone, and that a stale one is gone after start.
+
 ### A follower that is down when its image moves is rolled, watched and gone back from (#798)
 
 - **The rolling pass records a roll for a follower waiting out a crash backoff.** It used to move the pin and record nothing, so a version that failed was neither rolled back nor marked bad, and no `rolled to` line was logged. Its rollback window now starts when the crash restart brings it up.

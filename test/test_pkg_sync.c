@@ -277,6 +277,7 @@ int main(void)
 	char put_body[512];
 	char repo_url[128];
 	char recipe_check_path[PATH_MAX];
+	char foreign_staged[PATH_MAX + 64], stale_staged[PATH_MAX + 64];
 	char *content;
 	size_t content_len;
 
@@ -301,6 +302,12 @@ int main(void)
 		return 1;
 	}
 	usleep(300000); /* give http.server a moment to bind before curl hits it */
+
+	/* #825: left by a publisher killed part way, before this start. */
+	snprintf(stale_staged, sizeof(stale_staged),
+	         "%s/recipes/.gone.recipe.new.99" PKG_RECIPE_CBS_SUFFIX, g_pkg_state_dir);
+	CHECK(run_cmd("mkdir -p '%s/recipes' && echo stale > '%s'", g_pkg_state_dir, stale_staged) == 0,
+	      "#825: a stale staging file");
 
 	daemon_pid = start_daemon();
 	if (daemon_pid < 0) {
@@ -412,6 +419,11 @@ int main(void)
 	      "PUT /v1/images/synctest-image/policy follow/converge");
 	cix_response_free(&r);
 
+	snprintf(foreign_staged, sizeof(foreign_staged),
+	         "%s/recipes/.synctest.recipe.new" PKG_RECIPE_CBS_SUFFIX, g_pkg_state_dir);
+	CHECK(run_cmd("echo 'another publisher' > '%s'", foreign_staged) == 0,
+	      "#825: another publisher's staging file");
+
 	memset(&r, 0, sizeof(r));
 	CHECK(cix_client_request(&client, "POST", "/v1/pkg/sync", NULL, &r) == 0 && r.status == 202,
 	      "POST /v1/pkg/sync accepted (202)");
@@ -440,6 +452,20 @@ int main(void)
 		      "synced recipe content matches the fixture");
 		free(content);
 	}
+
+	/*
+	 * #825: a sync and the daemon publish from two processes, so neither
+	 * may use a staging file the other could be using. The file left
+	 * here before the sync stands for another publisher's, under the
+	 * name every publisher used to share.
+	 */
+	content = NULL;
+	CHECK(persist_read_file(foreign_staged, &content, &content_len) == 0 && content != NULL &&
+	          strcmp(content, "another publisher\n") == 0,
+	      "#825: the sync left another publisher's staged recipe alone");
+	free(content);
+	CHECK(access(stale_staged, F_OK) != 0,
+	      "#825: a staging file an earlier process left is removed at start");
 
 	/* Image recipe sync (ADR-0149): landed via the real API, and the
 	 * higher of the two staged versions (1.0.0, not the stale 0.9.0)

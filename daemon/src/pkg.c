@@ -804,6 +804,30 @@ static int g_gate_deploy;
 static struct pkg_approval g_approvals[PKG_APPROVAL_MAX];
 static int g_approval_count;
 static char g_recipes_dir[PATH_MAX];
+static char g_image_recipes_dir[PATH_MAX];
+static char g_deployments_dir[PATH_MAX];
+
+/*
+ * Where a recipe is staged before it is renamed into its store: a
+ * dotfile in the store's own directory, named with this process's pid.
+ *
+ * The pid is what keeps two publishers apart (#825). A sync merges in a
+ * child process while the daemon goes on serving publishes, and a name
+ * fixed per recipe let one overwrite the other's staged text: on
+ * 2026-12-22 a sync stored a version only the daemon had been given, and
+ * git never got it. Within one process a publish runs to its end before
+ * the next, so the pid is enough.
+ */
+#define PKG_RECIPE_STAGING_MARK ".recipe.new."
+
+static int recipe_staging_path(char *out, size_t out_size, const char *dir, const char *name,
+                               const char *suffix)
+{
+	int n = snprintf(out, out_size, "%s/.%s" PKG_RECIPE_STAGING_MARK "%ld%s", dir, name,
+	                 (long)getpid(), suffix);
+
+	return n > 0 && (size_t)n < out_size ? 0 : -1;
+}
 
 /*
  * Where adopted release-signing public keys live (ADR-0279).
@@ -8290,19 +8314,46 @@ void pkg_log_explain_sweep(void)
 		               g_explain_sweep.failed_unnamed > 0 ? " (and more not listed)" : "");
 }
 
+/* #825: removes the staging files a publisher killed part way left in one
+ * recipe store. Only at start, when no other process publishes. */
+static void recipe_staging_sweep(const char *dir)
+{
+	DIR *d = opendir(dir);
+	struct dirent *de;
+
+	if (d == NULL)
+		return;
+	while ((de = readdir(d)) != NULL) {
+		char path[PATH_MAX];
+
+		if (de->d_name[0] != '.' || strstr(de->d_name, PKG_RECIPE_STAGING_MARK) == NULL ||
+		    snprintf(path, sizeof(path), "%s/%s", dir, de->d_name) >= (int)sizeof(path))
+			continue;
+		if (unlink(path) != 0)
+			logstore_write("cixd", "warn", "pkg: could not remove %s: %s", path,
+			               strerror(errno));
+	}
+	closedir(d);
+}
+
 /*
  * ADR-0416: a pending set lives only in the daemon that built it, so a
  * start discards every pending build tree an earlier process left in
  * CONTAINER_ROOTFS_DIR -- a kept one too, which a resume then reports as
  * a dependency neither installed nor kept. Called once per start, after
- * the discard sweep, so these are this start's own deletes.
+ * the discard sweep, so these are this start's own deletes. The recipe
+ * stores' staging files go the same way.
  */
 void pkg_pending_sweep(void)
 {
-	DIR *d = opendir(CONTAINER_ROOTFS_DIR);
+	DIR *d;
 	struct dirent *de;
 	int n = 0;
 
+	recipe_staging_sweep(g_recipes_dir);
+	recipe_staging_sweep(g_image_recipes_dir);
+	recipe_staging_sweep(g_deployments_dir);
+	d = opendir(CONTAINER_ROOTFS_DIR);
 	if (d == NULL)
 		return;
 	while ((de = readdir(d)) != NULL) {
@@ -11386,15 +11437,15 @@ static enum pkg_error recipe_publish(const char *name, const char *content,
 
 	/* Staged under g_recipes_dir itself (not yet inside any
 	 * name/version subdirectory -- the version isn't known until the
-	 * staged content is parsed below), same ".name.recipe.new"
-	 * dotfile-hiding convention this always used.
+	 * staged content is parsed below), as a dotfile of this process's
+	 * own (recipe_staging_path(), #825).
 	 *
 	 * A CBS recipe's staging file keeps the .cbs extension, and that
 	 * is not cosmetic: has_cbs_extension() in cbs refuses any other
 	 * path outright, in `explain` as well as `build`, so a staging
 	 * file without it cannot be read at all (ADR-0305). */
-	if (snprintf(staging_path, sizeof(staging_path), "%s/.%s.recipe.new%s", g_recipes_dir, name,
-	             PKG_RECIPE_CBS_SUFFIX) >= (int)sizeof(staging_path))
+	if (recipe_staging_path(staging_path, sizeof(staging_path), g_recipes_dir, name,
+	                        PKG_RECIPE_CBS_SUFFIX) != 0)
 		return PKG_ERR_INVALID_NAME;
 	/* #405: never store a live repo token. Everything below -- the
 	 * write, the immutability check and the approval comparison --
@@ -26761,8 +26812,6 @@ struct image_recipe {
 	int entry_count;
 };
 
-static char g_image_recipes_dir[PATH_MAX];
-
 /*
  * ADR-0209: applying an image recipe is synchronous, always. The
  * async half of this -- fetch a whole-rootfs artifact, verify it,
@@ -26905,7 +26954,8 @@ enum pkg_error image_recipe_add(const char *name, const char *content)
 	/* Staged then renamed into place -- same crash-safety convention
 	 * pkg_recipe_add() already established (never a half-written file
 	 * visible under the real name). */
-	snprintf(staging_path, sizeof(staging_path), "%s/.%s.recipe.new", g_image_recipes_dir, name);
+	if (recipe_staging_path(staging_path, sizeof(staging_path), g_image_recipes_dir, name, "") != 0)
+		return PKG_ERR_INVALID_NAME;
 	fd = open(staging_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
 	if (fd < 0)
 		return PKG_ERR_PERSIST_FAILED;
@@ -27038,7 +27088,6 @@ void image_recipe_write_json_list(struct json_writer *w)
  * convention for, generalized here into a real substitution
  * mechanism instead of a manual find-and-replace).
  */
-static char g_deployments_dir[PATH_MAX];
 
 /*
  * ADR-0397: the store was <pkg_dir>/container-recipes until the name
@@ -27200,8 +27249,8 @@ static enum pkg_error deployment_store(const char *name, const char *content,
 
 	/* Staged then renamed into place -- same crash-safety convention
 	 * image_recipe_add()/pkg_recipe_add() already established. */
-	snprintf(staging_path, sizeof(staging_path), "%s/.%s.recipe.new", g_deployments_dir,
-	         name);
+	if (recipe_staging_path(staging_path, sizeof(staging_path), g_deployments_dir, name, "") != 0)
+		return PKG_ERR_INVALID_NAME;
 	fd = open(staging_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
 	if (fd < 0)
 		return PKG_ERR_PERSIST_FAILED;
