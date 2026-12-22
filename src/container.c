@@ -16,6 +16,7 @@
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -377,6 +378,27 @@ static int spec_has_cap(const struct container_spec *spec, const char *name)
 			return 1;
 	}
 	return 0;
+}
+
+/*
+ * #810: the descriptor limit a workload starts with, whatever cixd's own
+ * is. cixd raises its own (headroom_raise_nofile()) and a child inherits
+ * it, so this puts back the kernel's default, which every container had
+ * before: some programs size a table by their limit, or use select().
+ */
+#define CONTAINER_NOFILE_SOFT 1024
+#define CONTAINER_NOFILE_HARD 4096
+
+int container_default_limits(void)
+{
+	struct rlimit rl;
+
+	if (getrlimit(RLIMIT_NOFILE, &rl) != 0)
+		return -1;
+	if (rl.rlim_max > CONTAINER_NOFILE_HARD)
+		rl.rlim_max = CONTAINER_NOFILE_HARD;
+	rl.rlim_cur = rl.rlim_max < CONTAINER_NOFILE_SOFT ? rl.rlim_max : CONTAINER_NOFILE_SOFT;
+	return setrlimit(RLIMIT_NOFILE, &rl);
 }
 
 int container_create(const struct container_spec *spec, struct container_handle *out)
@@ -1183,6 +1205,10 @@ int container_create(const struct container_spec *spec, struct container_handle 
 			dprintf(STDERR_FILENO, "cix: prctl(PR_SET_MEMORY_MERGE): %s -- running without KSM\n",
 			        strerror(errno));
 
+		if (container_default_limits() != 0) {
+			child_diag(diag_pipe[1], "child: container_default_limits");
+			_exit(120);
+		}
 		if (container_caps_drop(spec->cap_add, spec->cap_add_count) != 0) {
 			child_diag(diag_pipe[1], "child: container_caps_drop");
 			_exit(120);

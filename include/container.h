@@ -692,6 +692,13 @@ struct container_handle {
 };
 
 /*
+ * Gives the calling process the descriptor limit every workload starts
+ * with, 1024 of a possible 4096, whatever cixd's own is (#810). Called in
+ * the child, before its command runs. 0, or -1 with errno set.
+ */
+int container_default_limits(void);
+
+/*
  * Creates the cgroup v2 leaf described by lim, applying memory.max,
  * pids.max, cpu.max and cpuset.cpus. On success *out_fd is an O_PATH
  * descriptor on the leaf directory, suitable for clone_args.cgroup.

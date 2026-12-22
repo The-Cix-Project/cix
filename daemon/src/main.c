@@ -1,4 +1,5 @@
 #include "connthrottle.h"
+#include "headroom.h"
 #include "recipe_format.h"
 #include "mkinstalleriso_args.h"
 #include "container.h"
@@ -1759,6 +1760,7 @@ struct conn {
 	struct conn *client_next, *client_prev;
 	int in_client_list;
 	time_t accepted_at;
+	time_t received_at; /* #810: accepted, or the last time it sent anything */
 	time_t req_started_at;
 	int stall_said;
 	/*
@@ -9132,6 +9134,22 @@ static void handle_system_stats(int fd)
 	jw_key(&w, "daemon_seconds");
 	jw_int(&w, (long long)(time(NULL) - g_daemon_started_at));
 	jw_obj_close(&w);
+	{
+		struct headroom h;
+
+		headroom_read(&h);
+		jw_key(&w, "headroom");
+		jw_obj_open(&w);
+		jw_key(&w, "descriptors_open");
+		jw_int(&w, h.descriptors_open);
+		jw_key(&w, "descriptors_limit");
+		jw_int(&w, h.descriptors_limit);
+		jw_key(&w, "tasks");
+		jw_int(&w, h.tasks);
+		jw_key(&w, "tasks_limit");
+		jw_int(&w, h.tasks_limit);
+		jw_obj_close(&w);
+	}
 	jw_key(&w, "load");
 	jw_obj_open(&w);
 	jw_key(&w, "load1");
@@ -35673,21 +35691,78 @@ static int term_dimension_parse(const char *text, unsigned short *out)
  * is precisely the kind of work that sits in D-state.
  *
  * So: kill it, try once to reap it without waiting, and if it has not
- * gone yet, say so and move on. That leaves a zombie on a pid-1 daemon
- * with no generic reaper, which is a real leak and is stated rather
- * than hidden -- but it costs one process slot in a situation that
- * already means fd or memory exhaustion, against a frozen control
- * plane on a host with no other way in. The trade is not close.
+ * gone yet, keep its pid and look again on later passes (reap_tick()).
+ *
+ * It used to be left a zombie for good, on the reasoning that one
+ * process slot was a small price. It was one slot per attempt, and a
+ * job retried on every pass made it every slot the host had (#810).
+ * fork_watched() is why this is now rare: with no descriptor to watch a
+ * child by, no child is created.
  */
+#define UNREAPED_MAX 256
+
+static pid_t g_unreaped[UNREAPED_MAX];
+static int g_unreaped_n;
+
 static void abandon_unwatchable_helper(pid_t pid, const char *what)
 {
 	kill(pid, SIGKILL);
 	if (waitpid(pid, NULL, WNOHANG) == pid)
 		return;
+	if (g_unreaped_n < UNREAPED_MAX)
+		g_unreaped[g_unreaped_n++] = pid;
 	logstore_write("cixd", "warn",
 	                "helper for %s could not be watched and has not exited yet (pid %d) -- "
-	                "killed and left unreaped rather than blocking the reactor (ADR-0278)",
+	                "killed, and reaped once it has gone (ADR-0278)",
 	                what != NULL ? what : "an unnamed task", (int)pid);
+}
+
+#define HEADROOM_CHECK_SECONDS 30
+
+static void headroom_say(const char *what, long used, long limit, int *low)
+{
+	int now_low = headroom_low(used, limit);
+
+	if (now_low == *low)
+		return;
+	*low = now_low;
+	if (now_low)
+		logstore_write("cixd", "error",
+		               "%s are running out: %ld of %ld in use -- at the limit this host can start "
+		               "nothing new (GET /v1/system/stats, #810)",
+		               what, used, limit);
+	else
+		logstore_write("cixd", "info", "%s are below 80%% of the limit again: %ld of %ld", what,
+		               used, limit);
+}
+
+/* #810: says so while there is still room to act, and once each way. */
+static void headroom_tick(void)
+{
+	static long long next_ms;
+	static int descriptors_low, tasks_low;
+	struct headroom h;
+
+	if (monotonic_ms() < next_ms)
+		return;
+	next_ms = monotonic_ms() + HEADROOM_CHECK_SECONDS * 1000LL;
+	headroom_read(&h);
+	headroom_say("this daemon's descriptors", h.descriptors_open, h.descriptors_limit,
+	             &descriptors_low);
+	headroom_say("the host's process slots", h.tasks, h.tasks_limit, &tasks_low);
+}
+
+/* Every loop pass, and free when there is nothing to reap. */
+static void reap_tick(void)
+{
+	int i = 0;
+
+	while (i < g_unreaped_n) {
+		if (waitpid(g_unreaped[i], NULL, WNOHANG) == 0)
+			i++;
+		else
+			g_unreaped[i] = g_unreaped[--g_unreaped_n];
+	}
 }
 
 /*
@@ -35733,11 +35808,10 @@ static void abandon_unwatchable_helper(pid_t pid, const char *what)
  *
  * Takes ownership of hc on every path, success or failure.
  */
-static int helper_attach(struct conn *hc, pid_t pid, void (*done)(int, void *), void *ctx,
-                         const char *what)
+static int helper_attach(struct conn *hc, pid_t pid, int pidfd, void (*done)(int, void *),
+                         void *ctx, const char *what)
 {
 	struct cix_epoll_event ev;
-	int pidfd = sys_pidfd_open(pid, 0);
 
 	if (pidfd < 0) {
 		int saved = errno;
@@ -35783,6 +35857,7 @@ static int helper_spawn(int (*work)(void *), void *work_arg, void (*done)(int, v
 {
 	struct conn *hc;
 	pid_t pid, parent;
+	int pidfd;
 
 	/*
 	 * ADR-0376: a helper never starts a helper. helper_attach() puts the
@@ -35811,7 +35886,7 @@ static int helper_spawn(int (*work)(void *), void *work_arg, void (*done)(int, v
 	hc->helper_long = is_long;
 
 	parent = getpid();
-	pid = fork();
+	pid = fork_watched(&pidfd); /* #810: no descriptor to watch it by, no child */
 	if (pid < 0) {
 		int saved = errno;
 
@@ -35873,7 +35948,7 @@ static int helper_spawn(int (*work)(void *), void *work_arg, void (*done)(int, v
 		_exit(work(work_arg) == 0 ? 0 : 1);
 	}
 
-	if (helper_attach(hc, pid, done, ctx, what) != 0)
+	if (helper_attach(hc, pid, pidfd, done, ctx, what) != 0)
 		return -1;
 	if (out_pid != NULL)
 		*out_pid = pid;
@@ -35946,7 +36021,7 @@ static int helper_adopt(pid_t pid, void (*done)(int, void *), void *ctx, const c
 		errno = ENOMEM;
 		return -1;
 	}
-	return helper_attach(hc, pid, done, ctx, what);
+	return helper_attach(hc, pid, sys_pidfd_open(pid, 0), done, ctx, what);
 }
 
 /*
@@ -39074,9 +39149,11 @@ static void kmod_job_done(int exit_status, void *ctx)
 /* ---------- #755: naming a request that has gone unanswered ---------- */
 
 static struct conn *g_clients;
+static int g_client_count; /* how many are on it */
 
 static void client_list_link(struct conn *cc)
 {
+	g_client_count++;
 	cc->client_prev = NULL;
 	cc->client_next = g_clients;
 	if (g_clients != NULL)
@@ -39091,6 +39168,7 @@ static void client_list_unlink(struct conn *cc)
 {
 	if (!cc->in_client_list)
 		return;
+	g_client_count--;
 	if (cc->client_prev != NULL)
 		cc->client_prev->client_next = cc->client_next;
 	else
@@ -39123,16 +39201,44 @@ static const char *const g_park_kind_names[PARK_KINDS] = {
  * with nothing received is idle, not stalled, and is not logged; one
  * whose answer has started belongs to conn_out_sweep().
  */
+#define CLIENT_IDLE_SECONDS 60
+
+static void client_conn_teardown(struct conn *cc);
+
+/*
+ * #810: 1 when cc is waited on for a request that is not whole and has
+ * sent nothing for CLIENT_IDLE_SECONDS. Such a connection held a
+ * descriptor for as long as its client liked: 200 of them were all still
+ * open after 90 s (probe-exhaustion@1-3). A slow upload is not one, since
+ * every byte resets the clock, and nor is a request being worked on.
+ */
+static int client_gone_quiet(const struct conn *cc, time_t now)
+{
+	if (cc->park != NULL || now - cc->received_at < CLIENT_IDLE_SECONDS)
+		return 0;
+	if (cc->ssl != NULL && !SSL_is_init_finished(cc->ssl))
+		return 1;
+	return cc->http.len == 0 || cc->http.headers_end < 0 ||
+	       (long)(cc->http.len - (size_t)cc->http.headers_end) < cc->http.content_length;
+}
+
 static void client_stall_sweep(void)
 {
 	time_t now = time(NULL);
-	struct conn *cc;
+	struct conn *cc, *next;
 
-	for (cc = g_clients; cc != NULL; cc = cc->client_next) {
+	for (cc = g_clients; cc != NULL; cc = next) {
 		char phase[200];
 		time_t since;
 
-		if (cc->stall_said || cc->kind != CONN_CLIENT || cc->out_buf != NULL)
+		next = cc->client_next;
+		if (cc->kind != CONN_CLIENT || cc->out_buf != NULL)
+			continue;
+		if (client_gone_quiet(cc, now)) {
+			client_conn_teardown(cc);
+			continue;
+		}
+		if (cc->stall_said)
 			continue;
 		if (cc->ssl != NULL && !SSL_is_init_finished(cc->ssl)) {
 			since = cc->accepted_at;
@@ -42109,19 +42215,46 @@ static void reprobe_done(int exit_status, void *ctx)
 	fwscan_want(); /* the records follow what bound */
 }
 
+/*
+ * #810: a job that stays wanted when its helper cannot start is tried
+ * again after this long, never on the next pass. These two ticks used to
+ * return with the request still set and nothing logged, so with one
+ * descriptor free every pass of a spinning loop forked a child it could
+ * not watch.
+ */
+#define FW_RETRY_SECONDS 30
+
+/* Says why once, until a start succeeds, and returns when to try again. */
+static time_t fw_retry_at(const char *what, int *said)
+{
+	if (!*said) {
+		*said = 1;
+		logstore_write("cixd", "warn", "%s could not start (%s) -- tried again every %d s (ADR-0381)",
+		               what, strerror(errno), FW_RETRY_SECONDS);
+	}
+	return time(NULL) + FW_RETRY_SECONDS;
+}
+
 static void reprobe_tick(void)
 {
-	if (!g_reprobe_wanted || g_reprobe_running || g_hostroll.step == HOSTROLL_SWITCH)
+	static time_t retry_at;
+	static int said;
+
+	if (!g_reprobe_wanted || g_reprobe_running || g_hostroll.step == HOSTROLL_SWITCH ||
+	    time(NULL) < retry_at)
 		return;
 	g_reprobe_memfd = memfd_create("cix-reprobe", MFD_CLOEXEC);
-	if (g_reprobe_memfd < 0)
-		return;
-	if (helper_run(reprobe_work, NULL, reprobe_done, NULL, "the firmware re-probe") == 0) {
+	if (g_reprobe_memfd >= 0 &&
+	    helper_run(reprobe_work, NULL, reprobe_done, NULL, "the firmware re-probe") == 0) {
 		g_reprobe_wanted = 0;
 		g_reprobe_running = 1;
+		retry_at = 0;
+		said = 0;
 		return;
 	}
-	close(g_reprobe_memfd);
+	retry_at = fw_retry_at("the firmware re-probe", &said);
+	if (g_reprobe_memfd >= 0)
+		close(g_reprobe_memfd);
 	g_reprobe_memfd = -1;
 }
 
@@ -42137,17 +42270,24 @@ static void device_record_extra(struct json_writer *w, const struct discovered_d
 
 static void fwscan_tick(void)
 {
-	if (!g_fwscan_wanted || g_fwscan_running || g_hostroll.step == HOSTROLL_SWITCH)
+	static time_t retry_at;
+	static int said;
+
+	if (!g_fwscan_wanted || g_fwscan_running || g_hostroll.step == HOSTROLL_SWITCH ||
+	    time(NULL) < retry_at)
 		return;
 	g_fwscan_memfd = memfd_create("cix-fwscan", MFD_CLOEXEC);
-	if (g_fwscan_memfd < 0)
-		return;
-	if (helper_run(fwscan_work, NULL, fwscan_done, NULL, "the firmware scan") == 0) {
+	if (g_fwscan_memfd >= 0 &&
+	    helper_run(fwscan_work, NULL, fwscan_done, NULL, "the firmware scan") == 0) {
 		g_fwscan_wanted = 0;
 		g_fwscan_running = 1;
+		retry_at = 0;
+		said = 0;
 		return;
 	}
-	close(g_fwscan_memfd);
+	retry_at = fw_retry_at("the firmware scan", &said);
+	if (g_fwscan_memfd >= 0)
+		close(g_fwscan_memfd);
 	g_fwscan_memfd = -1;
 }
 
@@ -42460,6 +42600,7 @@ static void handle_client_event(struct conn *cc)
 			return;
 		}
 
+		cc->received_at = time(NULL);
 		/* #755: the request's age starts at its first byte. */
 		if (cc->http.len == 0) {
 			cc->req_started_at = time(NULL);
@@ -44704,6 +44845,63 @@ static void handle_console_respawn_timer_event(struct conn *cc)
  * request parsing is already driven from there -- non-blocking, one
  * epoll wakeup at a time, never a blocking call in this loop).
  */
+/* #810: how many clients may be connected at once. Far above what a site
+ * has, and far below HEADROOM_NOFILE. A WebSocket stops counting. */
+#define CLIENTS_MAX 2048
+
+/* Said at most once a minute: a flood of clients must not be a flood of
+ * log lines. */
+static void client_refused(const char *why)
+{
+	static time_t said_at;
+	static unsigned long unsaid;
+	time_t now = time(NULL);
+
+	if (said_at != 0 && now - said_at < 60) {
+		unsaid++;
+		return;
+	}
+	logstore_write("cixd", "warn", "a client was refused: %s (%d connected, %lu more refused "
+	                               "since this was last said) (#810)",
+	               why, g_client_count, unsaid);
+	said_at = now;
+	unsaid = 0;
+}
+
+/*
+ * #810: accept4() found no descriptor free. The waiting client keeps the
+ * listener readable, so leaving it there turned the event loop into a
+ * spin at 100% of a CPU for as long as it waited (measured,
+ * probe-exhaustion@1-4). This gives up the descriptor kept for the
+ * purpose, takes the client with it, and closes it: the client is told
+ * at once and the listener goes quiet. 0 when a client was refused.
+ */
+static int g_accept_reserve = -1;
+
+static void accept_reserve_open(void)
+{
+	if (g_accept_reserve < 0)
+		g_accept_reserve = open("/", O_PATH | O_CLOEXEC);
+}
+
+static int refuse_waiting_client(int listen_fd)
+{
+	int fd;
+
+	if (g_accept_reserve < 0)
+		return -1;
+	close(g_accept_reserve);
+	g_accept_reserve = -1;
+	fd = accept4(listen_fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
+	if (fd >= 0)
+		close(fd);
+	accept_reserve_open();
+	if (fd < 0)
+		return -1;
+	client_refused("this daemon has no descriptor free");
+	return 0;
+}
+
 static void accept_loop(struct conn *listener)
 {
 	int client_fd;
@@ -44723,12 +44921,22 @@ static void accept_loop(struct conn *listener)
 				break;
 			if (errno == EINTR)
 				continue;
+			if ((errno == EMFILE || errno == ENFILE) && refuse_waiting_client(listener->fd) == 0)
+				continue;
 			perror("accept4");
 			break;
 		}
 
 		if (inet_ntop(AF_INET, &peer_addr.sin_addr, peer_ip, sizeof(peer_ip)) == NULL)
 			snprintf(peer_ip, sizeof(peer_ip), "?");
+
+		/* #810: past this many, a client is refused rather than let in
+		 * to use what the containers and the daemon's own work need. */
+		if (g_client_count >= CLIENTS_MAX) {
+			client_refused("too many clients are connected");
+			close(client_fd);
+			continue;
+		}
 
 		/*
 		 * Bound how long the kernel will hold a response for a peer
@@ -44860,7 +45068,7 @@ static void accept_loop(struct conn *listener)
 			continue;
 		}
 		/* #755: watched until it answers. */
-		cc->accepted_at = time(NULL);
+		cc->accepted_at = cc->received_at = time(NULL);
 		client_list_link(cc);
 	}
 }
@@ -46139,6 +46347,8 @@ static int cixd_main(int argc, char **argv)
 	/* Stamped before anything else so a slow startup (image scan, state
 	 * replay) counts as uptime rather than being invisible. */
 	g_daemon_started_at = time(NULL);
+	headroom_raise_nofile(); /* #810: before anything opens many */
+	accept_reserve_open();
 	g_saved_argc = argc;
 	g_saved_argv = argv;
 
@@ -47661,7 +47871,9 @@ static int cixd_main(int argc, char **argv)
 		 * stream -- after the batch for the same reason. */
 		events_ws_flush_all();
 		conn_out_sweep();
-		client_stall_sweep(); /* #755 */
+		client_stall_sweep(); /* #755, and #810: a client gone quiet */
+		reap_tick();
+		headroom_tick(); /* #810 */
 
 		/* ADR-0375: after the pass's output is flushed, never in the
 		 * middle of serving one. */

@@ -452,6 +452,17 @@ Stated by the owner on 2026-09-26, in these words: *"we should never ever have a
 - **One decision, `rootfs_needs_reseed()`**; the old tree leaves through ADR-0341's discard queue. `rootfs` is a live field.
 - **Two releases, both shipped.** A (0.2.57-769/-770) added the field and `GET /v1/containers/{name}/rootfs/changes`, which marks as staged what cixd makes at every start and says when a container has no staging record yet (`staged_recorded`). B (0.2.57-771) made `ephemeral` the default. The owner on 2026-12-07, over waiting for the site engineer's audit: *"I don't think we should wait for an ok, this is the right think to do"*. The read-only audit of the 35 readable site containers that day found no write worth keeping (only bytecode caches, a keepalived file, chrony's socket, dhcpcd leases); git, chat and chat-web are owner-only and were left to the owner to read. A container that needs its writes gets a volume (preferred) or `persistent` in its site deployment.
 
+## cixd short of descriptors refuses, and never spins
+
+**On 2026-12-18 cixd ran out of its 1024 descriptors and its own retries filled the host's process table with zombies, so nothing on the host could start** -- [ADR-0427](docs/adr/0427-cixd-short-of-descriptors-refuses-and-never-spins.md), #810, the owner's go on 2026-12-22.
+
+- **A child that will be watched is made with `fork_watched()`**, which reserves the descriptor first. Never leave a killed child unreaped: hand it to `abandon_unwatchable_helper()`, whose pid `reap_tick()` collects.
+- **A job run on every loop pass must pace its own retry and say once why it cannot start.** Never return from a tick with the request still set and nothing logged: that was the storm.
+- **A failure that leaves a descriptor readable must consume it**, as `refuse_waiting_client()` does, or the event loop spins.
+- **A workload never inherits cixd's limits:** `container_default_limits()` in every child that becomes one.
+- **Close inherited descriptors with `close_from()`**, never a loop to a number: cixd's limit is 65536.
+- `headroom` in the host stats is where the site alarms. A new limit that can stop the host goes there.
+
 ## A block device is read only in a helper child
 
 **Once the loop serves, a block device's superblock, GPT label and mounted capacity are read only by the disk snapshot's helper child, and every caller reads the snapshot.** That is [ADR-0377](docs/adr/0377-a-block-device-is-read-only-in-a-helper-child.md), the owner's choice of 2026-11-09 for #675, over parking three reads. Measured before it on .95: `GET /v1/storage` held the loop 5240 ms, all of it in `disk_enumerate()`'s device reads during a build.

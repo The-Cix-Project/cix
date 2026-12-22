@@ -1,4 +1,5 @@
 #include "exec.h"
+#include "container.h"
 
 #include "iohelpers.h"
 #include "logstore.h"
@@ -551,6 +552,9 @@ int exec_into_container(pid_t target_pid, int cgroup_procs_fd, char *const cmd_a
 			    write(cgroup_procs_fd, "0\n", 2) != 2)
 				fprintf(stderr, "exec_into_container: joining the container cgroup: %s\n",
 				         strerror(errno));
+			/* #810: a session has the container's limits, not cixd's. */
+			if (container_default_limits() != 0)
+				perror("exec_into_container: container_default_limits");
 			setsid();
 			ioctl(slave_fd, TIOCSCTTY, 0);
 			dup2(slave_fd, STDIN_FILENO);

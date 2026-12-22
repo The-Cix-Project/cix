@@ -4927,6 +4927,7 @@ function renderHostStatsCharts() {
 	const last = h[h.length - 1];
 
 	document.getElementById("hs-stats-load").textContent = formatLoadAverage(last);
+	document.getElementById("hs-stats-headroom").textContent = last.headroom;
 
 	/* PSI avg10 is already a 0-100 rolling percentage straight from the
 	 * kernel (cgroup-root cpu.pressure/memory.pressure "some" line) --
@@ -4950,6 +4951,17 @@ function renderHostStatsCharts() {
 	});
 	document.getElementById("hs-stats-mem-pressure-label").textContent =
 		memPressureValues[memPressureValues.length - 1].toFixed(1) + "% (some, avg10)";
+}
+
+/* #810: the two things that stop the whole host when they run out. */
+function formatHeadroom(room) {
+	const part = (what, used, limit) =>
+		used < 0 || limit <= 0
+			? what + " unknown"
+			: what + " " + used + " of " + limit + (used >= 0.8 * limit ? " (running out)" : "");
+
+	return "Room left: " + part("cixd descriptors", room.descriptors_open, room.descriptors_limit) +
+	       ", " + part("host processes and threads", room.tasks, room.tasks_limit);
 }
 
 /* One sample of GET /v1/system/stats, pushed or polled (startLiveRead()). */
@@ -4976,6 +4988,7 @@ function ingestHostStats(stats) {
 		load1: stats.load.load1,
 		load5: stats.load.load5,
 		load15: stats.load.load15,
+		headroom: formatHeadroom(stats.headroom),
 		cpuPressure: stats.cpu.pressure.some.avg10,
 		memPressure: stats.memory.pressure.some.avg10,
 	});

@@ -5250,6 +5250,16 @@ static void fmt_host_stats(const struct json_value *v)
 		       (long long)json_as_number(json_object_get(up, "host_seconds")),
 		       (long long)json_as_number(json_object_get(up, "daemon_seconds")));
 	}
+	{
+		/* #810: what stops the whole host when it runs out. */
+		const struct json_value *room = json_object_get(v, "headroom");
+
+		printf("headroom.descriptors=%lld/%lld headroom.tasks=%lld/%lld\n",
+		       (long long)json_as_number(json_object_get(room, "descriptors_open")),
+		       (long long)json_as_number(json_object_get(room, "descriptors_limit")),
+		       (long long)json_as_number(json_object_get(room, "tasks")),
+		       (long long)json_as_number(json_object_get(room, "tasks_limit")));
+	}
 
 	printf("load1=%.2f load5=%.2f load15=%.2f\n",
 	       json_as_number(json_object_get(load, "load1")),

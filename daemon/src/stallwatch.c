@@ -1,4 +1,5 @@
 #include "stallwatch.h"
+#include "headroom.h"
 #include "proctitle.h"
 
 #include <dirent.h>
@@ -847,12 +848,7 @@ static void watchdog_main(pid_t watched)
 	 * opened on demand, and stderr is deliberately kept so a stall is
 	 * visible on a serial console while it is happening.
 	 */
-	{
-		int fd;
-
-		for (fd = 3; fd < 1024; fd++)
-			close(fd);
-	}
+	close_from(3);
 	if (getppid() != watched)
 		_exit(0); /* parent already gone between fork and prctl */
 

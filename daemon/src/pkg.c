@@ -1,5 +1,6 @@
 #include "libdirs.h"
 #include "pkg.h"
+#include "headroom.h"
 #include "nsswitch.h"
 #include "curlfetch.h"
 #include "osrelease.h"
@@ -7231,14 +7232,13 @@ static int child_exit_waiter(pid_t other, pid_t *out_pid, int *out_pidfd)
 	}
 	if (pid == 0) {
 		struct pollfd p;
-		int fd;
 
 		/* The producer child's sweep, for the same reason, keeping the
-		 * one descriptor this child exists to watch. */
-		for (fd = 3; fd < 4096; fd++)
-			if (fd != tfd)
-				close(fd);
-		p.fd = tfd;
+		 * one descriptor this child exists to watch, as 3. */
+		if (dup2(tfd, 3) < 0)
+			_exit(1);
+		close_from(4);
+		p.fd = 3;
 		p.events = POLLIN;
 		while (poll(&p, 1, -1) < 0 && errno == EINTR)
 			;
@@ -7296,7 +7296,6 @@ static int image_version_fork(const char *image,
 	if (pid == 0) {
 		char version[IMAGE_VERSION_MAX];
 		struct timespec t0, t1;
-		int fd;
 		int rc;
 
 		/* #606: before the sweep, which closes the store's segment. */
@@ -7313,8 +7312,7 @@ static int image_version_fork(const char *image,
 		 * #237's symptom, from the other direction. Closed bluntly from
 		 * stderr up: this child needs the filesystem and nothing else.
 		 */
-		for (fd = 3; fd < 4096; fd++)
-			close(fd);
+		close_from(3);
 		clock_gettime(CLOCK_MONOTONIC, &t0);
 		rc = image_version_build(image, mutate, ctx, extra_identity, version, sizeof(version));
 		clock_gettime(CLOCK_MONOTONIC, &t1);
@@ -12698,7 +12696,6 @@ static enum pkg_error start_fetch_for(const char *name, int chain_idx, pid_t *ou
 		 * summarizes the whole fetch" contract needs no change. */
 		int j;
 		char fetch_err_path[PATH_MAX];
-		int fd;
 
 		/*
 		 * #375: every descriptor this daemon holds was inherited by
@@ -12728,8 +12725,7 @@ static enum pkg_error start_fetch_for(const char *name, int chain_idx, pid_t *ou
 		 * its exit status and the error sidecar on disk (ADR-0036),
 		 * never through a pipe, so there is nothing to keep.
 		 */
-		for (fd = 3; fd < 4096; fd++)
-			close(fd);
+		close_from(3);
 
 
 		/* #501: nothing this slot fetched before is needed any more,

@@ -6,6 +6,17 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### cixd short of descriptors refuses clients and never spins (#810)
+
+- **The cause of the 2026-12-18 outage.** cixd ran out of its 1024 descriptors, spun at 100% of a CPU on a client it could not accept, and on every turn started a helper it could not watch. Each was left as a zombie, until no process on the host could start. It was not short of memory.
+- **cixd raises its own limit** to 65536 descriptors. A container and a console session still start with 1024 of 4096.
+- **No helper is created that cannot be watched** (`fork_watched()`), and one that has to be abandoned is reaped once it has gone. It used to stay a zombie for good.
+- **With no descriptor free, or 2048 clients connected, a new client is refused** and the event loop sleeps.
+- **Changed: a client that sends nothing for 60 s** before its request is whole is disconnected. It used to hold its descriptor for ever.
+- **The firmware scan and re-probe wait 30 s** before trying again when they cannot start, and the log says why.
+- **`GET /v1/system/stats` has `headroom`:** cixd's descriptors and the host's processes and threads, each with its limit. `cixctl host-stats` and the dashboard's host stats show it, and cixd logs an error at 80%.
+- `test_headroom` holds all of it but the firmware jobs, which run only on a real host. ADR-0427.
+
 ### A held interface keeps its record when another card takes its name (#793, #817)
 
 - **A container's own radio or NIC no longer vanishes from the device list.** Once a container has taken `wlan0`, the kernel can give that name to the next card. The held interface's record was then dropped for sharing the id `net:wlan0`, so its container's mapping read `matches no interface now` and a re-apply was refused (#793, whose cause had not been found). For a wired card, the newcomer was shown as held by that container.

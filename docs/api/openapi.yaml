@@ -22889,7 +22889,7 @@ components:
 
     SystemStats:
       type: object
-      required: [uptime, load, cpu, memory, disk, networks]
+      required: [uptime, headroom, load, cpu, memory, disk, networks]
       properties:
         uptime:
           type: object
@@ -22907,6 +22907,28 @@ components:
             host_seconds:
               type: integer
             daemon_seconds:
+              type: integer
+        headroom:
+          type: object
+          required: [descriptors_open, descriptors_limit, tasks, tasks_limit]
+          description: >
+            What stops the whole host when it runs out (#810): the
+            descriptors cixd has open against its own limit, and the
+            processes and threads on the host against kernel.pid_max.
+            cixd logs an error when either reaches 80% of its limit, and
+            again when it is below. A value that could not be read is -1.
+          properties:
+            descriptors_open:
+              type: integer
+              description: Open descriptors of cixd itself, at this read.
+            descriptors_limit:
+              type: integer
+            tasks:
+              type: integer
+              description: >
+                Every process and thread on the host, containers' and
+                exited ones not yet reaped included, from /proc/loadavg.
+            tasks_limit:
               type: integer
         load:
           type: object
