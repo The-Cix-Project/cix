@@ -15629,8 +15629,9 @@ void pkg_build_spawn_failed(int chain_idx)
 	 * registry_create() never spawned a container, so no epoll
 	 * registration for its build_output_rd exists anywhere to drive
 	 * its own EOF-triggered close (see register_pkg_build_output()/
-	 * handle_pkg_build_output_event() in main.c) -- this is the one
-	 * path that has to close it directly.
+	 * handle_pkg_build_output_event() in main.c). A job with no
+	 * container closes it directly: this path, and a cached install
+	 * (pkg_step_dispatch(), #810).
 	 */
 	pkg_build_output_close(chain_idx);
 }

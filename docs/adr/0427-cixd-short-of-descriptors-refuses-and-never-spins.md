@@ -40,6 +40,10 @@ Two jobs, the firmware scan and re-probe, ran on every pass and stayed wanted wh
 - A new per-pass job must pace its own retry. The rule is in `CLAUDE.md`.
 - `test_headroom` holds decisions 1 to 4 and 6 on a daemon whose limit it moves. Decision 5 has no test, for the reason above.
 
+## Addition, 2026-12-22: what used the descriptors
+
+`headroom` found it within three hours of going live. cixd went from 377 to 547 with the same 40 containers, and the site's own series showed the steps falling on package installs. A cached install left its build log and the read end of its output pipe open, two descriptors each, for as long as that cixd ran. So the count grew with every cached install since the last start or switch, and the burst of 2026-12-18 used up the rest. The Context's last sentence is answered by this.
+
 ## Addition, 2026-12-22 (#826)
 
 The owner was asked whether to raise the host's process limit rather than put one on each container, and answered *"I think so?"*.

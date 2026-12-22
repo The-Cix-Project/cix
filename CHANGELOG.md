@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A cached install no longer costs cixd two descriptors for good (#810)
+
+- **The leak behind the 2026-12-18 outage.** An install opens a build log and an output pipe, and both closed only when a build container's output ended. A cached install runs no build container, so the log and the pipe's read end stayed open until cixd was replaced. On the site box 31 cached installs took cixd from 480 descriptors to 539. A burst of installs on top of what had gathered is what used the last of its 1024 that day.
+- `test_pkg_cache` makes five cached installs and checks that cixd holds no more than before.
+
 ### The host has more process slots, and the reading uses the real limit (#826)
 
 - **cixd raises `kernel.pid_max`** from the kernel's default of 32768, which the host and every container share, to 4194304. It leaves the value alone when a persisted sysctl sets it, or when it is no longer the default.

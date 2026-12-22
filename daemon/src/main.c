@@ -44286,6 +44286,15 @@ static void pkg_step_dispatch(int r, int chain_idx, struct container_spec *spec,
 			nc_hostbuild[0] = '\0';
 			nc_chained = pkg_build_completed(nc_name, 0, &nc_pid, &nc_pidfd, &nc_chain,
 			                                  nc_hostbuild, &nc_kept);
+			/*
+			 * #810: the build log and the read end of the output pipe
+			 * close when a build container's output ends, and there is
+			 * none here. Left open, every cached install cost cixd two
+			 * descriptors for good: 480 to 539 over 31 of them on the
+			 * site box, 2026-12-22. Before the follow-up, which may
+			 * start another job in this slot.
+			 */
+			pkg_build_output_close(chain_idx);
 			pkg_completion_followup(nc_chained, nc_pid, nc_pidfd, nc_chain);
 			return;
 		}

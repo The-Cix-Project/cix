@@ -14,6 +14,7 @@
 #include "test_drift.h"
 #include "test_floor.h"
 
+#include <dirent.h>
 #include <limits.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -609,6 +610,25 @@ static pid_t start_push_server(const char *dir)
 	return pid;
 }
 
+/* How many descriptors the daemon holds open. */
+static int open_descriptors(pid_t pid)
+{
+	char dir[64];
+	struct dirent *de;
+	int n = 0;
+	DIR *d;
+
+	snprintf(dir, sizeof(dir), "/proc/%d/fd", (int)pid);
+	d = opendir(dir);
+	if (d == NULL)
+		return -1;
+	while ((de = readdir(d)) != NULL)
+		if (de->d_name[0] != '.')
+			n++;
+	closedir(d);
+	return n;
+}
+
 int main(void)
 {
 	pid_t daemon_pid, http_pid;
@@ -762,6 +782,47 @@ int main(void)
 	cix_response_free(&r);
 	CHECK(wait_for_pkg_state(&client, "cachetest", "imgB", "installed", 300) == 0,
 	      "cachetest@imgB reaches state=installed via cache hit despite missing source");
+
+	/*
+	 * --- #810: a cached install leaves nothing open. It runs no build
+	 * container, and the build log and output pipe used to close only
+	 * when one ended: two descriptors of cixd's, for good, each time.
+	 */
+	{
+		int before, after = 0, n, i;
+
+		sleep(3);
+		before = open_descriptors(daemon_pid);
+		for (n = 0; n < 5; n++) {
+			char body[128], image[16];
+
+			snprintf(image, sizeof(image), "imgfd%d", n);
+			snprintf(body, sizeof(body), "{\"name\":\"%s\"}", image);
+			memset(&r, 0, sizeof(r));
+			CHECK(cix_client_request(&client, "POST", "/v1/images", body, &r) == 0 &&
+			              r.status == 201,
+			      "#810: POST an image for a cached install");
+			cix_response_free(&r);
+			snprintf(body, sizeof(body), "{\"name\":\"cachetest\",\"image\":\"%s\"}", image);
+			memset(&r, 0, sizeof(r));
+			CHECK(cix_client_request(&client, "POST", "/v1/pkg/install", body, &r) == 0 &&
+			              r.status == 202,
+			      "#810: a cached install");
+			cix_response_free(&r);
+			CHECK(wait_for_pkg_state(&client, "cachetest", image, "installed", 300) == 0,
+			      "#810: which finishes");
+		}
+		for (i = 0; i < 20; i++) {
+			after = open_descriptors(daemon_pid);
+			if (after <= before + 1)
+				break;
+			sleep(1);
+		}
+		CHECK(before > 0 && after <= before + 1,
+		      "#810: five cached installs left no descriptor of cixd's open");
+		if (after > before + 1)
+			fprintf(stderr, "      %d open before, %d after\n", before, after);
+	}
 
 	/* --- scenario 4: cache-config get/set --- */
 	memset(&r, 0, sizeof(r));
