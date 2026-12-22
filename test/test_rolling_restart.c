@@ -440,6 +440,166 @@ static int create_pair_member(const struct cix_client *c, const char *name, int 
 	return ok ? 0 : -1;
 }
 
+/* 1 when the daemon's own log holds a line matching regex (url-encoded). */
+static int daemon_logged(const struct cix_client *c, const char *regex)
+{
+	struct cix_response r;
+	char path[400];
+	int seen;
+
+	snprintf(path, sizeof(path), "/v1/system/logs?source=cixd&regex=%s&tail=20", regex);
+	memset(&r, 0, sizeof(r));
+	seen = cix_client_request(c, "GET", path, NULL, &r) == 0 && r.status == 200 &&
+	       r.body != NULL && strstr(r.body, "rollctr-down") != NULL;
+	cix_response_free(&r);
+	return seen;
+}
+
+/* Waits until name runs a process on version; 0 when it does. */
+static int wait_running_on(const struct cix_client *c, const char *name, const char *version,
+                           int attempts, long *out_pid)
+{
+	char ver[128];
+	int i;
+
+	for (i = 0; i < attempts; i++) {
+		if (fetch_container_pid_version(c, name, out_pid, ver, sizeof(ver)) == 0 &&
+		    *out_pid > 0 && strcmp(ver, version) == 0)
+			return 0;
+		usleep(200000);
+	}
+	return -1;
+}
+
+/*
+ * Kills rollctr-down once it has been up past the 30 s that count as
+ * stable, waits until it reads down, and clears rollsvc@6.0-1's mark, so
+ * the rolling pass that clear runs finds the follower in its 30 s crash
+ * backoff.
+ */
+static int crash_then_clear_mark(const struct cix_client *c, long pid)
+{
+	struct cix_response r;
+	char ver[128];
+	long now_pid = pid;
+	int i, ok;
+
+	sleep(32);
+	if (pid <= 1 || kill((pid_t)pid, SIGKILL) != 0)
+		return -1;
+	for (i = 0; i < 50 && now_pid > 0; i++) {
+		usleep(100000);
+		if (fetch_container_pid_version(c, "rollctr-down", &now_pid, ver, sizeof(ver)) != 0)
+			return -1;
+	}
+	if (now_pid > 0)
+		return -1;
+	memset(&r, 0, sizeof(r));
+	ok = cix_client_request(c, "DELETE", "/v1/pkg/bad-versions/rollsvc/6.0-1", NULL, &r) == 0 &&
+	     r.status == 204;
+	cix_response_free(&r);
+	return ok ? 0 : -1;
+}
+
+/*
+ * #798: a follower that is down, waiting out a crash backoff, when the
+ * rolling pass runs. Its roll is a roll like any other: recorded, never
+ * brought up on a version marked bad meanwhile, and gone back from when
+ * it fails. rollsvc 6.0 is /usr/bin/false.
+ */
+static void check_rolls_of_a_down_follower(const struct cix_client *c, const char *scratch_dir,
+                                           const char *image_dir, const char *good)
+{
+	char tarball[512], sha[128], bad[128], from[128], to[128], body[700];
+	struct cix_response r;
+	long pid = 0;
+	int i, marked;
+
+	CHECK(stage_binary_fixture(scratch_dir, "6.0", "/usr/bin/false", tarball, sizeof(tarball), sha,
+	                            sizeof(sha)) == 0 &&
+	          publish_rollsvc_recipe(c, "6.0", tarball, sha) == 0,
+	      "#798: publish rollsvc 6.0 (/usr/bin/false)");
+	marked = 0;
+	for (i = 0; i < 4 * ROLL_POLL_ATTEMPTS && !marked; i++) {
+		marked = fetch_bad_mark(c, "rollsvc", "6.0-1", from, sizeof(from), to, sizeof(to)) > 0 &&
+		         from[0] != '\0';
+		if (!marked)
+			usleep(200000);
+	}
+	CHECK(marked && wait_running_on(c, "rollctr-jitter", good, 2 * ROLL_POLL_ATTEMPTS, &pid) == 0,
+	      "#798: 6.0 is marked bad and rollctr-jitter is back on the good version");
+	CHECK(test_image_fixture_read_current_version(image_dir, bad, sizeof(bad)) == 0 &&
+	          strcmp(bad, good) != 0,
+	      "#798: the image's current version is the one holding 6.0");
+
+	/* rollctr-p2 may still be held on a 6.0 roll; the pair is not needed. */
+	memset(&r, 0, sizeof(r));
+	cix_client_request(c, "DELETE", "/v1/containers/rollctr-p2", NULL, &r);
+	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	cix_client_request(c, "DELETE", "/v1/containers/rollctr-p1", NULL, &r);
+	cix_response_free(&r);
+
+	/* Pinned at the good version: a create that names none takes the
+	 * image's current one. */
+	snprintf(body, sizeof(body),
+	         "{\"name\":\"rollctr-down\",\"image\":\"rollctrimg\",\"image_version\":\"%s\","
+	         "\"services\":[{\"name\":\"main\",\"on_exit\":\"fail-container\","
+	         "\"cmd\":[\"/usr/bin/rollsvc\",\"3000\",\"0\"]}],"
+	         "\"restart\":\"always\",\"restart_delay_seconds\":30,"
+	         "\"follow_rolling\":true,\"follow_rolling_jitter_seconds\":0}",
+	         good);
+	memset(&r, 0, sizeof(r));
+	CHECK(cix_client_request(c, "POST", "/v1/containers", body, &r) == 0 && r.status == 201,
+	      "#798: POST rollctr-down, pinned at the good version");
+	cix_response_free(&r);
+	CHECK(wait_running_on(c, "rollctr-down", good, ROLL_POLL_ATTEMPTS, &pid) == 0,
+	      "#798: rollctr-down runs the good version");
+
+	/*
+	 * Marked while it is down: rollctr-jitter, up, takes 6.0 at once and
+	 * has it marked within its 10 s window, before rollctr-down's 30 s
+	 * backoff ends. rollctr-down must come back on the good version.
+	 */
+	CHECK(crash_then_clear_mark(c, pid) == 0,
+	      "#798: rollctr-down is down when the mark is cleared");
+	sleep(40);
+	CHECK(fetch_bad_mark(c, "rollsvc", "6.0-1", from, sizeof(from), to, sizeof(to)) > 0 &&
+	          from[0] != '\0',
+	      "#798: rollctr-jitter had 6.0 marked bad again");
+	CHECK(daemon_logged(c, "rollctr-down%3A%20roll%20to%20.*withdrawn"),
+	      "#798: a crash restart asks the bad marks first: rollctr-down's roll was withdrawn");
+	CHECK(!daemon_logged(c, "rollctr-down%3A%20rolled%20to"),
+	      "#798: so rollctr-down never ran the marked version");
+	CHECK(wait_running_on(c, "rollctr-down", good, ROLL_POLL_ATTEMPTS, &pid) == 0,
+	      "#798: rollctr-down came back on the good version");
+
+	/*
+	 * Not marked meanwhile: rollctr-down is the only follower, so its own
+	 * roll is the one that finds 6.0 broken, and must go back from it.
+	 */
+	memset(&r, 0, sizeof(r));
+	CHECK(cix_client_request(c, "DELETE", "/v1/containers/rollctr-jitter", NULL, &r) == 0 &&
+	          r.status == 204,
+	      "#798: DELETE rollctr-jitter");
+	cix_response_free(&r);
+	CHECK(crash_then_clear_mark(c, pid) == 0,
+	      "#798: rollctr-down is down again when the mark is cleared again");
+	marked = 0;
+	for (i = 0; i < 2 * ROLL_POLL_ATTEMPTS && !marked; i++) {
+		marked = fetch_bad_mark(c, "rollsvc", "6.0-1", from, sizeof(from), to, sizeof(to)) > 0 &&
+		         from[0] != '\0';
+		if (!marked)
+			usleep(200000);
+	}
+	CHECK(marked && strcmp(from, good) == 0 && strcmp(to, bad) == 0,
+	      "#798: a roll made while the follower was down is watched: 6.0 failed and was marked");
+	CHECK(daemon_logged(c, "rollctr-down%3A%20rolled%20to"),
+	      "#798: and the log says it rolled");
+	CHECK(wait_running_on(c, "rollctr-down", good, 2 * ROLL_POLL_ATTEMPTS, &pid) == 0,
+	      "#798: rollctr-down went back to the good version");
+}
+
 int main(void)
 {
 	pid_t daemon_pid;
@@ -1158,6 +1318,8 @@ int main(void)
 		                                   sizeof(ver)) == 0 &&
 		          pid_settled == pid && strcmp(ver, healthy_version) == 0,
 		      "and is still on it, same process, after the 10 s window -- the roll is confirmed");
+
+		check_rolls_of_a_down_follower(&client, scratch_dir, image_dir, healthy_version);
 	}
 
 	CHECK(test_assert_no_drift(&client, NULL) == 0,

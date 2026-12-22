@@ -42,3 +42,12 @@ Reading the code for this found two more faults, both in what ADR-0385 already p
 
 - In an ordered pair, roll an image whose new version crash-loops. The lower-ordered member rolls, fails and goes back. The other member never restarts, its roll is withdrawn, and its read shows why it was held meanwhile.
 - Roll a healthy version: the second member restarts only after the first member's rollback window has passed.
+
+## Correction, 2026-12-22 (#798)
+
+Decision 4 said the rolling-restart gate is the one place every daemon-chosen restart passes. It is the one place a *running* container is taken down, but two starts did not go through it, and one roll was never recorded:
+
+- A crash restart and boot autostart replayed the patched pin without asking the bad marks. Both now withdraw a blocked roll first, as the rolling restart's replay does.
+- The rolling pass, finding a follower down between crash restarts, moved its pin and recorded no roll. A version that then failed was neither gone back from nor marked. It is now recorded as a roll, and its rollback window starts when the crash restart brings it up. A follower that was already failing on the version it had is moved with no window and a log line, since its next failure is not evidence against the new version and would mark good packages bad for every follower of the image.
+
+`test_rolling_restart` covers the crash restart and the down follower; the autostart case has no test.

@@ -42634,6 +42634,8 @@ static void roll_create_refused(const struct container_def *def, const char *nam
 	restart_was_refused(name, why);
 }
 
+static int roll_withdraw_if_blocked(struct container_def *def, const char *keep_version);
+
 static void arm_restart_timer(const char *name, int delay_seconds)
 {
 	int tfd;
@@ -42741,7 +42743,16 @@ static void handle_restart_timer_event(struct conn *cc)
 		/* Read before the create: a create from the body does not touch
 		 * the definition, so whether it was waiting is known only here. */
 		int was_refused = def->restart_refused[0] != '\0';
-		int status = create_container_from_body(
+		int status;
+
+		/*
+		 * #798: a crash restart is a start like the rolling restart's,
+		 * so it asks the same question first. A container that crashes
+		 * with a roll pending would otherwise come up on a version
+		 * marked bad since the rolling pass patched its pin.
+		 */
+		roll_withdraw_if_blocked(def, def->roll_from);
+		status = create_container_from_body(
 		    def->body, def->body_len, &entry, restart_policy, &restart_delay_seconds, depends_on,
 		    &depends_on_count, &follow_rolling, &has_follow_rolling_jitter, &follow_rolling_jitter_seconds, err_msg,
 		    sizeof(err_msg));
@@ -42876,6 +42887,12 @@ static void rolling_restart_replay(const char *name, struct container_def *def)
 	int has_follow_rolling_jitter, follow_rolling_jitter_seconds;
 	char err_msg[256];
 
+	/*
+	 * Not onto a version marked bad (ADR-0401 decision 4), but onto the
+	 * one it ran before the roll. Asked here so both callers do: a mark
+	 * can land while the container is shutting down.
+	 */
+	roll_withdraw_if_blocked(def, def->roll_from);
 	if (create_container_from_body(def->body, def->body_len, &entry, restart_policy,
 	                                &restart_delay_seconds, depends_on, &depends_on_count,
 	                                &follow_rolling, &has_follow_rolling_jitter,
@@ -43143,11 +43160,7 @@ static void handle_rolling_restart_timer_event(struct conn *cc)
 			free(cc);
 			return;
 		}
-		/*
-		 * Down already: brought back, but not onto a version marked bad
-		 * (ADR-0401 decision 4) -- onto the one it ran before the roll.
-		 */
-		roll_withdraw_if_blocked(def, def->roll_from);
+		/* Down already: brought back by the replay below. */
 		if (live != NULL) {
 			/*
 			 * Exited but still registered -- no stop needed, just the
@@ -43745,10 +43758,35 @@ static void apply_rolling_container_restarts(void)
 				if (registry_find(order[i]) != NULL) {
 					containerdef_set_roll(order[i], known_good, current_version);
 					arm_rolling_restart_timer(order[i], delay);
+				} else if (!def->stopped) {
+					/*
+					 * #798: down but coming back -- its crash restart is
+					 * pending, and brings it up on the new pin. That is a
+					 * roll like any other, so it is recorded, and the
+					 * restart timer starts its watch; before this the pin
+					 * moved with nothing recorded, so a version that
+					 * failed was neither gone back from nor marked.
+					 *
+					 * Except one that was already failing on the version
+					 * it had (consecutive_failures is 0 only when its last
+					 * run lasted): going on failing would say nothing
+					 * about the new version, and would mark good packages
+					 * bad for every follower of the image. A roll still
+					 * unproven keeps its record either way, since
+					 * roll_from is a version that did run.
+					 */
+					if (def->roll_to[0] != '\0' || def->consecutive_failures == 0) {
+						containerdef_set_roll(order[i], known_good, current_version);
+					} else {
+						logstore_write("cixd", "info",
+						               "%s: moved to image version %.12s while down, with no "
+						               "rollback window: it was already failing on %.12s, so a "
+						               "failure says nothing about the new version (#798)",
+						               order[i], current_version, pinned_version);
+					}
 				}
-				/* else: stopped-but-defined -- the patched pin alone is
-				 * enough; nothing live to disrupt, and its next start
-				 * already replays the patched body. */
+				/* else: stopped by an operator -- the patched pin alone is
+				 * enough; its next start replays the patched body. */
 			} else {
 				fprintf(stderr, "%s: failed to patch rolling image_version pin\n", order[i]);
 			}
@@ -44957,6 +44995,9 @@ static void containerdef_autostart_all(void)
 			break;
 		}
 
+		/* #798: every automatic start asks this first; a roll pending
+		 * when the host went down may be onto a version marked since. */
+		roll_withdraw_if_blocked(def, def->roll_from);
 		status = create_container_from_body(def->body, def->body_len, &entry, restart_policy,
 		                                     &restart_delay_seconds, depends_on, &depends_on_count,
 		                                     &follow_rolling,

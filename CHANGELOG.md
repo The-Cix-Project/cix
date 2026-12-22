@@ -6,6 +6,13 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A follower that is down when its image moves is rolled, watched and gone back from (#798)
+
+- **The rolling pass records a roll for a follower waiting out a crash backoff.** It used to move the pin and record nothing, so a version that failed was neither rolled back nor marked bad, and no `rolled to` line was logged. Its rollback window now starts when the crash restart brings it up.
+- A follower that was already failing on the version it had is moved with no rollback window, and the log says so: its next failure says nothing about the new version, and would mark good packages bad for every follower of the image.
+- **Every automatic start asks the bad marks first.** A crash restart and boot autostart replayed a pending roll's pin even when its version had been marked bad since; both now withdraw the roll and start the version the container ran before (ADR-0401 decision 4).
+- `test_rolling_restart` kills a follower so it is down when the pass runs, once with the version marked bad again before it restarts and once with it the only follower left to find the version broken.
+
 ### A kept route says whether it carries its destination (#824)
 
 - **A kept route has `in_use`** in `GET /v1/system/routes`. A destination can hold a route per gateway, and both read `applied`; the kernel uses one. At every read cixd asks the kernel which: a route lookup (`RTM_GETROUTE` with `RTM_F_FIB_MATCH`, `rtnl_route_lookup_ipv4()`) of an address inside the destination returns the entry it selects, and `route_carries()` compares it with the kept route. For the default route the address is one only a default can carry (the first of a few spread unicast addresses whose lookup lands on a /0 entry); nothing is sent to it.
