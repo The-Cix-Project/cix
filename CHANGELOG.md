@@ -6,6 +6,10 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A recipe sync no longer puts an older deployment back (#839)
+
+- **A deployment committed from the box could be replaced by the version before it.** A sync that had started downloading before the commit stored what it had fetched, so the next `apply` would have put the older content live without a word. A sync never takes a deployment to a lower version now, and logs that it kept the newer one. Going back to earlier content is a new version, as it is for a commit.
+
 ### A signed checksum list that ends in an empty line verifies (#828)
 
 - **Such a list was refused as badly signed.** The empty line is part of what was signed, and cixd left it out. It could only refuse a good list, never accept a bad one. Node's lists end that way.

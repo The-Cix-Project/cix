@@ -11388,6 +11388,59 @@ skip_resume:
 			cix_response_free(&r);
 
 			/*
+			 * #839: a sync never takes a deployment back to a lower
+			 * version. A tree downloaded just before a commit from this
+			 * host holds the version before it; here git simply has only
+			 * that one. A higher one is taken as ever.
+			 */
+			{
+				static const char *const dep[3][3] = {
+					{ "1.1.0", "newer", "1.1.0" },
+					{ "1.0.0", "older", "1.1.0" },
+					{ "1.2.0", "newest", "1.2.0" },
+				};
+				static const char *const holds[3] = { "newer", "newer", "newest" };
+				int s;
+
+				for (s = 0; s < 3; s++) {
+					if (run_cmd("mkdir -p '%s/tree/%s/recipes/deployment' && "
+					            "rm -f '%s/tree/%s/recipes/deployment/'backdep@*.json && "
+					            "printf '{\"name\":\"backdep\",\"image\":\"%s\"}' > "
+					            "'%s/tree/%s/recipes/deployment/backdep@%s.json'",
+					            forge_dir, repos[1][1], forge_dir, repos[1][1], dep[s][1],
+					            forge_dir, repos[1][1], dep[s][0]) != 0 ||
+					    run_cmd("tar -cf '%s/api/v1/repos/%s/archive/main.tar.gz' -C "
+					            "'%s/tree/%.2s' '%s'",
+					            forge_dir, repos[1][1], forge_dir, repos[1][1],
+					            repos[1][1] + 3) != 0) {
+						fprintf(stderr, "FAIL: #839 could not write backdep %s\n", dep[s][0]);
+						ok = 0;
+						break;
+					}
+					if (sync_and_wait(&client, st_s, sizeof(st_s), &r) != 0 ||
+					    !str_eq(st_s, "success")) {
+						fprintf(stderr, "FAIL: #839 the sync of backdep %s ended %s\n",
+						        dep[s][0], st_s);
+						ok = 0;
+					}
+					cix_response_free(&r);
+					memset(&r, 0, sizeof(r));
+					if (cix_client_request(&client, "GET", "/v1/deployments/backdep", NULL,
+					                       &r) != 0 ||
+					    r.status != 200 ||
+					    !str_eq(json_str_field(r.json, "version"), dep[s][2]) ||
+					    json_str_field(r.json, "content") == NULL ||
+					    strstr(json_str_field(r.json, "content"), holds[s]) == NULL) {
+						fprintf(stderr, "FAIL: #839 with %s in git the box must hold %s: %d %s\n",
+						        dep[s][0], dep[s][2], r.status,
+						        r.body != NULL ? r.body : "(no body)");
+						ok = 0;
+					}
+					cix_response_free(&r);
+				}
+			}
+
+			/*
 			 * Approvals travel both ways (ADR-0324). Git gains one: the
 			 * next sync adopts it, nothing rebuilds. Then git loses it,
 			 * as a hand edit might: this host now holds an approval git

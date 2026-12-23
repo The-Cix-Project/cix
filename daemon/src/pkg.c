@@ -22293,6 +22293,25 @@ static void sync_walk_deployments(const char *containers_root, int *added, int *
 		}
 		if (persist_read_file(json_path, &content, &content_len) != 0 || content == NULL)
 			continue;
+		/* #839: never back to a lower version than the one held. The
+		 * tree was downloaded a moment ago, and a deployment committed
+		 * from this host since then is newer than what it carries. The
+		 * older content would be what the next apply puts live. Going
+		 * back is a new version in git, as every other change is. */
+		{
+			char held_version[PKG_VERSION_MAX];
+
+			if (deployment_version(name, held_version, sizeof(held_version)) == 0 &&
+			    pkg_version_compare(held_version, version) > 0) {
+				logstore_write("cixd", "warn",
+				               "pkg sync: deployment %s stays at %s -- source %s's copy, "
+				               "downloaded for this sync, has only %s",
+				               name, held_version, source, version);
+				free(content);
+				(*skipped)++;
+				continue;
+			}
+		}
 		/* Held already, byte for byte: skipped, not rewritten. The add
 		 * overwrites by name and never answers DUPLICATE, so without
 		 * this every unchanged recipe was counted "added" on every sync
