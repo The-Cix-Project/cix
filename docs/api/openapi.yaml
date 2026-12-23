@@ -22840,6 +22840,17 @@ components:
           description: >
             The upstream release the effective policy points at, or null
             when pinned or unresolved.
+        line:
+          type: [string, "null"]
+          description: >
+            The release line the package stays on (ADR-0428): the recipe's
+            `line`, or the first number of its newest version. Null when
+            pinned, and for a kind whose stream is chosen by channel.
+        newer_line_version:
+          type: [string, "null"]
+          description: >
+            The newest release upstream has on a later line, which this
+            package does not take by itself, or null.
         newest_recipe_version:
           type: [string, "null"]
           description: >

@@ -536,15 +536,16 @@ int pkg_version_compare(const char *a, const char *b);
 
 /*
  * ADR-0255: the discovery kind package `name` declares (pkg_upstream=),
- * or "" when it declares none and is therefore pinned. Returns 0 when a
+ * or "" when it declares none and is therefore pinned, and the release
+ * line it names in `line`, "" when it names none (ADR-0428). Returns 0 when a
  * recipe was found and parsed, -1 otherwise -- and -1 is not an error
  * condition for a caller, it simply means the package does not roll.
  */
-int pkg_recipe_upstream(const char *name, char *out, size_t out_size);
+int pkg_recipe_upstream(const char *name, char *out, size_t out_size, char *line, size_t line_size);
 
 /*
  * ADR-0323: one discovery run. Each gitea-tags package has its own
- * repository's tags listed and cached (srcgitea.h); then every package
+ * repository's tags listed and cached (srcfeed.h); then every package
  * with an upstream, of the run's kind, has a newer release authenticated
  * the way its recipe says -- origin trust (rung 4) or a signed checksum
  * list (rung 2) -- and recorded as a candidate (srcrecord.h). begin

@@ -5,7 +5,7 @@
 #include "srcupstream.h"
 
 #include "kernelpolicy.h"
-#include "srcgitea.h"
+#include "srcfeed.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -60,18 +60,18 @@ static long kernelorg_fetched_at(const char *package)
 	return kernelpolicy_fetched_at();
 }
 
-/* ADR-0323: one package's own Gitea tags, cached by srcgitea.c. One
- * linear sequence, so no channels: depth picks among the tags. */
-static size_t giteatags_candidates(const char *package, const char *channel,
+/* ADR-0323: one package's own list, cached by srcfeed.c. One
+ * linear sequence, so no channels: the recipe's line and the depth pick. */
+static size_t feed_candidates(const char *package, const char *channel,
                                    char out[][SRCUPSTREAM_VERSION_MAX], size_t max)
 {
 	(void)channel;
-	return srcgitea_candidates(package, out, max);
+	return srcfeed_candidates(package, out, max);
 }
 
-static long giteatags_fetched_at(const char *package)
+static long feed_fetched_at(const char *package)
 {
-	return srcgitea_fetched_at(package);
+	return srcfeed_fetched_at(package);
 }
 
 /* #814: the channel is the kernel policy's, the one setting for it. */
@@ -89,7 +89,13 @@ static const struct srcupstream_kind KINDS[] = {
 	  "the kernel policy" },
 	{ "gitea-tags", NULL,
 	  "the tags of the package's own Gitea repository, read from its upstream source template",
-	  giteatags_candidates, giteatags_fetched_at, srcgitea_error, NULL, NULL },
+	  feed_candidates, feed_fetched_at, srcfeed_error, NULL, NULL },
+	{ "github-tags", NULL,
+	  "the tags of the package's GitHub repository, read from its upstream source template",
+	  feed_candidates, feed_fetched_at, srcfeed_error, NULL, NULL },
+	{ "http-index", NULL,
+	  "the names in the web directory that holds the package's releases",
+	  feed_candidates, feed_fetched_at, srcfeed_error, NULL, NULL },
 };
 
 size_t srcupstream_candidates(const struct srcupstream_kind *kind, const char *package,

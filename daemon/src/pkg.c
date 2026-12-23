@@ -23,7 +23,7 @@
 #include "cbsrecipe.h"
 #include "forgecommit.h"
 #include "catalogue.h"
-#include "srcgitea.h"
+#include "srcfeed.h"
 #include "srcrecord.h"
 #include "pgpverify.h"
 #include "upstreamkeys.h"
@@ -602,6 +602,7 @@ struct pkg_recipe {
 	 * substituted only where a copy reaches curl; verify the method.
 	 * "" when absent.
 	 */
+	char upstream_line[32]; /* the release line it stays on (ADR-0428) */
 	char upstream_tag[PKG_NAME_MAX];
 	char upstream_source[PKG_URL_MAX];
 	char upstream_verify[32];
@@ -3887,6 +3888,8 @@ static int parse_cbs_recipe(const char *path, const char *want, struct pkg_recip
 	}
 
 	snprintf(out->upstream, sizeof(out->upstream), "%s", cbs_explain_upstream(ex));
+	snprintf(out->upstream_line, sizeof(out->upstream_line), "%s",
+	         cbs_explain_upstream_param(ex, "line"));
 	snprintf(out->upstream_tag, sizeof(out->upstream_tag), "%s",
 	         cbs_explain_upstream_param(ex, "tag"));
 	snprintf(out->upstream_source, sizeof(out->upstream_source), "%s",
@@ -4416,7 +4419,7 @@ static int find_recipe_path(const char *name, const char *version, char *out_pat
  * roll, which is the same outcome as declaring no upstream and is what
  * the caller has to handle either way.
  */
-int pkg_recipe_upstream(const char *name, char *out, size_t out_size)
+int pkg_recipe_upstream(const char *name, char *out, size_t out_size, char *line, size_t line_size)
 {
 	char recipe_path[PATH_MAX];
 	struct pkg_recipe recipe;
@@ -4424,6 +4427,7 @@ int pkg_recipe_upstream(const char *name, char *out, size_t out_size)
 	if (out == NULL || out_size == 0)
 		return -1;
 	out[0] = '\0';
+	line[0] = '\0';
 	if (name == NULL || !pkg_name_is_valid(name))
 		return -1;
 	if (find_recipe_path(name, NULL, recipe_path, sizeof(recipe_path)) != 0)
@@ -4431,13 +4435,14 @@ int pkg_recipe_upstream(const char *name, char *out, size_t out_size)
 	if (parse_recipe_for(recipe_path, name, &recipe) != 0)
 		return -1;
 	snprintf(out, out_size, "%s", recipe.upstream);
+	snprintf(line, line_size, "%s", recipe.upstream_line);
 	return 0;
 }
 
-/* ---- ADR-0323: refreshing the gitea-tags kind's listings ----
+/* ---- ADR-0323: refreshing the per-package listings (srcfeed.h) ----
  *
  * One package at a time, each from its own repository: the newest
- * recipe's upstream source template (srcgitea.h) names the repository,
+ * recipe's upstream source template (srcfeed.h) names the repository,
  * its owning source's token reaches the listing the same way it reaches
  * every url (substitute_repo_token()), and what is found -- or why
  * nothing could be -- is written to that package's cache file, which
@@ -4485,31 +4490,35 @@ static void store_note(const char *name, const char *version, const char *stage,
 }
 
 /* Reads one package's listing; 0, or -1 with the cache's error written. */
-static int refresh_one_gitea(const char *name, const struct pkg_recipe *recipe, long now)
+static int refresh_one_feed(const char *name, const struct pkg_recipe *recipe, long now)
 {
-	char tags[PKG_URL_MAX], url[PKG_URL_MAX], tmp[PATH_MAX], err[PKG_ERROR_MAX];
+	char listing[PKG_URL_MAX], pattern[256], url[PKG_URL_MAX], tmp[PATH_MAX], err[PKG_ERROR_MAX];
 	struct curlfetch_opts opts;
 	char *buf = NULL;
 	size_t len = 0;
 	int rc;
 
 	if (recipe->upstream_source[0] == '\0') {
-		srcgitea_store_error(name,
+		srcfeed_store_error(name,
 		                     "the recipe declares no upstream source template, so its "
 		                     "repository is not known -- declare `source` as the release "
 		                     "archive url with {version} in it",
 		                     now);
 		return -1;
 	}
-	if (srcgitea_tags_url(recipe->upstream_source, tags, sizeof(tags)) != 0) {
-		srcgitea_store_error(name,
-		                     "its upstream source is not a Gitea API archive url "
-		                     "(<base>/api/v1/repos/<owner>/<repo>/archive/<tag>.tar.gz)",
-		                     now);
+	if (srcfeed_listing_url(recipe->upstream, recipe->upstream_source, listing,
+	                        sizeof(listing)) != 0 ||
+	    srcfeed_pattern(recipe->upstream, recipe->upstream_source, recipe->upstream_tag, pattern,
+	                    sizeof(pattern)) != 0) {
+		char why[PKG_ERROR_MAX];
+
+		snprintf(why, sizeof(why), "its upstream source is not %s, which %s needs",
+		         srcfeed_shape(recipe->upstream), recipe->upstream);
+		srcfeed_store_error(name, why, now);
 		return -1;
 	}
-	if (url_with_token(name, tags, url, sizeof(url)) != 0) {
-		srcgitea_store_error(name,
+	if (url_with_token(name, listing, url, sizeof(url)) != 0) {
+		srcfeed_store_error(name,
 		                     "its source asks for {{REPO_TOKEN}} and the source that owns "
 		                     "this package has no token",
 		                     now);
@@ -4520,29 +4529,26 @@ static int refresh_one_gitea(const char *name, const struct pkg_recipe *recipe, 
 	opts.url = url;
 	opts.path = tmp;
 	opts.connect_timeout = 10;
-	opts.max_time = 30;
+	opts.max_time = 120;
 	if (curlfetch_perform(&opts, NULL, err, sizeof(err)) != 0) {
 		char why[PKG_ERROR_MAX + 64];
 
 		unlink(tmp);
 		redact_repo_token(err, sizeof(err));
-		snprintf(why, sizeof(why), "the tags listing could not be fetched: %s", err);
-		srcgitea_store_error(name, why, now);
+		snprintf(why, sizeof(why), "the release listing could not be fetched: %s", err);
+		srcfeed_store_error(name, why, now);
 		return -1;
 	}
 	if (persist_read_file(tmp, &buf, &len) != 0 || buf == NULL) {
 		unlink(tmp);
-		srcgitea_store_error(name, "the tags listing was fetched but could not be read", now);
+		srcfeed_store_error(name, "the release listing was fetched but could not be read", now);
 		return -1;
 	}
 	unlink(tmp);
-	rc = srcgitea_store_listing(name, buf, len,
-	                            recipe->upstream_tag[0] != '\0' ? recipe->upstream_tag
-	                                                            : "{version}",
-	                            now);
+	rc = srcfeed_store_listing(name, recipe->upstream, buf, len, pattern, now);
 	free(buf);
 	if (rc != 0) {
-		srcgitea_store_error(name, "the tags listing was not a Gitea tags array", now);
+		srcfeed_store_error(name, "what the release listing's url answered is not a listing", now);
 		return -1;
 	}
 	return 0;
@@ -4859,7 +4865,7 @@ static void authenticate_one(const char *name, const struct pkg_recipe *recipe, 
 	 * checksum case stuck on their first run's note. Anything else is
 	 * current, held, marked bad, being authored, or stopped earlier.
 	 */
-	srcresolve_package(name, recipe->upstream, &e);
+	srcresolve_package(name, recipe->upstream, recipe->upstream_line, &e);
 	if (!(e.stage == PIPELINE_AUTHOR && e.status == PIPELINE_BLOCKED) &&
 	    e.stage != PIPELINE_AUTHENTICATE)
 		return;
@@ -4889,7 +4895,7 @@ static void authenticate_one(const char *name, const struct pkg_recipe *recipe, 
 	store_note(name, e.resolved_version, "authenticate", "blocked", why);
 }
 
-/* The helper's work: refresh every gitea-tags package of the run's
+/* The helper's work: refresh every per-package listing of the run's
  * kind, then authenticate every package with an upstream of that kind.
  * Exits with how many listings failed, capped, so done() can say so
  * without a result file. */
@@ -4910,8 +4916,8 @@ int pkg_upstream_refresh_work(void *params_arg)
 		    parse_recipe(recipe_path, &recipe) != 0 || recipe.upstream[0] == '\0' ||
 		    (kind[0] != '\0' && strcmp(recipe.upstream, kind) != 0))
 			continue;
-		if (refresh && strcmp(recipe.upstream, "gitea-tags") == 0 &&
-		    refresh_one_gitea(names[i], &recipe, now) != 0) {
+		if (refresh && srcfeed_serves(recipe.upstream) &&
+		    refresh_one_feed(names[i], &recipe, now) != 0) {
 			failed++;
 			continue;
 		}
@@ -4981,7 +4987,7 @@ void pkg_upstream_refresh_done(int exit_status, void *unused)
 		logstore_write("cixd", "info", "pkg: discovery run finished (ADR-0323)");
 	else if (exit_status > 0)
 		logstore_write("cixd", "warn",
-		               "pkg: discovery finished; %d gitea-tags listing(s) could not be "
+		               "pkg: discovery finished; %d release listing(s) could not be "
 		               "refreshed -- each says why "
 		               "in GET /v1/pkg/sources/catalogue (ADR-0323)",
 		               exit_status);
@@ -8279,7 +8285,7 @@ void pkg_repoint(const char *pkg_dir, const char *installed_state_path, const ch
 		char upstream_dir[PATH_MAX];
 
 		snprintf(upstream_dir, sizeof(upstream_dir), "%s/upstream", pkg_dir);
-		srcgitea_init(upstream_dir);
+		srcfeed_init(upstream_dir);
 		snprintf(upstream_dir, sizeof(upstream_dir), "%s/discovery", pkg_dir);
 		srcrecord_init(upstream_dir);
 	}
@@ -8757,9 +8763,9 @@ int pkg_init(const char *pkg_dir, const char *installed_state_path, const char *
 	{
 		char upstream_dir[PATH_MAX];
 
-		/* ADR-0323: the gitea-tags kind's per-package listings. */
+		/* ADR-0323: the per-package release listings. */
 		snprintf(upstream_dir, sizeof(upstream_dir), "%s/upstream", pkg_dir);
-		if (srcgitea_init(upstream_dir) != 0)
+		if (srcfeed_init(upstream_dir) != 0)
 			return -1;
 		/* ADR-0323: what authenticate and author found, for every kind. */
 		snprintf(upstream_dir, sizeof(upstream_dir), "%s/discovery", pkg_dir);

@@ -69,18 +69,37 @@ struct srcdepth_version {
 	int major;
 	int minor;
 	int patch;
+	int sub;   /* a fourth number, "1.2.3.4" */
+	int level; /* a patch level, "10.4p1" */
 	int valid;
 };
 
 /*
  * "7.2.3" -> {7,2,3}. "7.2" -> {7,2,0}. A trailing "-<n>" recipe suffix
  * is this platform's own and is ignored, so an upstream version and the
- * recipe revision built from it land in the same line.
+ * recipe revision built from it land in the same line. A patch level is
+ * read as p1, .pl02 or -P1. Anything else after the numbers, "-rc1"
+ * included, leaves the version invalid.
  */
 struct srcdepth_version srcdepth_version_parse(const char *s);
 
-/* <0, 0, >0 like strcmp, ordering by major then minor then patch. */
+/* <0, 0, >0 like strcmp, ordering by each field in turn. */
 int srcdepth_version_cmp(const struct srcdepth_version *a, const struct srcdepth_version *b);
+
+/*
+ * ADR-0428: a package stays on its release line. A line is the front of
+ * a version: "3.13" holds 3.13.5 and 3.13.18, and not 3.14.0 or 3.130.
+ * SRCDEPTH_ANY_LINE holds every version, for a project whose first
+ * number says nothing about compatibility.
+ */
+#define SRCDEPTH_ANY_LINE "any"
+
+/* 1 when `version` is on `line`, 0 when not. A leading "v" is ignored. */
+int srcdepth_on_line(const char *version, const char *line);
+
+/* The line of a recipe that names none: its version's first number. 0,
+ * or -1 when the version does not start with one. */
+int srcdepth_default_line(const char *version, char *out, size_t out_size);
 
 /*
  * Picks one version out of `candidates` according to `lines`/`releases`.

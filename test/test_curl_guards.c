@@ -160,7 +160,7 @@ int main(void)
 	 * try_start), four in main.c (fetch_update_image, start_iso_
 	 * publish_upload, bootstrap_fetch_start, kernel_releases_fetch_
 	 * start). If that changes, change this number deliberately.
-	 * Then 11 for ADR-0323's gitea-tags refresh (refresh_one_gitea()
+	 * Then 11 for ADR-0323's gitea-tags refresh (refresh_one_feed()
 	 * in pkg.c, one bounded GET of a tags listing per package), then 12
 	 * for its rung-4 authentication (authenticate_one_gitea(), the
 	 * release archive fetched host-side and hashed). Then 11, when

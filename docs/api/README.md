@@ -1713,7 +1713,7 @@ Five actions are registered:
 
 | Action | What it does |
 |---|---|
-| `pkg.discover` | ADR-0323 discovery: fetch what upstream has published for every discovery kind (kernel.org's releases.json, each gitea-tags package's own tags listing), authenticate a newer release the way its recipe says -- origin trust when its origin is trusted (`pkg trusted-origins`, rung 4), or a signed checksum list verified under a key installed for that package (`pkg upstream-keys`, rung 2) -- and write, commit and publish the next recipe revision, one per run. `params: {"kind": "kernel.org"}` or `{"kind": "gitea-tags"}` limits it to one kind; `{"refresh": false}` authenticates against the lists already held without fetching any feed. A run that includes kernel.org authenticates after its fetch ends |
+| `pkg.discover` | ADR-0323 discovery: fetch what upstream has published for every discovery kind (kernel.org's releases.json, and each other package's own tags or directory listing), authenticate a newer release the way its recipe says -- origin trust when its origin is trusted (`pkg trusted-origins`, rung 4), a detached signature (rung 1) or a signed checksum list verified under a key installed for that package (`pkg upstream-keys`, rung 2) -- and write, commit and publish the next recipe revision, one per run. `params: {"kind": "http-index"}`, or another kind, limits it to one kind; `{"refresh": false}` authenticates against the lists already held without fetching any feed. A run that includes kernel.org authenticates after its fetch ends |
 | `system.roll` | ADR-0327: bring the host to its newest packages. Hostbuild the kernel when a newer recipe exists, assemble the root from `cix-root`'s current version ([ADR-0371](../adr/0371-the-control-plane-root-is-one-image.md)), and stage root and kernel on the inactive slot. With the kernel unchanged it switches the root in place and every container keeps running ([ADR-0375](../adr/0375-the-control-plane-upgrades-in-place.md)); with a new kernel it reboots, within the job's window. A cix release reaches the root through `cix-root` and is never hostbuilt ([ADR-0380](../adr/0380-cix-is-followed-in-cix-root-and-a-release-is-a-publish.md)). It starts nothing while a package job is in flight (#688). A failure stops the roll, stages nothing, and logs why. The A/B boot counter is the rollback. A fresh host runs it as `host-roll`, daily at 03:00 for 3h |
 | `system.backup` | Write a system backup to the configured disk |
 | `volume.backup` | Snapshot every volume that opted in |
@@ -1902,7 +1902,7 @@ Each row reports a `stage` and a `status` — ADR-0256's one vocabulary, the sam
 | `resolve` / `failed` | The list is there and policy could not pick from it — a channel the project does not publish, a depth deeper than the feed goes |
 | `author` / `not-implemented` | An operator holds the package (`--pinned=on`, #565). It resolved, and `reason` names the hold and how to lift it. Told apart from `discover` / `not-implemented` by the resolved release: a hold has one, a recipe with no `upstream` never does |
 
-**Two discovery kinds exist ([ADR-0323](../adr/0323-every-package-can-roll-discovery-authentication-and-a-green-build.md)).**
+**Four discovery kinds exist ([ADR-0323](../adr/0323-every-package-can-roll-discovery-authentication-and-a-green-build.md), [ADR-0428](../adr/0428-packages-follow-upstream-on-their-own-release-line.md)).**
 
 - `kernel.org` is one feed (releases.json) that serves every kernel.
 - `gitea-tags` belongs to one package. Its recipe declares the block below, and `source`, expanded with the recipe's own version, must be its main url. CPDL ranks `upstream` with `sources`: it goes before `requires` or cbs refuses it (CPDL-E3003). `verify` takes a bare word:
@@ -1917,7 +1917,12 @@ Each row reports a `stage` and a `status` — ADR-0256's one vocabulary, the sam
 
   `source` is how the kind finds the repository: it lists tags from `<base>/api/v1/repos/OWNER/REPO/tags`, with the owning source's token. `tag` maps each tag to a version, and tags it does not match are skipped.
 
-`pkg.discover` refreshes both kinds, then authenticates and authors releases of either kind (below). An own-forge template carries `{{REPO_TOKEN}}` in its url (cbs v0.1.104 treats `{{...}}` as opaque, cix-build-system#280); a recipe declaring no `source` is told to declare one.
+- `github-tags` reads the tags of the GitHub repository that `source` names, from any url under its OWNER/REPO. It asks git's own ref listing, so a repository's tags all arrive in one request. `tag` works as above.
+- `http-index` reads a web directory: the one holding the first path element of `source` with `{version}` in it. That element is what a release is called there, so `.../portable/openssh-{version}.tar.gz` matches files and `.../python/{version}/Python-{version}.tgz` matches directories.
+
+**A package stays on its release line.** The line is the front of its version: `3.13` holds 3.13.18 and not 3.14.0. It is the first number of the newest recipe's version, or the recipe's own `line "3.13"` once cbs accepts it (cix-build-system#332); `line "any"` holds every version. `line` and `newer_line_version` in a row say where it stands and what it is not taking. `kernel.org` has channels instead.
+
+`pkg.discover` refreshes every kind, then authenticates and authors releases (below). An own-forge template carries `{{REPO_TOKEN}}` in its url (cbs v0.1.104 treats `{{...}}` as opaque, cix-build-system#280); a recipe declaring no `source` is told to declare one.
 
 **Rung 1, a detached signature.** Most projects publish a `.sig` or `.asc` beside each archive (ADR-0428):
 

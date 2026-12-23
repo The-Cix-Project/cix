@@ -53,7 +53,7 @@ const char *srcupstream_strerror(enum srcupstream_error e);
  * srcupstream_candidates(), which reports the count it wrote so a
  * caller can tell a full buffer from a short list.
  */
-#define SRCUPSTREAM_MAX_CANDIDATES 32
+#define SRCUPSTREAM_MAX_CANDIDATES 128
 
 struct srcupstream_kind {
 	const char *name;

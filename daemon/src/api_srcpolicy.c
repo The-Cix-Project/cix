@@ -130,7 +130,7 @@ void handle_pkg_source_policy_put(int fd, const char *name, const char *body, si
 	struct json_value *root;
 	const char *channel;
 	const char *depth;
-	char kind[PKG_NAME_MAX];
+	char kind[PKG_NAME_MAX], line[32]; /* the line is the recipe's own, not a policy */
 	char err[256];
 
 	if (name == NULL || !simple_name_is_valid(name, PKG_NAME_MAX)) {
@@ -155,7 +155,7 @@ void handle_pkg_source_policy_put(int fd, const char *name, const char *body, si
 	 * outcome as declaring none: it cannot take a channel, and
 	 * srcpolicy_set() says so.
 	 */
-	if (pkg_recipe_upstream(name, kind, sizeof(kind)) != 0)
+	if (pkg_recipe_upstream(name, kind, sizeof(kind), line, sizeof(line)) != 0)
 		kind[0] = '\0';
 
 	/*

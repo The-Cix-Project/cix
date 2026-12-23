@@ -9,7 +9,7 @@
  * release waits here for the author stage). One small document per
  * package, under pkg/discovery/.
  *
- * This used to live in srcgitea's per-package listing document, which
+ * This used to live in srcfeed's per-package listing document, which
  * was right while gitea-tags was the only kind that authenticated. The
  * kernel's signed checksum list (rung 2) made it a second writer, and a
  * record of the pipeline belongs to the package, not to the kind that

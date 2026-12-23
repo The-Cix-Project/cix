@@ -132,6 +132,20 @@ upstream "gitea-tags" {
 }
 ```
 
+For everything else, `github-tags` follows a GitHub repository's tags and `http-index` a web directory of releases:
+
+```
+upstream "http-index" {
+    source "https://cdn.example.org/portable/example-{version}.tar.gz"
+    verify signature "openpgp-detached" {
+        url "https://cdn.example.org/portable/example-{version}.tar.gz.asc"
+        key "<fingerprint of the key that signs>"
+    }
+}
+```
+
+Take the fingerprint from the project's own site, not from the key you downloaded, and put the key in `recipes/keys/<package>@<FINGERPRINT>.asc`. A package takes every release of its line and never crosses to the next by itself ([ADR-0428](../adr/0428-packages-follow-upstream-on-their-own-release-line.md)).
+
 (`kernel@7.2.3-17.cbs`, `hibr@0.99.4-3.cbs`.) The kinds, the authentication ladder and what each catalogue state means are in [`docs/api/README.md`](../api/README.md). **A recipe that rolls names its release only as `${version}`.** The author stage changes the version, release, main url, sha256 and changelog, and nothing else, so a literal release anywhere else in the body (`${src}/linux-7.2.3`, `lib/modules/7.2.3`) would stay on the old one. The author stage refuses such a revision before committing it, naming the line, and `cixctl pkg source catalogue` says which literal to replace (cix#567). Comments may name a release freely.
 
 ## Requirements: two questions, two blocks

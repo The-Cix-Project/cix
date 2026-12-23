@@ -38,7 +38,7 @@ SHA-1 signatures are refused whatever the key.
 
 - `verify signature "openpgp-detached"`: the archive and its signature are fetched, and the sha256 recorded is that of the bytes that verified.
 - `http-index`: the releases are the names in a directory listing that match the last path element of `source`.
-- `github-tags`: a repository's tags.
+- `github-tags`: a repository's tags, read from git's own ref listing rather than the REST API, which allows 60 requests an hour.
 
 ## Alternatives rejected
 

@@ -528,14 +528,14 @@ void pipelineview_write_json(struct json_writer *w)
 	jw_key(w, "packages");
 	jw_arr_open(w);
 	for (i = 0; i < n; i++) {
-		char kind[32];
+		char kind[32], line[SRCRESOLVE_LINE_MAX];
 		enum pipeline_stage stage;
 		enum pipeline_status status;
 		const char *reason;
 
-		if (pkg_recipe_upstream(names[i], kind, sizeof(kind)) != 0)
+		if (pkg_recipe_upstream(names[i], kind, sizeof(kind), line, sizeof(line)) != 0)
 			kind[0] = '\0';
-		srcresolve_package(names[i], kind, &cat);
+		srcresolve_package(names[i], kind, line, &cat);
 		stage = cat.stage;
 		status = cat.status;
 		reason = cat.reason;

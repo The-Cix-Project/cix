@@ -16600,13 +16600,15 @@ static void fmt_source_catalogue(const struct json_value *root)
 		printf("no package recipes\n");
 		return;
 	}
-	printf("%-22s %-13s %-16s %-10s %-12s %s\n", "PACKAGE", "STAGE", "STATUS", "CHANNEL",
+	printf("%-22s %-13s %-16s %-10s %-12s %s\n", "PACKAGE", "STAGE", "STATUS", "LINE",
 	        "RESOLVED", "NEWEST RECIPE");
 	for (i = 0; i < arr->u.array.count; i++) {
 		const struct json_value *e = arr->u.array.items[i];
 		const char *stage = json_str_field(e, "stage");
 		const char *status = json_str_field(e, "status");
 		const char *channel = json_str_field(e, "channel");
+		const char *line = json_str_field(e, "line");
+		const char *newer = json_str_field(e, "newer_line_version");
 		const char *resolved = json_str_field(e, "resolved_version");
 		const char *newest = json_str_field(e, "newest_recipe_version");
 		const char *name = json_str_field(e, "name");
@@ -16614,8 +16616,12 @@ static void fmt_source_catalogue(const struct json_value *root)
 
 		printf("%-22s %-13s %-16s %-10s %-12s %s\n", name != NULL ? name : "-",
 		        stage != NULL ? stage : "-", status != NULL ? status : "-",
-		        channel != NULL ? channel : "-", resolved != NULL ? resolved : "-",
+		        line != NULL ? line : channel != NULL ? channel : "-",
+		        resolved != NULL ? resolved : "-",
 		        newest != NULL ? newest : "-");
+		if (newer != NULL)
+			printf("  %s is out on a later line; crossing is a change to the recipe\n",
+			       newer);
 		/*
 		 * The reason, for the rows an operator acts on. A package that
 		 * does not roll at all explains itself on every line otherwise,

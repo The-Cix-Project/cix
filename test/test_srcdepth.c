@@ -144,6 +144,35 @@ int main(void)
 	expect_resolve_fails("n-9", SRCDEPTH_ERR_NO_SUCH_LINE, "3 line");
 	expect_resolve_fails("n-0.9", SRCDEPTH_ERR_NO_SUCH_RELEASE, "7.2");
 
+	/* Patch levels order within a release, and lines hold what they name. */
+	{
+		struct srcdepth_version a = srcdepth_version_parse("10.4p1");
+		struct srcdepth_version b = srcdepth_version_parse("10.6p2");
+		struct srcdepth_version c = srcdepth_version_parse("10.6p10-3");
+		struct srcdepth_version d = srcdepth_version_parse("1.5.8.pl02");
+		struct srcdepth_version e = srcdepth_version_parse("4.4.3-P1");
+		char line[16];
+
+		if (!a.valid || !b.valid || !c.valid || srcdepth_version_cmp(&a, &b) >= 0 ||
+		    srcdepth_version_cmp(&b, &c) >= 0 || !d.valid || d.level != 2 || !e.valid ||
+		    e.level != 1) {
+			fprintf(stderr, "  FAIL: patch levels\n");
+			g_failures++;
+		}
+		if (!srcdepth_on_line("3.13.18", "3.13") || !srcdepth_on_line("v3.13", "3.13") ||
+		    srcdepth_on_line("3.14.0", "3.13") || srcdepth_on_line("3.130.1", "3.13") ||
+		    !srcdepth_on_line("10.4p1", "10") || !srcdepth_on_line("20261018", "any") ||
+		    srcdepth_on_line("3.13", "")) {
+			fprintf(stderr, "  FAIL: release lines\n");
+			g_failures++;
+		}
+		if (srcdepth_default_line("v8.21.0-9", line, sizeof(line)) != 0 ||
+		    strcmp(line, "8") != 0 || srcdepth_default_line("nightly", line, sizeof(line)) == 0) {
+			fprintf(stderr, "  FAIL: the default line\n");
+			g_failures++;
+		}
+	}
+
 	/* Version parsing. */
 	{
 		struct srcdepth_version v = srcdepth_version_parse("6.18.40-24");

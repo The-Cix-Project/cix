@@ -69,6 +69,7 @@
  */
 
 #define SRCRESOLVE_VERSION_MAX 64
+#define SRCRESOLVE_LINE_MAX 32
 #define SRCRESOLVE_REASON_MAX 256
 
 struct srcresolve_entry {
@@ -76,7 +77,10 @@ struct srcresolve_entry {
 	char kind[32];                                 /* "" when pinned */
 	char channel[SRCPOLICY_CHANNEL_MAX];
 	char depth[SRCPOLICY_DEPTH_MAX];
+	char line[SRCRESOLVE_LINE_MAX];                /* the release line held (ADR-0428); "" for a
+	                                                * kind with channels */
 	char resolved_version[SRCRESOLVE_VERSION_MAX];      /* "" unless resolved */
+	char newer_line_version[SRCRESOLVE_VERSION_MAX]; /* the newest release of a later line, or "" */
 	char newest_recipe_version[SRCRESOLVE_VERSION_MAX]; /* "" if no recipe */
 	long fetched_at;                               /* of the kind's data; 0 = never */
 	enum pipeline_stage stage;
@@ -102,10 +106,15 @@ void srcresolve_upstream_of(const char *recipe_version, char *out, size_t out_si
  * state without a recipe tree on disk, and the I/O lives in exactly one
  * place (srcresolve_package).
  *
+ * `line` is the release line the recipe names, NULL or "" for the first
+ * number of its newest version (ADR-0428). Only that line's releases are
+ * considered; a kind with channels chooses its stream by channel, and has
+ * no line.
+ *
  * `kind` NULL or "" means the recipe declares no upstream, which is
  * SRCRESOLVE_PINNED and not an error. Always fills *out.
  */
-void srcresolve_one(const char *name, const char *kind,
+void srcresolve_one(const char *name, const char *kind, const char *line,
                      const char *const *recipe_versions, size_t recipe_count,
                      struct srcresolve_entry *out);
 
@@ -116,7 +125,8 @@ void srcresolve_one(const char *name, const char *kind,
  * view and discovery read recipe versions, so none of them can act on
  * part of the list. Always fills *out.
  */
-void srcresolve_package(const char *name, const char *kind, struct srcresolve_entry *out);
+void srcresolve_package(const char *name, const char *kind, const char *line,
+                        struct srcresolve_entry *out);
 
 /* The whole catalogue, recomputed from the recipes on disk. */
 void srcresolve_write_json(struct json_writer *w);

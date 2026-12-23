@@ -6,6 +6,13 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### Releases are found on GitHub and in web directories, and a package stays on its line (#828, ADR-0428)
+
+- **`github-tags` and `http-index`** join `kernel.org` and `gitea-tags`. A directory listing covers GNU, OpenSSH, curl, Python and the kernel.org utilities.
+- **A package takes only releases of its own line** and never crosses by itself. The line is the first number of its version until cbs accepts `line` (cix-build-system#332). `GET /v1/pkg/sources/catalogue` and `cixctl pkg source catalogue` show the line, and the newest release of a later one. The CHANNEL column of that command is now LINE.
+- **Patch levels are read**: `10.4p1`, `1.5.8.pl02`, `4.4.3-P1`. They used to be passed over as if they were pre-releases.
+- One reader, `srcfeed.c`, serves the three per-package kinds in place of `srcgitea.c`. It keeps the newest 128 releases of a list, whatever order the list is in.
+
 ### A release can be authenticated by its detached signature (#828, ADR-0428)
 
 - **`verify signature "openpgp-detached"`** works: discovery fetches the archive and its signature, and records the sha256 of the bytes that verified. Of 161 public sources measured, 96 publish such a signature and none could be used.

@@ -7897,7 +7897,7 @@ static int kernel_releases_fetch_start(char *err_msg, size_t err_msg_size);
  * a scheduled refresh from blocking the control plane.
  */
 /*
- * ADR-0323: the discovery helper has refreshed the gitea-tags listings
+ * ADR-0323: the discovery helper has refreshed the release listings
  * and authenticated what it could, for every kind. The author stage
  * runs here, in the parent, because a recipe commit is the parent's
  * job: the first candidate is written and its commit helper started,
@@ -8013,10 +8013,10 @@ static int action_discover(const char *params, char *reason, size_t reason_size)
 				refresh = rf->u.boolean;
 		}
 		json_free(root);
-		if (kind[0] != '\0' && strcmp(kind, "kernel.org") != 0 && strcmp(kind, "gitea-tags") != 0) {
+		if (kind[0] != '\0' && srcupstream_find(kind) == NULL) {
 			snprintf(reason, reason_size,
 			         "params.kind \"%s\" is not a discovery kind this action refreshes "
-			         "(kernel.org, gitea-tags)",
+			         "(kernel.org, gitea-tags, github-tags, http-index)",
 			         kind);
 			return -1;
 		}
@@ -46610,7 +46610,7 @@ static int cixd_main(int argc, char **argv)
 	scheduler_register_action("pkg.discover",
 	                           "find what upstream has published, authenticate it and write "
 	                           "the next recipe revision (ADR-0323) "
-	                           "(params {\"kind\": \"kernel.org\"|\"gitea-tags\"} for one, "
+	                           "(params {\"kind\": \"http-index\"} for one kind, "
 	                           "{\"refresh\": false} to use the lists held)",
 	                           action_discover);
 	scheduler_register_action("system.backup", "write a system backup to the configured disk",

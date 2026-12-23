@@ -29,7 +29,7 @@
 #include "kernelpolicy.h"
 #include "pkg.h"
 #include "pkgbad.h"
-#include "srcgitea.h"
+#include "srcfeed.h"
 #include "srcrecord.h"
 #include "srcpolicy.h"
 
@@ -51,11 +51,13 @@ int pkg_recipe_list_names(char names[][PKG_IMAGE_NAME_MAX], int max)
 	return 0;
 }
 
-int pkg_recipe_upstream(const char *name, char *out, size_t out_size)
+int pkg_recipe_upstream(const char *name, char *out, size_t out_size, char *line, size_t line_size)
 {
 	(void)name;
 	(void)out;
 	(void)out_size;
+	(void)line;
+	(void)line_size;
 	return -1;
 }
 
@@ -77,6 +79,7 @@ int pkg_recipe_list_versions(const char *name, char versions[][PKG_VERSION_MAX],
 }
 
 static int g_failures;
+static const char *g_line; /* the line the recipe under test names */
 static char g_pol_path[256];
 static char g_kern_path[256];
 static char g_rel_path[256];
@@ -113,7 +116,7 @@ static void expect(const char *label, const char *name, const char *kind,
 {
 	struct srcresolve_entry e;
 
-	srcresolve_one(name, kind, recipes, recipe_count, &e);
+	srcresolve_one(name, kind, g_line, recipes, recipe_count, &e);
 	if (e.stage != want_stage || e.status != want_status) {
 		fail("%s: reported %s", label, pipeline_stage_name(e.stage));
 		fprintf(stderr, "         status: %s  reason: %s\n", pipeline_status_name(e.status),
@@ -268,13 +271,13 @@ int main(void)
 
 		snprintf(g_git_dir, sizeof(g_git_dir), "/tmp/cix_srcresolve_git_%d", (int)getpid());
 		snprintf(g_rec_dir, sizeof(g_rec_dir), "%s/discovery", g_git_dir);
-		if (srcgitea_init(g_git_dir) != 0 || srcrecord_init(g_rec_dir) != 0) {
-			fprintf(stderr, "  FAIL: srcgitea_init or srcrecord_init\n");
+		if (srcfeed_init(g_git_dir) != 0 || srcrecord_init(g_rec_dir) != 0) {
+			fprintf(stderr, "  FAIL: srcfeed_init or srcrecord_init\n");
 			return 1;
 		}
 		expect("gitea-tags never fetched", "hibr", "gitea-tags", OLD, 1, PIPELINE_DISCOVER,
 		        PIPELINE_FAILED, NULL, "never been fetched");
-		if (srcgitea_store_listing("hibr", listing, strlen(listing), "v{version}",
+		if (srcfeed_store_listing("hibr", "gitea-tags", listing, strlen(listing), "v{version}",
 		                           1790000000L) != 0) {
 			fprintf(stderr, "  FAIL: could not store the hibr listing\n");
 			return 1;
@@ -365,7 +368,7 @@ int main(void)
 				manyp[99] = many[99];
 				g_store_versions = manyp;
 				g_store_count = 100;
-				srcresolve_package("hibr", "gitea-tags", &pe);
+				srcresolve_package("hibr", "gitea-tags", NULL, &pe);
 				if (pe.stage != PIPELINE_AUTHOR || pe.status != PIPELINE_OK)
 					fail("100 recipe versions: reported %s -- %s", pipeline_stage_name(pe.stage),
 					     pe.reason);
@@ -379,13 +382,47 @@ int main(void)
 		}
 		expect("gitea-tags other package", "cbs", "gitea-tags", OLD, 1, PIPELINE_DISCOVER,
 		        PIPELINE_FAILED, NULL, "never been fetched");
-		if (srcgitea_store_error("cbs", "the recipe declares no upstream source template",
+		if (srcfeed_store_error("cbs", "the recipe declares no upstream source template",
 		                         1790000100L) != 0) {
 			fprintf(stderr, "  FAIL: could not record the cbs error\n");
 			return 1;
 		}
 		expect("gitea-tags unreadable", "cbs", "gitea-tags", OLD, 1, PIPELINE_DISCOVER,
 		        PIPELINE_FAILED, NULL, "no upstream source template");
+	}
+
+	/* ADR-0428: a package stays on its release line. */
+	{
+		static const char index[] =
+		    "<a href=\"p-3.13.5.tgz\">x</a><a href=\"p-3.14.2.tgz\">x</a>"
+		    "<a href=\"p-3.13.18.tgz\">x</a><a href=\"p-4.0.tgz\">x</a>";
+		static const char *const OLD[] = { "3.13.5-15" };
+		static const char *const NOW[] = { "3.13.18-1" };
+		struct srcresolve_entry e;
+
+		if (srcfeed_store_listing("py", "http-index", index, sizeof(index) - 1,
+		                          "p-{version}.tgz", 1790000000L) != 0) {
+			fprintf(stderr, "  FAIL: could not store the index\n");
+			return 1;
+		}
+		g_line = "3.13";
+		expect("held on its line", "py", "http-index", OLD, 1, PIPELINE_AUTHOR, PIPELINE_BLOCKED,
+		        "3.13.18", NULL);
+		expect("newest on its line", "py", "http-index", NOW, 1, PIPELINE_AUTHOR, PIPELINE_OK,
+		        "3.13.18", "4.0 is out on a later line");
+		g_line = "3.12";
+		expect("nothing on the line", "py", "http-index", OLD, 1, PIPELINE_RESOLVE,
+		        PIPELINE_FAILED, NULL, "no release on line 3.12");
+		g_line = "any";
+		expect("any line", "py", "http-index", OLD, 1, PIPELINE_AUTHOR, PIPELINE_BLOCKED, "4.0",
+		        NULL);
+		g_line = NULL;
+		expect("the first number by default", "py", "http-index", OLD, 1, PIPELINE_AUTHOR,
+		        PIPELINE_BLOCKED, "3.14.2", NULL);
+		srcresolve_one("py", "http-index", NULL, OLD, 1, &e);
+		if (strcmp(e.line, "3") != 0 || strcmp(e.newer_line_version, "4.0") != 0)
+			fail("the default line is \"%s\" and the newer release \"%s\"", e.line,
+			     e.newer_line_version);
 	}
 
 	unlink(g_pol_path);

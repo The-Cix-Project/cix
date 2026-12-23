@@ -87,7 +87,7 @@ static void fail(struct srcresolve_entry *e, enum pipeline_stage stage, const ch
 	va_end(ap);
 }
 
-void srcresolve_one(const char *name, const char *kind,
+void srcresolve_one(const char *name, const char *kind, const char *line,
                      const char *const *recipe_versions, size_t recipe_count,
                      struct srcresolve_entry *out)
 {
@@ -99,7 +99,7 @@ void srcresolve_one(const char *name, const char *kind,
 	char upstream[SRCRESOLVE_VERSION_MAX];
 	char problem[SRCRESOLVE_REASON_MAX - 64];
 	enum srcdepth_error de;
-	size_t count, i, j;
+	size_t count, on_line, i, j;
 	int lines, releases;
 
 	memset(out, 0, sizeof(*out));
@@ -166,10 +166,47 @@ void srcresolve_one(const char *name, const char *kind,
 			     "%s currently publishes nothing in the \"%s\" channel", kind, pol.channel);
 		return;
 	}
-	for (i = 0; i < count; i++)
-		candp[i] = candidates[i];
+	/*
+	 * ADR-0428: a package stays on its release line. A kind with channels
+	 * has its stream chosen already, and has none.
+	 */
+	if (k->channels == NULL) {
+		if (line != NULL && line[0] != '\0')
+			snprintf(out->line, sizeof(out->line), "%s", line);
+		else if (srcdepth_default_line(out->newest_recipe_version, out->line,
+		                               sizeof(out->line)) != 0)
+			snprintf(out->line, sizeof(out->line), "%s", SRCDEPTH_ANY_LINE);
+	}
+	for (i = 0, on_line = 0; i < count; i++)
+		if (out->line[0] == '\0' || srcdepth_on_line(candidates[i], out->line))
+			candp[on_line++] = candidates[i];
+	if (on_line == 0) {
+		fail(out, PIPELINE_RESOLVE, "%s publishes no release on line %s, which this package "
+		     "stays on", kind, out->line);
+		return;
+	}
+	/* A later line is reported, never taken: crossing is a commit that
+	 * changes the recipe's `line`. */
+	if (on_line < count) {
+		struct srcdepth_version best = { 0 }, held = srcdepth_version_parse(candp[0]), v;
 
-	de = srcdepth_resolve(candp, count, lines, releases, out->resolved_version,
+		for (i = 1; i < on_line; i++) {
+			v = srcdepth_version_parse(candp[i]);
+			if (srcdepth_version_cmp(&v, &held) > 0)
+				held = v;
+		}
+		best = held;
+		for (i = 0; i < count; i++) {
+			v = srcdepth_version_parse(candidates[i]);
+			if (v.valid && srcdepth_version_cmp(&v, &best) > 0) {
+				best = v;
+				snprintf(out->newer_line_version, sizeof(out->newer_line_version), "%s",
+				         candidates[i]);
+			}
+		}
+	}
+
+	de = srcdepth_resolve(candp, on_line, lines, releases, out->resolved_version,
 	                      sizeof(out->resolved_version), err, sizeof(err));
 	if (de != SRCDEPTH_OK) {
 		out->resolved_version[0] = '\0';
@@ -198,6 +235,12 @@ void srcresolve_one(const char *name, const char *kind,
 			snprintf(out->reason, sizeof(out->reason),
 			         "recipe %s already builds %s", recipe_versions[i],
 			         out->resolved_version);
+			if (out->newer_line_version[0] != '\0')
+				snprintf(out->reason, sizeof(out->reason),
+				         "recipe %s already builds %s, the newest on line %s; %s is out on a "
+				         "later line, and crossing is a change to the recipe",
+				         recipe_versions[i], out->resolved_version, out->line,
+				         out->newer_line_version);
 			/*
 			 * ADR-0323 answer 4: the recipe exists and built, and a
 			 * container rolled onto it failed at runtime. The row says
@@ -296,6 +339,16 @@ static void write_entry(struct json_writer *w, const struct srcresolve_entry *e)
 		jw_null(w);
 	else
 		jw_str(w, e->depth);
+	jw_key(w, "line");
+	if (e->line[0] == '\0')
+		jw_null(w);
+	else
+		jw_str(w, e->line);
+	jw_key(w, "newer_line_version");
+	if (e->newer_line_version[0] == '\0')
+		jw_null(w);
+	else
+		jw_str(w, e->newer_line_version);
 	/*
 	 * Both versions, always, so the direction between them is visible
 	 * without a caller having to infer it from the state.
@@ -320,7 +373,8 @@ static void write_entry(struct json_writer *w, const struct srcresolve_entry *e)
 	jw_obj_close(w);
 }
 
-void srcresolve_package(const char *name, const char *kind, struct srcresolve_entry *out)
+void srcresolve_package(const char *name, const char *kind, const char *line,
+                        struct srcresolve_entry *out)
 {
 	char(*versions)[PKG_VERSION_MAX] = NULL;
 	const char **vp = NULL;
@@ -341,7 +395,7 @@ void srcresolve_package(const char *name, const char *kind, struct srcresolve_en
 	}
 	vp = versions != NULL ? calloc((size_t)cap, sizeof(*vp)) : NULL;
 	if (vp == NULL) {
-		srcresolve_one(name, kind, NULL, 0, out);
+		srcresolve_one(name, kind, line, NULL, 0, out);
 		out->status = PIPELINE_FAILED;
 		snprintf(out->reason, sizeof(out->reason),
 		         "out of memory listing the recipe versions of %s", name);
@@ -350,7 +404,7 @@ void srcresolve_package(const char *name, const char *kind, struct srcresolve_en
 	}
 	for (i = 0; i < n; i++)
 		vp[i] = versions[i];
-	srcresolve_one(name, kind, vp, (size_t)n, out);
+	srcresolve_one(name, kind, line, vp, (size_t)n, out);
 	free(vp);
 	free(versions);
 }
@@ -369,11 +423,11 @@ void srcresolve_write_json(struct json_writer *w)
 	jw_key(w, "packages");
 	jw_arr_open(w);
 	for (i = 0; i < n; i++) {
-		char kind[32];
+		char kind[32], line[SRCRESOLVE_LINE_MAX];
 
-		if (pkg_recipe_upstream(names[i], kind, sizeof(kind)) != 0)
+		if (pkg_recipe_upstream(names[i], kind, sizeof(kind), line, sizeof(line)) != 0)
 			kind[0] = '\0';
-		srcresolve_package(names[i], kind, &e);
+		srcresolve_package(names[i], kind, line, &e);
 		counts[e.status]++;
 		write_entry(w, &e);
 	}

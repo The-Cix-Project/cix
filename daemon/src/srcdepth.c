@@ -78,10 +78,36 @@ enum srcdepth_error srcdepth_parse(const char *s, int *out_lines, int *out_relea
 	return SRCDEPTH_OK;
 }
 
+/*
+ * The patch level some projects append to a release: "p1" (OpenSSH),
+ * ".pl02" (xorriso), "-P1" (ISC). Moves past it and returns its number,
+ * or 0 with nothing read when there is none.
+ */
+static int read_level(const char **s)
+{
+	const char *p = *s;
+	int n;
+
+	if (strncmp(p, ".pl", 3) == 0)
+		p += 3;
+	else if (strncmp(p, "-P", 2) == 0)
+		p += 2;
+	else if (p[0] == 'p')
+		p++;
+	else
+		return 0;
+	n = read_uint(&p);
+	if (n < 0)
+		return 0;
+	*s = p;
+	return n;
+}
+
 struct srcdepth_version srcdepth_version_parse(const char *s)
 {
 	struct srcdepth_version v;
-	int n;
+	int *part[4];
+	int i, n;
 
 	memset(&v, 0, sizeof(v));
 	if (s == NULL)
@@ -95,24 +121,22 @@ struct srcdepth_version srcdepth_version_parse(const char *s)
 	if (*s == 'v' || *s == 'V')
 		s++;
 
-	n = read_uint(&s);
-	if (n < 0)
-		return v;
-	v.major = n;
-	if (*s == '.') {
-		s++;
+	part[0] = &v.major;
+	part[1] = &v.minor;
+	part[2] = &v.patch;
+	part[3] = &v.sub;
+	for (i = 0; i < 4; i++) {
+		if (i > 0) {
+			if (s[0] != '.' || s[1] < '0' || s[1] > '9')
+				break;
+			s++;
+		}
 		n = read_uint(&s);
 		if (n < 0)
 			return v;
-		v.minor = n;
-		if (*s == '.') {
-			s++;
-			n = read_uint(&s);
-			if (n < 0)
-				return v;
-			v.patch = n;
-		}
+		*part[i] = n;
 	}
+	v.level = read_level(&s);
 	/*
 	 * Anything left must be this platform's own recipe suffix ("-24")
 	 * or nothing. A version with some other tail ("7.2.3-rc1") is not a
@@ -138,6 +162,41 @@ int srcdepth_version_cmp(const struct srcdepth_version *a, const struct srcdepth
 		return (a->minor < b->minor) ? -1 : 1;
 	if (a->patch != b->patch)
 		return (a->patch < b->patch) ? -1 : 1;
+	if (a->sub != b->sub)
+		return (a->sub < b->sub) ? -1 : 1;
+	if (a->level != b->level)
+		return (a->level < b->level) ? -1 : 1;
+	return 0;
+}
+
+int srcdepth_on_line(const char *version, const char *line)
+{
+	size_t n;
+
+	if (version == NULL || line == NULL)
+		return 0;
+	if (strcmp(line, SRCDEPTH_ANY_LINE) == 0)
+		return 1;
+	if (version[0] == 'v' || version[0] == 'V')
+		version++;
+	n = strlen(line);
+	return n > 0 && strncmp(version, line, n) == 0 && !(version[n] >= '0' && version[n] <= '9');
+}
+
+int srcdepth_default_line(const char *version, char *out, size_t out_size)
+{
+	size_t n;
+
+	if (version == NULL || out == NULL || out_size == 0)
+		return -1;
+	out[0] = '\0';
+	if (version[0] == 'v' || version[0] == 'V')
+		version++;
+	n = strspn(version, "0123456789");
+	if (n == 0 || n >= out_size)
+		return -1;
+	memcpy(out, version, n);
+	out[n] = '\0';
 	return 0;
 }
 
