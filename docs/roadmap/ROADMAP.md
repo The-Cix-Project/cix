@@ -7650,3 +7650,16 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
 `test_rootfsdiff` had checked that the links were made, and nothing had opened one.
 
 **How the fix was verified.** On the box both containers that log there started again under 0.3.0-27, with the libxml2 that had been blamed, and their lines reach the log. `test_container_stdio` opens both names as root and as uid 1000, with and without a user namespace, and finds the lines in the container's log. With the pipe's mode put back it fails (`probe-exhaustion@1-19`). Compile probe `0.3.0-41` (1e227677) passed the full suite. That commit is on the branch `release-0.3.0-27`, which is 0.3.0-26 and this fix alone, so that the fix did not wait for the image removal (#832) beside it on master.
+
+## Part 422: images go in one step, and a container's account is its own (0.3.0-28 and -29, #832, #834, #835)
+
+**What shipped.** 0.3.0-28 removes an unused image with its packages in one request. 0.3.0-29 keeps the fields of a container's directory account at a restart, and never gives a container an account that is not its own, or one that can change who may do what ([ADR-0429](../adr/0429-a-containers-ldap-account-is-its-own-and-an-ordinary-one.md)).
+
+**What set it off.** On 2026-12-23 at 18:47 UTC a container was refused its second start. Its account had a secondary group, and the first start had turned that into group 0. The account had been made by hand, and the container had taken it over because the names matched, which is how #835 was found.
+
+**How it was verified.**
+- `test_ldap` restarts such a container twice and compares its account, and asks for a person's account and for a protected group, which are both refused with nothing written. It ran in no release before; it is in the release suite now.
+- Compile probes `0.3.0-44` (c2220983) and `0.3.0-48` (2aa9d918) passed the full suite.
+- Both releases switched the box in place, at 18:30 and 19:54 UTC, with every container kept. Five unused images were removed with the new request.
+- The three containers whose accounts the platform had made or taken over run on 0.3.0-29.
+- Not tried on the box: the refusals themselves.
