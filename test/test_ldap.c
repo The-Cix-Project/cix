@@ -1051,6 +1051,96 @@ int main(void)
 			cix_response_free(&r);
 		}
 
+		/* 24c. ADR-0429 (#835): a container never takes over an account
+		 * that is not its own, and is never given one that can change who
+		 * may do what. Both are refused before anything is written. */
+		memset(&r, 0, sizeof(r));
+		if (cix_client_request(&client, "POST", "/v1/ldap/users",
+		                       "{\"name\":\"person1\",\"uidnumber\":7902,\"primarygroup\":7001,"
+		                       "\"mail\":\"person1@example.org\"}",
+		                       &r) != 0 ||
+		    r.status != 201) {
+			fprintf(stderr, "FAIL: create user person1, status=%d\n", r.status);
+			ok = 0;
+		}
+		cix_response_free(&r);
+		memset(&r, 0, sizeof(r));
+		if (cix_client_request(&client, "POST", "/v1/containers",
+		                       "{\"name\":\"provother\",\"image\":\"ldaptest\","
+		                       "\"services\":[{\"name\":\"main\",\"on_exit\":\"fail-container\",\"cmd\":[\"/bin/daemon_child\",\"30\",\"0\"]}],"
+		                       "\"ldap_provision\":true,\"ldap_user\":\"person1\",\"ldap_group\":\"svcaccts\"}",
+		                       &r) != 0 ||
+		    r.status != 409 || r.body == NULL || strstr(r.body, "person1") == NULL) {
+			fprintf(stderr, "FAIL: ldap_provision over a person's account expected 409, got %d\n",
+			        r.status);
+			ok = 0;
+		}
+		cix_response_free(&r);
+		memset(&r, 0, sizeof(r));
+		if (cix_client_request(&client, "GET", "/v1/ldap/users/person1", NULL, &r) != 0 ||
+		    r.status != 200 || !str_eq(json_str_field(r.json, "mail"), "person1@example.org") ||
+		    json_str_field(r.json, "owner") != NULL ||
+		    json_object_get(r.json, "password_set") == NULL ||
+		    json_object_get(r.json, "password_set")->u.boolean) {
+			fprintf(stderr, "FAIL: person1 was changed by a refused create, status=%d\n",
+			        r.status);
+			ok = 0;
+		}
+		cix_response_free(&r);
+
+		memset(&r, 0, sizeof(r));
+		if (cix_client_request(&client, "POST", "/v1/ldap/groups",
+		                       "{\"name\":\"guardedgrp\",\"gidnumber\":7002}", &r) != 0 ||
+		    r.status != 201) {
+			fprintf(stderr, "FAIL: create group guardedgrp, status=%d\n", r.status);
+			ok = 0;
+		}
+		cix_response_free(&r);
+		memset(&r, 0, sizeof(r));
+		if (cix_client_request(&client, "PUT", "/v1/system/hostauth/config",
+		                       "{\"admin_groups\":[],\"idle_timeout_seconds\":900,"
+		                       "\"protected_groups\":[\"guardedgrp\"]}",
+		                       &r) != 0 ||
+		    r.status != 200) {
+			fprintf(stderr, "FAIL: PUT protected_groups, status=%d\n", r.status);
+			ok = 0;
+		}
+		cix_response_free(&r);
+		memset(&r, 0, sizeof(r));
+		if (cix_client_request(&client, "POST", "/v1/containers",
+		                       "{\"name\":\"provguard\",\"image\":\"ldaptest\","
+		                       "\"services\":[{\"name\":\"main\",\"on_exit\":\"fail-container\",\"cmd\":[\"/bin/daemon_child\",\"30\",\"0\"]}],"
+		                       "\"ldap_provision\":true,\"ldap_group\":\"guardedgrp\"}",
+		                       &r) != 0 ||
+		    r.status != 409 || r.body == NULL || strstr(r.body, "guardedgrp") == NULL) {
+			fprintf(stderr, "FAIL: ldap_provision into a protected group expected 409, got %d\n",
+			        r.status);
+			ok = 0;
+		}
+		cix_response_free(&r);
+		memset(&r, 0, sizeof(r));
+		if (cix_client_request(&client, "GET", "/v1/ldap/users/provguard", NULL, &r) != 0 ||
+		    r.status != 404) {
+			fprintf(stderr, "FAIL: a refused create made the account provguard, status=%d\n",
+			        r.status);
+			ok = 0;
+		}
+		cix_response_free(&r);
+		memset(&r, 0, sizeof(r));
+		if (cix_client_request(&client, "PUT", "/v1/system/hostauth/config",
+		                       "{\"admin_groups\":[],\"idle_timeout_seconds\":900,"
+		                       "\"protected_groups\":[]}",
+		                       &r) != 0 ||
+		    r.status != 200) {
+			fprintf(stderr, "FAIL: PUT protected_groups back to none, status=%d\n", r.status);
+			ok = 0;
+		}
+		cix_response_free(&r);
+		cix_client_request(&client, "DELETE", "/v1/ldap/groups/guardedgrp", NULL, &r);
+		cix_response_free(&r);
+		cix_client_request(&client, "DELETE", "/v1/ldap/users/person1", NULL, &r);
+		cix_response_free(&r);
+
 		/* 25. deleting the container removes the auto-provisioned
 		 * account too (ldap_user_forget_owner(), mirroring
 		 * dns_record_forget_owner()/pki_cert_forget_owner()) */

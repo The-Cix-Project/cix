@@ -17737,6 +17737,50 @@ static int bodies_equal_but_live(const struct json_value *a, const struct json_v
 	return 1;
 }
 
+/* ADR-0411's one test of a protected group or user, defined with that guard. */
+static int group_is_protected(const char *group);
+static int user_is_protected(const char *user);
+
+/*
+ * ADR-0429 (#835): what a container's ldap_provision may not have. The
+ * account's new password is staged into the container, so whoever can
+ * define a container holds it. So the account is one this container owns
+ * or a new one, never somebody else's, and never one that can change who
+ * may do what, by its group or by what it already holds. Without this,
+ * "ldap_user" naming an administrator gave that administrator a new
+ * password and handed it over. 0, or the status to refuse with.
+ */
+static int ldap_provision_refuses(const char *container, const char *user, const char *group,
+                                  char *err_msg, size_t err_msg_size)
+{
+	const struct ldap_user *u = ldap_user_find(user);
+
+	if (group_is_protected(group)) {
+		snprintf(err_msg, err_msg_size,
+		         "ldap_provision: group \"%s\" can change who may do what, so a container's "
+		         "account is never put in it (ADR-0429)",
+		         group);
+		return 409;
+	}
+	if (u == NULL)
+		return 0;
+	if (strcmp(u->owner_container, container) != 0) {
+		snprintf(err_msg, err_msg_size,
+		         "ldap_provision: the directory account \"%s\" already exists and is not this "
+		         "container's -- set ldap_user to a free name (ADR-0429)",
+		         user);
+		return 409;
+	}
+	if (user_is_protected(user)) {
+		snprintf(err_msg, err_msg_size,
+		         "ldap_provision: the account \"%s\" can change who may do what, so its "
+		         "password is never given to a container (ADR-0429)",
+		         user);
+		return 409;
+	}
+	return 0;
+}
+
 /*
  * The create, and its checks alone (#775). With check_only set it makes
  * every refusal it would make up to its first write (ADR-0346's
@@ -18432,6 +18476,16 @@ static int create_or_check_container(const char *body, size_t body_len,
 			json_free(root);
 			snprintf(err_msg, err_msg_size, "ldap_user is not a valid LDAP username");
 			return 400;
+		}
+		/* ADR-0429: the account is the container's own, and an ordinary one. */
+		{
+			int st = ldap_provision_refuses(name, ldap_user_buf[0] != '\0' ? ldap_user_buf : name,
+			                                ldap_group_buf, err_msg, err_msg_size);
+
+			if (st != 0) {
+				json_free(root);
+				return st;
+			}
 		}
 	}
 	/*

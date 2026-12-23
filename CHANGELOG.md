@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A container is never given somebody else's directory account (#835)
+
+- **`ldap_provision` could take over any existing account, an administrator's included.** Naming one as `ldap_user`, or just sharing its name, gave it a new password and staged that password into the container. An administrators' group was accepted as `ldap_group` too. So whoever could define a container could get an administrator's login, which an app password must never do (ADR-0411). **Update if anyone but your administrators can create containers.**
+- Both are now a 409 before anything is written (ADR-0429). A container whose account was made by hand first is refused at its next start: give it a free name in `ldap_user`.
+
 ### A provisioned container's directory account keeps its fields (#834)
 
 - **A container with `ldap_provision` whose account had a secondary group started once and was refused at the next restart** (`the account could not be created or updated (err=6)`). Each start gives the account a new secret and passes its other fields back unchanged, but the update cleared every field before copying it, from the same record. The group became 0, which names no group, and the names, mail, shell, home and ssh key became empty.

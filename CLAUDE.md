@@ -699,6 +699,7 @@ Stated by the owner on 2026-09-26, in these words: *"we should never ever have a
 
 - **A service that checks logins against the directory never holds the platform's shared LDAP client credential** (`{{LDAP:BIND_DN}}`/`{{LDAP:BIND_PASSWORD}}`, every container's nslcd account). It binds as the user logging in where it can (the forge does), and otherwise with its own provisioned account (`nas`). Never a shared search account.
 - **Never write a container's identity after it starts.** Certificates (#414) and LDAP accounts are staged with the files; a create that cannot be given one is refused.
+- **The account is the container's own, and an ordinary one** ([ADR-0429](docs/adr/0429-a-containers-ldap-account-is-its-own-and-an-ordinary-one.md), #835): a create is refused over an account it does not own, and over a group or user that can change who may do what. `ldap_provision_refuses()` is the one decision, for every caller and at every start, since the password ends up in the container.
 
 ## A staged TLS key may be readable by a group
 

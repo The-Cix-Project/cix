@@ -19283,6 +19283,9 @@ components:
             without its identity, as pki_issue does since #414. The
             account's owner field is set to this container's name, and
             it is removed when the container is deleted.
+            A 409, with nothing written, when the account exists and is
+            not this container's, or when the group or the account can
+            change who may do what (ADR-0429).
         ldap_user:
           title: LDAP username
           type: string

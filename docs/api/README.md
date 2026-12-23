@@ -2785,6 +2785,7 @@ POST /v1/containers
 - A `"search"` capability (`object = "*"`) is granted by default — glauth denies all LDAP operations by default otherwise, and a bind-only account with zero capabilities couldn't do anything useful.
 - The secret itself is generated fresh from `/dev/urandom` (`ldap_generate_secret()`, 16 raw bytes hex-encoded to 32 characters) on every single fire of this hook, including every `restart:"always"` respawn — **the plaintext secret is never persisted anywhere in Cix's own state**, only its bcrypt hash (`passbcrypt`, see above) survives in the durable user record. This means a respawned container always gets both a fresh secret and a fresh delivery, even though the underlying account (same name, same owner) already existed — tolerated the same way `pki_issue` tolerates re-delivery to a respawned container's fresh pid.
 - The account's `owner` field is set to the container's own name and it is automatically removed when the container is deleted (`ldap_user_forget_owner()`, called from the same container-delete cleanup path as `dns_record_forget_owner()`/`pki_cert_forget_owner()`).
+- **The account is the container's own, and an ordinary one** ([ADR-0429](../adr/0429-a-containers-ldap-account-is-its-own-and-an-ordinary-one.md)). An account that exists and is not this container's, and a group or account that can change who may do what, are a `409` before anything is written.
 
 ## PKI: a CA chain and issued leaf certificates
 
