@@ -19994,6 +19994,36 @@ static int delete_produce_completed(int chain_idx, struct pkg_entry *e, int wait
 static char g_output_strand_why[640];
 
 /*
+ * A build takes the newest version of a tool whose whole build is
+ * installed (ADR-0372, buildenv_add_tool()). So an output of an older
+ * version is no build's any more once a newer one is whole: 1 when the
+ * main package is installed at a version above `version`, with every
+ * output of its recipe, in an image other than except_image (NULL for
+ * any). Without this an image left behind by a roll could not be removed
+ * while another left-behind image held the same old version (#832).
+ *
+ * A recipe that names the tool at the old version exactly is not looked
+ * for; its build would say which version to install.
+ */
+static int newer_whole_build(const char *main_name, const char *version, const char *except_image)
+{
+	char missing[PKG_NAME_MAX];
+	int i;
+
+	for (i = 0; i < PKG_MAX_PACKAGES; i++) {
+		const struct pkg_entry *o = &g_packages[i];
+
+		if (!o->in_use || o->state != PKG_STATE_INSTALLED || strcmp(o->name, main_name) != 0 ||
+		    (except_image != NULL && strcmp(o->image, except_image) == 0) ||
+		    pkg_version_compare(o->version, version) <= 0)
+			continue;
+		if (buildenv_outputs_installed(main_name, o->version, missing, sizeof(missing)))
+			return 1;
+	}
+	return 0;
+}
+
+/*
  * Would uninstalling e leave an output stranded? 1 when e is an output
  * of a recipe (not its main package), no other image has e installed at
  * e's version, and the main package is installed somewhere usable at
@@ -20026,6 +20056,8 @@ static int uninstall_strands_output(const struct pkg_entry *e)
 		    strcmp(o->name, e->name) == 0 && strcmp(o->version, e->version) == 0)
 			return 0;
 	}
+	if (newer_whole_build(main_name, e->version, NULL))
+		return 0;
 	m = buildenv_newest_installed(main_name, e->version, NULL, &unusable);
 	if (m == NULL)
 		return 0;
@@ -20079,7 +20111,7 @@ int pkg_image_drop_refused(const char *image, char *err, size_t err_size)
 			if (strcmp(o->name, main_name) == 0)
 				main_in = o->image;
 		}
-		if (!elsewhere && main_in != NULL) {
+		if (!elsewhere && main_in != NULL && !newer_whole_build(main_name, e->version, norm)) {
 			snprintf(err, err_size,
 			         "%s@%s is installed only here, and %s, whose recipe it comes from, is "
 			         "installed at that version in image %s: builds declaring %s as a tool "

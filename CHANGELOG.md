@@ -6,6 +6,10 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### An outdated copy of a tool no longer keeps an image (#832)
+
+- **Removing an image, or a package, was refused over an output only it held, even at a version no build uses.** A build takes the newest version of a tool that is installed whole, so an older version's output is nobody's once a newer one is whole elsewhere. It goes now. The only install of the newest version is refused as before.
+
 ### The disk of an owner-only volume, and of its backups, is the owner's too (#838)
 
 - **An admin who is not the owner could reach an owner-only volume's data through its disk:** take the backup disk's role away, give it another, adopt the disk as a volume, and mount that. Unmounting, formatting or repartitioning such a disk, removing its role, and changing where volume backups go now take an owner's login session.

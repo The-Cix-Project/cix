@@ -9069,6 +9069,73 @@ skip_resume:
 					ok = 0;
 				}
 			}
+			/*
+			 * An outdated copy is not kept. dropsplit's output at 1.0 is
+			 * only in dropold, and its main package at 1.0 is in keepold,
+			 * so while 1.0 is the newest it is refused; once 2.0 is whole
+			 * in base, no build takes 1.0 and it goes.
+			 */
+			if (d_ok) {
+				static const char *const step2[][2] = {
+					{ "{\"name\":\"dropsplit\",\"image\":\"keepold\"}", "dropsplit@keepold" },
+					{ "{\"name\":\"dropsplit-tool\",\"image\":\"dropold\"}",
+					  "dropsplit-tool@dropold" },
+					{ "{\"name\":\"dropsplit\",\"upgrade\":true}", "dropsplit" },
+					{ "{\"name\":\"dropsplit-tool\",\"upgrade\":true}", "dropsplit-tool" },
+				};
+
+				d_ok = create_image(&client, "keepold") == 0 && create_image(&client, "dropold") == 0;
+				for (d = 0; d_ok && d < 4; d++) {
+					if (d == 2 &&
+					    (stage_fixture_tarball(scratch_dir, "dropsplit", "2.0", tarball_d,
+					                           sizeof(tarball_d), sha_d, sizeof(sha_d)) != 0 ||
+					     write_split_recipe(&client, "dropsplit", "2.0", tarball_d, sha_d, 2) != 0)) {
+						d_ok = 0;
+						break;
+					}
+					for (tries = 0; tries < 100; tries++) {
+						memset(&r, 0, sizeof(r));
+						if (cix_client_request(&client, "POST", "/v1/pkg/install", step2[d][0],
+						                       &r) != 0)
+							r.status = 0;
+						status = r.status;
+						cix_response_free(&r);
+						/* The output's install may have come with the main
+						 * package's, or wait behind it. */
+						if (status != 409)
+							break;
+						usleep(300000);
+					}
+					st_d[0] = '\0';
+					(void)poll_pkg_state(&client, step2[d][1], st_d, sizeof(st_d), 240);
+					if (!str_eq(st_d, "installed")) {
+						fprintf(stderr, "FAIL: #832 could not install %s (status=%d, state=%s)\n",
+						        step2[d][1], status, st_d);
+						d_ok = 0;
+					}
+				}
+				if (!d_ok)
+					ok = 0;
+				status = 0;
+				for (tries = 0; d_ok && tries < 100; tries++) {
+					memset(&r, 0, sizeof(r));
+					if (cix_client_request(&client, "DELETE", "/v1/images/dropold?packages=true",
+					                       NULL, &r) != 0)
+						break;
+					status = r.status;
+					snprintf(why_d, sizeof(why_d), "%s", r.body != NULL ? r.body : "");
+					cix_response_free(&r);
+					if (status != 409 || strstr(why_d, "package job") == NULL)
+						break;
+					usleep(300000);
+				}
+				if (d_ok && status != 204) {
+					fprintf(stderr, "FAIL: #832 an output of a version a whole newer one replaced "
+					                "must go with its image, got %d %s\n",
+					        status, why_d);
+					ok = 0;
+				}
+			}
 		}
 		/*
 		 * #668: an output's approval carried forward to the next
