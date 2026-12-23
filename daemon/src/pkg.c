@@ -78,6 +78,9 @@ extern char **environ;
  * happened. Chosen outside curl's own range of documented codes. */
 #define PKG_FETCH_EXIT_PRECONDITION 91
 
+/* How many lockfiles one recipe may name (ADR-0430). */
+#define PKG_MAX_LOCKS 8
+
 /*
  * Ceiling on one `cbs explain --json` document (ADR-0305).
  *
@@ -529,6 +532,12 @@ struct pkg_recipe {
 	 * lives on the stack of about 25 functions. */
 	int source_count;
 	char explain_path[PATH_MAX];
+	/* ADR-0430: the lockfiles it names, by the source each is in. What
+	 * they list is known only once that source is fetched, so it is never
+	 * here; fetch_locked_sources(). */
+	int lock_count;
+	int lock_source[PKG_MAX_LOCKS];
+	char lock_source_name[PKG_MAX_LOCKS][PKG_NAME_MAX];
 	/*
 	 * Fallback urls for the sources above (#507). Source i's url (pkg_recipe_source()) is its
 	 * FIRST url; a CPDL recipe may declare more, which are
@@ -3824,6 +3833,25 @@ static int parse_cbs_recipe(const char *path, const char *want, struct pkg_recip
 		}
 	}
 	out->source_count = count;
+
+	out->lock_count = cbs_explain_lock_count(ex);
+	if (out->lock_count > PKG_MAX_LOCKS) {
+		logstore_write("cixd", "error", "pkg: %s: %d lockfiles, but at most %d is supported",
+		               explain_path, out->lock_count, PKG_MAX_LOCKS);
+		cbs_explain_free(ex);
+		return -1;
+	}
+	for (i = 0; i < out->lock_count; i++) {
+		out->lock_source[i] = cbs_explain_lock_source(ex, i);
+		snprintf(out->lock_source_name[i], sizeof(out->lock_source_name[i]), "%s",
+		         cbs_explain_source_name(ex, out->lock_source[i]));
+		if (out->lock_source[i] < 0) {
+			logstore_write("cixd", "error", "pkg: %s: lockfile %d is in no source it declares",
+			               explain_path, i);
+			cbs_explain_free(ex);
+			return -1;
+		}
+	}
 
 	if (cbs_explain_requires(ex, "runtime", "package", out->depends, sizeof(out->depends)) != 0) {
 		logstore_write("cixd", "error", "pkg: %s: the runtime package list does not fit",
@@ -12460,6 +12488,312 @@ static int repo_artifact_fetch(const struct pkg_repository *repo, int chain_idx,
 	return 0;
 }
 
+/* What the fetch child has to say, for pkg_fetch_completed() to read back
+ * as the reported error's detail. Written to the error sidecar and not to
+ * stderr: this daemon never mirrors a child's stderr into the log store
+ * or into e->error. */
+static void fetch_note(const char *fetch_err_path, const char *msg)
+{
+	int fd = open(fetch_err_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+
+	if (fd < 0)
+		return;
+	(void)!write(fd, msg, strlen(msg));
+	close(fd);
+}
+
+/*
+ * Puts one source in place at `path`, from the source cache or from the
+ * first of `urls` that serves it, and records its hash beside it. Runs in
+ * the fetch child, for a source the recipe declares and for one its
+ * lockfile names (ADR-0430) alike. 0, or -1 with every url's own failure
+ * written to fetch_err_path, which pkg_fetch_completed() reads back.
+ */
+static int fetch_source_file(const char *const *urls, int url_count, const char *sha256,
+                             const char *path, const char *fetch_err_path)
+{
+	struct curlfetch_opts opts;
+	char curl_err[256];
+	char url_shown[PKG_URL_MAX];
+	char cached[PATH_MAX];
+	/*
+	 * Every url tried for this source, each with its own failure (#507).
+	 *
+	 * 512 is not a guess: pkg_fetch_completed() reads this sidecar back
+	 * into a `char detail[512]`, so a larger buffer here would write
+	 * bytes that are silently dropped on the way to the operator -- the
+	 * tail, which is where the last url's failure is. Matching the reader
+	 * means nothing is written that cannot be read. Beyond four or five
+	 * mirrors the tail does truncate; the full text is in the build log
+	 * either way.
+	 */
+	char fetch_err[512];
+	size_t err_len;
+	int attempt, fd;
+
+	/*
+	 * ADR-0382: a source whose sha256 is in the source cache is taken
+	 * from there, as a link, and the network is not touched. The parent
+	 * hashes it like any fetch, and removes an entry that no longer
+	 * verifies. The mtime is set, so eviction keeps what is used.
+	 */
+	if (source_cache_path(sha256, cached, sizeof(cached)) == 0 && access(cached, R_OK) == 0) {
+		unlink(path);
+		if (link(cached, path) == 0) {
+			(void)utimensat(AT_FDCWD, cached, NULL, 0);
+			source_hash_record(path);
+			return 0;
+		}
+	}
+	/*
+	 * The source's own url first, then every mirror declared for it, in
+	 * the order the recipe gave them (#507). CPDL calls these ordered
+	 * mirrors for one source identity sharing one checksum, and that
+	 * shared checksum is what makes trying another host safe:
+	 * pkg_fetch_completed() verifies whatever arrives against the recipe's
+	 * own sha256 regardless of which url produced it, so a mirror cannot
+	 * substitute different bytes without failing a gate that already
+	 * exists.
+	 *
+	 * Before this, only the first url was ever tried and the remaining
+	 * urls were parsed and dropped, so a declared mirror list did nothing
+	 * at all -- freetype@2.13.3-7 declared three and failed naming the
+	 * first.
+	 */
+	fetch_err[0] = '\0';
+	for (attempt = 0; attempt < url_count; attempt++) {
+		/*
+		 * resume only makes sense continuing *this* attempt's own
+		 * partial download (recovering from a transient mid-transfer
+		 * reset within curlfetch_perform()'s own retry loop). A stale
+		 * file left at this same fixed path -- by an earlier fetch
+		 * attempt, or by the url this loop just tried -- makes it request
+		 * a byte range starting past EOF, which the server correctly
+		 * answers with HTTP 416; confirmed the hard way (ADR-0056), every
+		 * retry hit the identical 416 since the file never changed. Every
+		 * attempt starts from a clean slate; ENOENT is expected and fine.
+		 */
+		unlink(path);
+
+		/*
+		 * retry_count/retry_all_errors/resume: large sources (e.g. the
+		 * kernel recipe's ~150MB tarball) hit real, reproducible
+		 * mid-transfer connection resets in this project's own dev
+		 * sandbox (ADR-0056) -- confirmed independent of HTTP version
+		 * (both default HTTP/2 and --http1.1 reset at different offsets).
+		 * A curated retry set alone is not enough: it covers timeouts and
+		 * HTTP 5xx/408/429, and does NOT cover a raw connection reset by
+		 * default -- confirmed the hard way when a curated-only run still
+		 * failed outright on the first reset. retry_all_errors widens
+		 * that to every failure. sha256 verification downstream in
+		 * pkg_fetch_completed() still catches any corrupt resume, so this
+		 * only ever helps, never masks a bad download.
+		 */
+		memset(&opts, 0, sizeof(opts));
+		opts.url = urls[attempt];
+		opts.path = path;
+		opts.connect_timeout = PKG_CURL_CONNECT_TIMEOUT_SECS;
+		opts.low_speed_limit = PKG_CURL_LOW_SPEED_LIMIT;
+		opts.low_speed_time = PKG_CURL_LOW_SPEED_TIME_SECS;
+		opts.retry_count = 8;
+		opts.retry_all_errors = 1;
+		opts.retry_delay = 3;
+		opts.resume = 1;
+		if (curlfetch_perform(&opts, NULL, curl_err, sizeof(curl_err)) == 0) {
+			/*
+			 * #646: written to disk here, in the child, so the build's
+			 * prep can clone it at metadata cost. A clone of a file whose
+			 * pages are still dirty writes them out first, and that ran
+			 * on the event loop: "build prep: copy the sources into the
+			 * cbs cache" held it 1002 ms on 192.168.15.95 during a build
+			 * (2026-11-02, ts 1793636177).
+			 */
+			fd = open(path, O_RDONLY);
+			if (fd >= 0) {
+				(void)fsync(fd);
+				close(fd);
+			}
+			source_hash_record(path); /* hashed here, off the loop */
+			return 0;
+		}
+		/* A url can carry the real repo token (gitea's token-in-URL
+		 * convention) after {{REPO_TOKEN}} substitution -- redact both the
+		 * error text and the url before either reaches a sidecar file, same
+		 * discipline as pkg_sync_start's own child (#405/#410). */
+		redact_repo_token(curl_err, sizeof(curl_err));
+		redact_url_userinfo(curl_err, sizeof(curl_err));
+		snprintf(url_shown, sizeof(url_shown), "%s", urls[attempt]);
+		redact_repo_token(url_shown, sizeof(url_shown));
+		redact_url_userinfo(url_shown, sizeof(url_shown));
+		/*
+		 * Every failed url is named, not just the last. A fallback list
+		 * whose failures collapse into one message is how a mirror that is
+		 * merely misspelled reads exactly like one that is down. Bounded by
+		 * the buffer: a truncated tail is acceptable, an unbounded sidecar
+		 * is not.
+		 */
+		err_len = strlen(fetch_err);
+		snprintf(fetch_err + err_len, sizeof(fetch_err) - err_len, "%s%s: %s",
+		         err_len > 0 ? "; " : "", url_shown, curl_err);
+	}
+	fetch_note(fetch_err_path, fetch_err);
+	return -1;
+}
+
+/* Where a fetch child leaves cbs's answer about a recipe's lockfiles, for
+ * the parent and the build prep to read the same list. In the slot's own
+ * files, so sources_clear_slot() removes it. */
+static void lock_answer_path(int chain_idx, const char *name, const char *version, char *out,
+                             size_t out_size)
+{
+	snprintf(out, out_size, "%s/c%d-%s-%s.lock.json", g_sources_dir, chain_idx, name, version);
+}
+
+/*
+ * What a fetch child left of cbs's answer about the recipe's lockfiles.
+ * NULL when the recipe names none, and when there is no answer: the child
+ * stops before asking when the archive a lockfile is in did not verify.
+ * Valid until the next call, like source_set_get()'s list, so a caller
+ * that gives up half way has nothing to free.
+ */
+static struct cbs_lock *lock_answer_read(int chain_idx, const char *name,
+                                         const struct pkg_recipe *recipe)
+{
+	char path[PATH_MAX], err[256];
+	char *json = NULL;
+	size_t len = 0;
+	static struct cbs_lock *lk;
+
+	cbs_lock_free(lk);
+	lk = NULL;
+	if (recipe->lock_count == 0)
+		return NULL;
+	lock_answer_path(chain_idx, name, recipe->version, path, sizeof(path));
+	if (persist_read_file(path, &json, &len) != 0 || json == NULL)
+		return NULL;
+	lk = cbs_lock_parse(json, len, err, sizeof(err));
+	free(json);
+	if (lk == NULL)
+		logstore_write("cixd", "error", "pkg %s@%s: %s", name, recipe->version, err);
+	return lk;
+}
+
+/*
+ * Source `i` of a job: what the recipe declares, then what its lockfiles
+ * name (ADR-0430), as one list. The url is for a log line, so it never
+ * carries a token. 0, or -1 (logged).
+ */
+static int job_source(const struct pkg_recipe *recipe, const struct cbs_lock *lk, int i, char *url,
+                      size_t url_size, char *sha, size_t sha_size)
+{
+	int e = i - recipe->source_count;
+
+	if (e < 0)
+		return pkg_recipe_source(recipe, i, 0, url, url_size, sha, sha_size);
+	if (e >= cbs_lock_entry_count(lk))
+		return -1;
+	if (url != NULL && url_size > 0)
+		snprintf(url, url_size, "%s", cbs_lock_entry_url(lk, e, 0));
+	if (sha != NULL && sha_size > 0)
+		snprintf(sha, sha_size, "%s", cbs_lock_entry_sha256(lk, e));
+	return 0;
+}
+
+/*
+ * ADR-0430: the sources the recipe's lockfiles name, fetched after the
+ * ones it declares. A lockfile is inside a declared source, so that
+ * source is verified here first: nothing reads a list out of bytes the
+ * recipe did not vouch for. cbs reads the list, never cixd. In the fetch
+ * child. 0, or -1 with the reason in fetch_err_path.
+ */
+static int fetch_locked_sources(const struct pkg_recipe *recipe, const char *recipe_path,
+                                int chain_idx, const char *fetch_err_path)
+{
+	char *argv[5 + 2 * PKG_MAX_LOCKS + 1];
+	static char spec[PKG_MAX_LOCKS][PATH_MAX + PKG_NAME_MAX + 2]; /* child only */
+	char path[PATH_MAX], have[128], want[PKG_SHA256_MAX], why[PKG_ERROR_MAX], answer[PATH_MAX];
+	char *json;
+	size_t json_len = 0;
+	struct cbs_lock *lk;
+	int argc = 0, i, k, n;
+
+	argv[argc++] = (char *)"cbs";
+	argv[argc++] = (char *)"lock";
+	argv[argc++] = (char *)recipe_path;
+	for (i = 0, n = 0; i < recipe->lock_count; i++) {
+		int src = recipe->lock_source[i];
+
+		/* Two lockfiles may be in one archive, which is named once. */
+		for (k = 0; k < i && recipe->lock_source[k] != src; k++)
+			;
+		if (k < i)
+			continue;
+		source_download_path(chain_idx, recipe->name, recipe->version, src, path, sizeof(path));
+		if (pkg_recipe_source(recipe, src, 0, NULL, 0, want, sizeof(want)) != 0 ||
+		    source_hash_read(path, have, sizeof(have)) != 0 || strcasecmp(have, want) != 0) {
+			/* The parent finds the same mismatch, and reports it with its
+			 * bytes and both hashes. Stopping here is enough. */
+			return 0;
+		}
+		snprintf(spec[n], sizeof(spec[n]), "%s=%s", recipe->lock_source_name[i], path);
+		argv[argc++] = (char *)"--source";
+		argv[argc++] = spec[n++];
+	}
+	argv[argc++] = (char *)"--json";
+	argv[argc] = NULL;
+
+	json = malloc(PKG_EXPLAIN_MAX);
+	if (json == NULL) {
+		fetch_note(fetch_err_path, "out of memory reading the project's lockfile");
+		return -1;
+	}
+	if (run_cbs(argv, "lock", json, PKG_EXPLAIN_MAX, &json_len, why, sizeof(why)) != 0) {
+		fetch_note(fetch_err_path, why);
+		free(json);
+		return -1;
+	}
+	lk = cbs_lock_parse(json, json_len, why, sizeof(why));
+	if (lk == NULL) {
+		fetch_note(fetch_err_path, why);
+		free(json);
+		return -1;
+	}
+	n = cbs_lock_entry_count(lk);
+	if (n > PKG_MAX_SOURCES - recipe->source_count) {
+		snprintf(why, sizeof(why),
+		         "the project's lockfile names %d sources, and with the %d the recipe declares "
+		         "that is over the %d a build may have",
+		         n, recipe->source_count, PKG_MAX_SOURCES);
+		fetch_note(fetch_err_path, why);
+		cbs_lock_free(lk);
+		free(json);
+		return -1;
+	}
+	lock_answer_path(chain_idx, recipe->name, recipe->version, answer, sizeof(answer));
+	if (persist_atomic_write(answer, json, json_len) != 0) {
+		fetch_note(fetch_err_path, "the project's list of sources could not be saved");
+		cbs_lock_free(lk);
+		free(json);
+		return -1;
+	}
+	free(json);
+	for (i = 0; i < n; i++) {
+		const char *urls[PKG_MAX_MIRRORS + 1];
+		int u = 0;
+
+		while (u < PKG_MAX_MIRRORS + 1 && (urls[u] = cbs_lock_entry_url(lk, i, u)) != NULL)
+			u++;
+		source_download_path(chain_idx, recipe->name, recipe->version, recipe->source_count + i,
+		                     path, sizeof(path));
+		if (fetch_source_file(urls, u, cbs_lock_entry_sha256(lk, i), path, fetch_err_path) != 0) {
+			cbs_lock_free(lk);
+			return -1;
+		}
+	}
+	cbs_lock_free(lk);
+	return 0;
+}
+
 /*
  * Starts the fetch for a single package already known to have a valid
  * recipe (resolve_chain() already checked). Shared by pkg_install_start()
@@ -12841,44 +13175,9 @@ static enum pkg_error start_fetch_for(const char *name, int chain_idx, pid_t *ou
 			char src_tarball_path[PATH_MAX];
 			char source_url_j[PKG_URL_MAX];
 			char source_sha_j[PKG_SHA256_MAX];
-			struct curlfetch_opts opts;
-			char curl_err[256];
-			char url_shown[PKG_URL_MAX];
-			/*
-			 * Every url tried for this source, each with its own
-			 * failure (#507).
-			 *
-			 * 512 is not a guess: pkg_fetch_completed() reads this
-			 * sidecar back into a `char detail[512]`, so a larger
-			 * buffer here would write bytes that are silently
-			 * dropped on the way to the operator -- the tail, which
-			 * is where the last url's failure is. Matching the
-			 * reader means nothing is written that cannot be read.
-			 * Beyond four or five mirrors the tail does truncate;
-			 * the full text is in the build log either way.
-			 */
-			char fetch_err[512];
-			size_t err_len;
-			int attempt;
-			int fetched;
-			/*
-			 * retry_count/retry_all_errors/resume: large sources
-			 * (e.g. kernel.recipe's ~150MB tarball) hit real,
-			 * reproducible mid-transfer connection resets in
-			 * this project's own dev sandbox (ADR-0056) --
-			 * confirmed independent of HTTP version (both
-			 * default HTTP/2 and --http1.1 reset at different
-			 * offsets). A curated retry set alone is not enough:
-			 * it covers timeouts and HTTP 5xx/408/429, and does
-			 * NOT cover a raw connection reset by default --
-			 * confirmed the hard way when a curated-only run
-			 * still failed outright on the first reset.
-			 * retry_all_errors widens that to every failure.
-			 * sha256 verification downstream in
-			 * pkg_fetch_completed() still catches any corrupt
-			 * resume, so this only ever helps, never masks a bad
-			 * download.
-			 */
+			const char *urls[PKG_MAX_MIRRORS + 1];
+			int k, url_count = 0;
+
 			source_download_path(chain_idx, recipe.name, recipe.version, j, src_tarball_path,
 			                     sizeof(src_tarball_path));
 			/* Read by the loop above already, so this does not fail
@@ -12886,152 +13185,17 @@ static enum pkg_error start_fetch_for(const char *name, int chain_idx, pid_t *ou
 			if (pkg_recipe_source(&recipe, j, 1, source_url_j, sizeof(source_url_j),
 			                      source_sha_j, sizeof(source_sha_j)) != 0)
 				_exit(PKG_FETCH_EXIT_PRECONDITION);
-
-			/*
-			 * source j's own url first, then every mirror declared for it,
-			 * in the order the recipe gave them (#507). CPDL calls
-			 * these ordered mirrors for one source identity sharing
-			 * one checksum, and that shared checksum is what makes
-			 * trying another host safe: pkg_fetch_completed()
-			 * verifies whatever arrives against the recipe's own
-			 * sha256 regardless of which url produced it, so a
-			 * mirror cannot substitute different bytes without
-			 * failing a gate that already exists.
-			 *
-			 * Before this, only the first url was ever tried and the
-			 * remaining urls were parsed and dropped, so a declared
-			 * mirror list did nothing at all -- freetype@2.13.3-7
-			 * declared three and failed naming the first.
-			 */
-			/*
-			 * ADR-0382: a source whose sha256 is in the source cache is
-			 * taken from there, as a link, and the network is not
-			 * touched. The parent hashes it like any fetch, and removes
-			 * an entry that no longer verifies. The mtime is set, so
-			 * eviction keeps what is used.
-			 */
-			{
-				char cached[PATH_MAX];
-
-				if (source_cache_path(source_sha_j, cached, sizeof(cached)) == 0 &&
-				    access(cached, R_OK) == 0) {
-					unlink(src_tarball_path);
-					if (link(cached, src_tarball_path) == 0) {
-						(void)utimensat(AT_FDCWD, cached, NULL, 0);
-						source_hash_record(src_tarball_path);
-						continue;
-					}
-				}
-			}
-			attempt = 0;
-			fetched = 0;
-			fetch_err[0] = '\0';
-			for (;;) {
-				const char *url;
-				int k;
-				int seen = 0;
-
-				if (attempt == 0) {
-					url = source_url_j;
-				} else {
-					url = NULL;
-					for (k = 0; k < recipe.mirror_count; k++) {
-						if (recipe.mirror_source[k] != j)
-							continue;
-						if (++seen == attempt) {
-							url = recipe.mirror_url[k];
-							break;
-						}
-					}
-					if (url == NULL)
-						break;
-				}
-				attempt++;
-
-				/*
-				 * resume only makes sense continuing *this*
-				 * attempt's own partial download (recovering from
-				 * a transient mid-transfer reset within
-				 * curlfetch_perform()'s own retry loop). A stale
-				 * file left at this same fixed path -- by an
-				 * earlier fetch attempt, or by the url this loop
-				 * just tried -- makes it request a byte range
-				 * starting past EOF, which the server correctly
-				 * answers with HTTP 416; confirmed the hard way
-				 * (ADR-0056), every retry hit the identical 416
-				 * since the file never changed. Every attempt
-				 * starts from a clean slate; ENOENT is expected
-				 * and fine.
-				 */
-				unlink(src_tarball_path);
-
-				memset(&opts, 0, sizeof(opts));
-				opts.url = url;
-				opts.path = src_tarball_path;
-				opts.connect_timeout = PKG_CURL_CONNECT_TIMEOUT_SECS;
-				opts.low_speed_limit = PKG_CURL_LOW_SPEED_LIMIT;
-				opts.low_speed_time = PKG_CURL_LOW_SPEED_TIME_SECS;
-				opts.retry_count = 8;
-				opts.retry_all_errors = 1;
-				opts.retry_delay = 3;
-				opts.resume = 1;
-				if (curlfetch_perform(&opts, NULL, curl_err, sizeof(curl_err)) == 0) {
-					fetched = 1;
-					break;
-				}
-				/* A url can carry the real repo token (gitea's
-				 * token-in-URL convention) after {{REPO_TOKEN}}
-				 * substitution -- redact both the error text and
-				 * the url before either reaches a sidecar file,
-				 * same discipline as pkg_sync_start's own child
-				 * (#405/#410). */
-				redact_repo_token(curl_err, sizeof(curl_err));
-				redact_url_userinfo(curl_err, sizeof(curl_err));
-				snprintf(url_shown, sizeof(url_shown), "%s", url);
-				redact_repo_token(url_shown, sizeof(url_shown));
-				redact_url_userinfo(url_shown, sizeof(url_shown));
-				/*
-				 * Every failed url is named, not just the last.
-				 * A fallback list whose failures collapse into one
-				 * message is how a mirror that is merely
-				 * misspelled reads exactly like one that is down.
-				 * Bounded by the buffer: a truncated tail is
-				 * acceptable, an unbounded sidecar is not.
-				 */
-				err_len = strlen(fetch_err);
-				snprintf(fetch_err + err_len, sizeof(fetch_err) - err_len,
-				         "%s%s: %s", err_len > 0 ? "; " : "", url_shown, curl_err);
-			}
-			if (!fetched) {
-				int fd;
-
-				fd = open(fetch_err_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-				if (fd >= 0) {
-					ssize_t written = write(fd, fetch_err, strlen(fetch_err));
-
-					(void)written;
-					close(fd);
-				}
+			urls[url_count++] = source_url_j;
+			for (k = 0; k < recipe.mirror_count; k++)
+				if (recipe.mirror_source[k] == j)
+					urls[url_count++] = recipe.mirror_url[k];
+			if (fetch_source_file(urls, url_count, source_sha_j, src_tarball_path,
+			                      fetch_err_path) != 0)
 				_exit(1);
-			}
-			/*
-			 * #646: written to disk here, in the child, so the build's
-			 * prep can clone it at metadata cost. A clone of a file
-			 * whose pages are still dirty writes them out first, and
-			 * that ran on the event loop: "build prep: copy the sources
-			 * into the cbs cache" held it 1002 ms on 192.168.15.95
-			 * during a build (2026-11-02, ts 1793636177).
-			 */
-			{
-				int sfd = open(src_tarball_path, O_RDONLY);
-
-				if (sfd >= 0) {
-					(void)fsync(sfd);
-					close(sfd);
-				}
-			}
-			source_hash_record(src_tarball_path); /* hashed here, off the loop */
 		}
+		if (recipe.lock_count > 0 &&
+		    fetch_locked_sources(&recipe, recipe_path, chain_idx, fetch_err_path) != 0)
+			_exit(1);
 		_exit(0);
 	}
 
@@ -14541,11 +14705,15 @@ static int pkg_prepare_build_and_start(int chain_idx, struct pkg_entry *e,
 			return 0;
 		}
 		stallwatch_step("build prep: copy the sources into the cbs cache");
-		for (i = 0; i < recipe.source_count; i++) {
+		/* ADR-0430: cbs takes a crate a lockfile names as it takes a
+		 * declared source, by its checksum. */
+		const struct cbs_lock *lk = lock_answer_read(chain_idx, e->name, &recipe);
+
+		for (i = 0; i < recipe.source_count + cbs_lock_entry_count(lk); i++) {
 			char src_path[PATH_MAX], cache_dst[PATH_MAX];
 			char source_sha[PKG_SHA256_MAX];
 
-			if (pkg_recipe_source(&recipe, i, 0, NULL, 0, source_sha, sizeof(source_sha)) != 0) {
+			if (job_source(&recipe, lk, i, NULL, 0, source_sha, sizeof(source_sha)) != 0) {
 				pkg_fail(e, job_upgrade, PIPELINE_BUILD,
 				         "could not prepare the build container (source %d of the recipe could "
 				         "not be read; the log names why)",
@@ -14831,7 +14999,12 @@ int pkg_fetch_completed(int chain_idx, int exit_status, struct container_spec *s
 		long long first_bad_bytes = 0;
 		char first_bad_hash[PKG_SHA256_MAX + 16], first_bad_declared[PKG_SHA256_MAX];
 
-		for (i = 0; i < recipe.source_count; i++) {
+		/* ADR-0430: what the recipe declares, then what its lockfiles name,
+		 * each checked the same way. */
+		const struct cbs_lock *lk = lock_answer_read(chain_idx, e->name, &recipe);
+		int total = recipe.source_count + cbs_lock_entry_count(lk);
+
+		for (i = 0; i < total; i++) {
 			char src_path[PATH_MAX];
 			char source_url[PKG_URL_MAX];
 			char source_sha[PKG_SHA256_MAX];
@@ -14840,7 +15013,7 @@ int pkg_fetch_completed(int chain_idx, int exit_status, struct container_spec *s
 
 			/* The url without the token: it is read here only for a log
 			 * line (#461). */
-			if (pkg_recipe_source(&recipe, i, 0, source_url, sizeof(source_url), source_sha,
+			if (job_source(&recipe, lk, i, source_url, sizeof(source_url), source_sha,
 			                      sizeof(source_sha)) != 0) {
 				pkg_fail(e, job_upgrade, PIPELINE_FETCH,
 				         "source %d of the recipe could not be read to verify it; the log "
@@ -14975,12 +15148,19 @@ int pkg_fetch_completed(int chain_idx, int exit_status, struct container_spec *s
 				logstore_write("cixd", "error",
 				               "pkg %s@%s: %d of %d sources failed their checksum; each is "
 				               "logged above with its computed hash",
-				               e->name, recipe.version, mismatches, recipe.source_count);
+				               e->name, recipe.version, mismatches, total);
 			pkg_fail(e, job_upgrade, PIPELINE_FETCH,
 			         "checksum mismatch (source %d): %lld bytes hash to %s, recipe declares "
 			         "%.12s...%s -- path and url: GET /v1/system/logs?source=cixd",
 			         first_bad, first_bad_bytes, first_bad_hash, first_bad_declared,
 			         mismatches > 1 ? " (and more: every mismatch is in the log)" : "");
+			chain_release(chain_idx);
+			return 0;
+		}
+		if (recipe.lock_count > 0 && lk == NULL) {
+			pkg_fail(e, job_upgrade, PIPELINE_FETCH,
+			         "the project's list of sources is missing or could not be read; the log "
+			         "names why");
 			chain_release(chain_idx);
 			return 0;
 		}

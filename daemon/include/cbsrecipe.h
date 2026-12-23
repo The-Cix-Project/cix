@@ -311,4 +311,42 @@ int cbs_explain_phase_count(const struct cbs_explain *ex);
  * reported against (ADR-0275). */
 const char *cbs_explain_phase_name(const struct cbs_explain *ex, int index);
 
+/*
+ * ---- lockfiles (ADR-0430, cix-build-system ADR-0041) ----
+ *
+ * A recipe may name a project's own lockfile, inside one of its sources,
+ * instead of repeating what the lockfile lists. explain reports that, so
+ * cixd knows before any fetch that a second list follows the first. The
+ * list itself is cbs's answer to `cbs lock`, given the verified archive:
+ * cbs is the one reader of a lockfile's format, and cixd only fetches
+ * what it is told to.
+ */
+
+/* How many lockfiles the recipe names; 0 for a document from before the
+ * field. */
+int cbs_explain_lock_count(const struct cbs_explain *ex);
+/* The source lock `index` is in, as an index into the sources, or -1 when
+ * the document names none there is. */
+int cbs_explain_lock_source(const struct cbs_explain *ex, int index);
+/* Source `index`'s own name, or "". */
+const char *cbs_explain_source_name(const struct cbs_explain *ex, int index);
+
+/* `cbs lock --json`'s answer. */
+struct cbs_lock;
+
+/*
+ * NULL with the reason in err, when the text is not that answer, or when
+ * any entry in it is not one cixd can fetch and check: no usable https
+ * url, or a checksum that is not a sha256. Every entry is checked here,
+ * so nothing is fetched on the strength of half a list.
+ */
+struct cbs_lock *cbs_lock_parse(const char *text, size_t len, char *err, size_t err_size);
+void cbs_lock_free(struct cbs_lock *lk);
+/* Every lock's entries, one after another. */
+int cbs_lock_entry_count(const struct cbs_lock *lk);
+const char *cbs_lock_entry_name(const struct cbs_lock *lk, int index);
+const char *cbs_lock_entry_sha256(const struct cbs_lock *lk, int index);
+/* Entry `index`'s urls, in the order they are tried. NULL past the last. */
+const char *cbs_lock_entry_url(const struct cbs_lock *lk, int index, int url_index);
+
 #endif /* CIX_CBSRECIPE_H */

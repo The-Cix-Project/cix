@@ -685,3 +685,176 @@ const char *cbs_explain_phase_name(const struct cbs_explain *ex, int index)
 		return NULL;
 	return json_as_string(json_object_get(v->u.array.items[index], "name"));
 }
+
+/* ---- lockfiles (ADR-0430) ---- */
+
+static const struct json_value *array_field(const struct json_value *obj, const char *key)
+{
+	const struct json_value *v = obj != NULL ? json_object_get(obj, key) : NULL;
+
+	return v != NULL && v->type == JSON_ARRAY ? v : NULL;
+}
+
+int cbs_explain_lock_count(const struct cbs_explain *ex)
+{
+	const struct json_value *v = ex != NULL ? array_field(ex->root, "locks") : NULL;
+
+	return v == NULL ? 0 : (int)v->u.array.count;
+}
+
+const char *cbs_explain_source_name(const struct cbs_explain *ex, int index)
+{
+	const struct json_value *v = sources_array(ex);
+
+	if (v == NULL || index < 0 || (size_t)index >= v->u.array.count)
+		return "";
+	return str_or_empty(json_object_get(v->u.array.items[index], "name"));
+}
+
+int cbs_explain_lock_source(const struct cbs_explain *ex, int index)
+{
+	const struct json_value *v = ex != NULL ? array_field(ex->root, "locks") : NULL;
+	const char *name;
+	int i, n = cbs_explain_source_count(ex);
+
+	if (v == NULL || index < 0 || (size_t)index >= v->u.array.count)
+		return -1;
+	name = str_or_empty(json_object_get(v->u.array.items[index], "source"));
+	for (i = 0; name[0] != '\0' && i < n; i++)
+		if (strcmp(cbs_explain_source_name(ex, i), name) == 0)
+			return i;
+	return -1;
+}
+
+struct cbs_lock {
+	struct json_value *root;
+	const struct json_value **entries; /* into root */
+	int count;
+};
+
+static int is_sha256(const char *s)
+{
+	return s != NULL && strlen(s) == 64 && strspn(s, "0123456789abcdef") == 64;
+}
+
+/* Why cixd cannot fetch and check this entry, or NULL when it can. */
+static const char *lock_entry_fault(const struct json_value *entry)
+{
+	const struct json_value *urls = array_field(entry, "urls");
+	const struct json_value *sum = json_object_get(entry, "checksum");
+	const char *kind;
+	size_t i;
+
+	if (str_or_empty(json_object_get(entry, "name"))[0] == '\0')
+		return "it has no name";
+	if (urls == NULL || urls->u.array.count == 0)
+		return "it has no url";
+	for (i = 0; i < urls->u.array.count; i++) {
+		const char *u = json_as_string(urls->u.array.items[i]);
+
+		if (u == NULL || strncmp(u, "https://", 8) != 0)
+			return "one of its urls is not https";
+	}
+	kind = sum != NULL ? str_or_empty(json_object_get(sum, "kind")) : "";
+	if (strcmp(kind, "sha256") != 0)
+		return "its checksum is not a sha256, the only kind this host checks";
+	if (!is_sha256(json_as_string(json_object_get(sum, "value"))))
+		return "its sha256 is not 64 lowercase hex digits";
+	return NULL;
+}
+
+struct cbs_lock *cbs_lock_parse(const char *text, size_t len, char *err, size_t err_size)
+{
+	struct json_value *root = text != NULL && len > 0 ? json_parse(text, len) : NULL;
+	const struct json_value *locks = array_field(root, "locks");
+	struct cbs_lock *lk;
+	size_t i, j, total = 0;
+
+	if (root == NULL ||
+	    strcmp(str_or_empty(json_object_get(root, "schema")), "cbs.lock/v1") != 0 ||
+	    locks == NULL) {
+		snprintf(err, err_size, "cbs lock did not answer with a cbs.lock/v1 document");
+		json_free(root);
+		return NULL;
+	}
+	for (i = 0; i < locks->u.array.count; i++) {
+		const struct json_value *entries = array_field(locks->u.array.items[i], "entries");
+
+		if (entries == NULL) {
+			snprintf(err, err_size, "cbs lock's answer has a lock with no entries list");
+			json_free(root);
+			return NULL;
+		}
+		total += entries->u.array.count;
+	}
+	lk = calloc(1, sizeof(*lk));
+	if (lk != NULL)
+		lk->entries = calloc(total > 0 ? total : 1, sizeof(*lk->entries));
+	if (lk == NULL || lk->entries == NULL) {
+		snprintf(err, err_size, "out of memory reading cbs lock's answer");
+		free(lk);
+		json_free(root);
+		return NULL;
+	}
+	lk->root = root;
+	for (i = 0; i < locks->u.array.count; i++) {
+		const struct json_value *entries = array_field(locks->u.array.items[i], "entries");
+
+		for (j = 0; j < entries->u.array.count; j++) {
+			const struct json_value *entry = entries->u.array.items[j];
+			const char *fault = lock_entry_fault(entry);
+
+			if (fault != NULL) {
+				snprintf(err, err_size, "the lockfile's entry \"%s\" cannot be fetched: %s",
+				         str_or_empty(json_object_get(entry, "name")), fault);
+				cbs_lock_free(lk);
+				return NULL;
+			}
+			lk->entries[lk->count++] = entry;
+		}
+	}
+	return lk;
+}
+
+void cbs_lock_free(struct cbs_lock *lk)
+{
+	if (lk == NULL)
+		return;
+	json_free(lk->root);
+	free(lk->entries);
+	free(lk);
+}
+
+int cbs_lock_entry_count(const struct cbs_lock *lk)
+{
+	return lk != NULL ? lk->count : 0;
+}
+
+static const struct json_value *lock_entry(const struct cbs_lock *lk, int index)
+{
+	return lk != NULL && index >= 0 && index < lk->count ? lk->entries[index] : NULL;
+}
+
+const char *cbs_lock_entry_name(const struct cbs_lock *lk, int index)
+{
+	const struct json_value *e = lock_entry(lk, index);
+
+	return e != NULL ? str_or_empty(json_object_get(e, "name")) : "";
+}
+
+const char *cbs_lock_entry_sha256(const struct cbs_lock *lk, int index)
+{
+	const struct json_value *e = lock_entry(lk, index);
+
+	return e != NULL ? str_or_empty(json_object_get(json_object_get(e, "checksum"), "value")) : "";
+}
+
+const char *cbs_lock_entry_url(const struct cbs_lock *lk, int index, int url_index)
+{
+	const struct json_value *e = lock_entry(lk, index);
+	const struct json_value *urls = array_field(e, "urls");
+
+	if (urls == NULL || url_index < 0 || (size_t)url_index >= urls->u.array.count)
+		return NULL;
+	return json_as_string(urls->u.array.items[url_index]);
+}

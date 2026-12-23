@@ -799,6 +799,97 @@ static void test_output_files(void)
 		     "before its /");
 }
 
+/* ADR-0430: which source a lockfile is in, and cbs's answer to `cbs lock`. */
+#define LOCK_SHA "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+static void lock_refused(const char *what, const char *text, const char *names)
+{
+	char err[256] = "";
+	struct cbs_lock *lk = cbs_lock_parse(text, strlen(text), err, sizeof(err));
+
+	if (lk != NULL || strstr(err, names) == NULL) {
+		fprintf(stderr, "  said: %s\n", err);
+		fail(what);
+	}
+	cbs_lock_free(lk);
+}
+
+#define LOCK_DOC(entry) \
+	"{\"schema\":\"cbs.lock/v1\",\"locks\":[{\"kind\":\"cargo\",\"source\":\"app\"," \
+	"\"file\":\"Cargo.lock\",\"into\":\"build/vendor\",\"entries\":[" entry "]}]}"
+#define LOCK_SUM "\"checksum\":{\"kind\":\"sha256\",\"value\":\"" LOCK_SHA "\"}"
+
+static void test_locks(void)
+{
+	static const char EX[] =
+	    "{\"name\":\"app\",\"version\":\"1.0\",\"release\":1,"
+	    "\"sources\":[{\"name\":\"first\",\"urls\":[\"https://e/x\"],\"sha256\":\"" LOCK_SHA "\"},"
+	    "{\"name\":\"app\",\"urls\":[\"https://e/y\"],\"sha256\":\"" LOCK_SHA "\"}],"
+	    "\"locks\":[{\"kind\":\"cargo\",\"source\":\"app\",\"file\":\"Cargo.lock\","
+	    "\"into\":\"build/vendor\"},{\"kind\":\"cargo\",\"source\":\"gone\",\"file\":\"x\","
+	    "\"into\":\"build/other\"}]}";
+	static const char OLD[] = "{\"name\":\"app\",\"version\":\"1.0\",\"release\":1}";
+	static const char TWO[] =
+	    "{\"schema\":\"cbs.lock/v1\",\"locks\":[{\"kind\":\"cargo\",\"source\":\"app\","
+	    "\"entries\":[{\"name\":\"a-1.0\",\"origin\":\"registry\","
+	    "\"urls\":[\"https://one/a\",\"https://two/a\"]," LOCK_SUM ",\"place\":\"a-1.0\"}]},"
+	    "{\"kind\":\"cargo\",\"source\":\"app\",\"entries\":[]},"
+	    "{\"kind\":\"cargo\",\"source\":\"app\",\"entries\":[{\"name\":\"b-2.0+c\","
+	    "\"urls\":[\"https://one/b\"]," LOCK_SUM "}]}]}";
+	char err[256] = "";
+	struct cbs_explain *ex = cbs_explain_parse(EX, sizeof(EX) - 1, err, sizeof(err));
+	struct cbs_lock *lk;
+
+	expect_int("ADR-0430: two locks", cbs_explain_lock_count(ex), 2);
+	expect_int("ADR-0430: the lock's source is found by name", cbs_explain_lock_source(ex, 0), 1);
+	expect_int("ADR-0430: a source there is none of", cbs_explain_lock_source(ex, 1), -1);
+	expect_int("ADR-0430: past the last lock", cbs_explain_lock_source(ex, 2), -1);
+	expect_str("ADR-0430: a source's name", cbs_explain_source_name(ex, 0), "first");
+	cbs_explain_free(ex);
+	ex = cbs_explain_parse(OLD, sizeof(OLD) - 1, err, sizeof(err));
+	expect_int("ADR-0430: a document without the field has none", cbs_explain_lock_count(ex), 0);
+	cbs_explain_free(ex);
+
+	lk = cbs_lock_parse(TWO, sizeof(TWO) - 1, err, sizeof(err));
+	expect_int("ADR-0430: every lock's entries are one list", cbs_lock_entry_count(lk), 2);
+	expect_str("ADR-0430: the first entry", cbs_lock_entry_name(lk, 0), "a-1.0");
+	expect_str("ADR-0430: its checksum", cbs_lock_entry_sha256(lk, 0), LOCK_SHA);
+	if (cbs_lock_entry_url(lk, 0, 1) == NULL || cbs_lock_entry_url(lk, 0, 2) != NULL)
+		fail("ADR-0430: an entry's urls, in order, and no more");
+	else
+		expect_str("ADR-0430: its second url", cbs_lock_entry_url(lk, 0, 1), "https://two/a");
+	expect_str("ADR-0430: the next lock's entry", cbs_lock_entry_name(lk, 1), "b-2.0+c");
+	expect_str("ADR-0430: past the end", cbs_lock_entry_name(lk, 2), "");
+	cbs_lock_free(lk);
+
+	lk = cbs_lock_parse(LOCK_DOC(""), strlen(LOCK_DOC("")), err, sizeof(err));
+	if (lk == NULL || cbs_lock_entry_count(lk) != 0)
+		fail("ADR-0430: a lockfile that names nothing is an answer");
+	cbs_lock_free(lk);
+
+	lock_refused("ADR-0430: another document", "{\"schema\":\"cbs.lock/v2\",\"locks\":[]}",
+	             "cbs.lock/v1");
+	lock_refused("ADR-0430: not JSON", "nonsense", "cbs.lock/v1");
+	lock_refused("ADR-0430: an entry with no url",
+	             LOCK_DOC("{\"name\":\"a-1\",\"urls\":[]," LOCK_SUM "}"), "a-1");
+	lock_refused("ADR-0430: a url that is not https",
+	             LOCK_DOC("{\"name\":\"a-1\",\"urls\":[\"http://e/a\"]," LOCK_SUM "}"), "https");
+	lock_refused("ADR-0430: a second url that is not https",
+	             LOCK_DOC("{\"name\":\"a-1\",\"urls\":[\"https://e/a\",\"file:///etc/passwd\"]," LOCK_SUM
+	                      "}"),
+	             "https");
+	lock_refused("ADR-0430: another kind of checksum",
+	             LOCK_DOC("{\"name\":\"a-1\",\"urls\":[\"https://e/a\"],"
+	                      "\"checksum\":{\"kind\":\"sha512\",\"value\":\"" LOCK_SHA "\"}}"),
+	             "sha256");
+	lock_refused("ADR-0430: no checksum",
+	             LOCK_DOC("{\"name\":\"a-1\",\"urls\":[\"https://e/a\"]}"), "sha256");
+	lock_refused("ADR-0430: a short checksum",
+	             LOCK_DOC("{\"name\":\"a-1\",\"urls\":[\"https://e/a\"],"
+	                      "\"checksum\":{\"kind\":\"sha256\",\"value\":\"abc\"}}"),
+	             "64");
+}
+
 int main(void)
 {
 	printf("=== CBS recipe identity (ADR-0305) ===\n");
@@ -813,6 +904,7 @@ int main(void)
 	test_truncation_is_refused();
 	test_null_safety();
 	test_declared_format();
+	test_locks();
 
 	if (g_failures != 0) {
 		printf("CBS RECIPE TEST: FAIL (%d failure(s))\n", g_failures);
