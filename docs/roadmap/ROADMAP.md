@@ -7673,3 +7673,14 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
 - Compile probe `0.3.0-50` (a04e669e) passed the full suite.
 - On the box, a backup of an 8 GB volume took 43 s. 124 health requests were answered meanwhile, the slowest in 44 ms. A second backup was refused, and the paused container came back.
 - Not tried on the box: a restore, and the scheduled run, which is next due at 19:22 UTC on 2026-12-24.
+
+## Part 424: more packages follow, and an owner-only volume's disk is covered (0.3.0-31, #828, #832, #838)
+
+**What shipped.** Changing a disk that holds an owner-only volume or its backups takes an owner's login session. An outdated copy of a tool no longer keeps an image from being removed. A clearsigned checksum list whose text ends in an empty line verifies.
+
+**How it was verified.**
+- Compile probe `0.3.0-56` (d601ea06) passed the full suite. It switched the box in place at 21:52 UTC on 2026-12-23 with every container kept.
+- `test_hostauth` tries each disk operation as another admin and as the owner, before and after the volume is backed up. `test_pkg` removes an image that holds an outdated output.
+- Node 24.24.0's real checksum list is a fixture. cixd had refused it, and OpenSSL's own command verified it (`probe-ed25519-check@1-2`), which is what showed the fault was cixd's. After the switch the box authenticated it and wrote the recipe.
+- OpenSSL 3.0.22, Python 3.13.18, dnsmasq 2.93 and chrony 4.9 were found, authenticated, built and rolled out the same day. The two DNS servers and two routers restarted one at a time, and no name lookup made meanwhile failed.
+- One roll went wrong and came back: a search engine crash-looped on a libxml2 built without a feature it needs, and was put back on its image by itself.
