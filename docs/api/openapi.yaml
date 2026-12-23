@@ -14868,8 +14868,8 @@ paths:
         The only way a key becomes trusted: an operator's call, never
         discovery, and never trust on first use. The fingerprint is the
         pin, checked out of band by the operator; the key is refused
-        unless its own v4 fingerprint is that one, and unless it is a key
-        the verifier can use (RSA). Installing the same fingerprint again
+        unless a key in the block, primary or subkey, has it, and that key is one
+        the verifier can use (RSA or Ed25519). Installing the same fingerprint again
         replaces the key.
       operationId: addPkgUpstreamKey
       x-cix-invalidates: [listBuildEnvironments, listPkgRebuilds, listPkgRecipes, getPkgRecipe, listPkgSources, getPkgSourceOwnership, getPkgRecipeCommit, getPkgSyncStatus, getPkgCacheConfig, getPkgDrift, getPkgCache, getPkgArtifactExport, listPkgRepositories, listPkgPolicies, listUpstreamKinds, getPkgTrustedOrigins, listPkgBadVersions, getSourceCatalogue, getSourcePolicy, listPkgUpstreamKeys, listBuildLogs, getPkgHostbuild, listPkg, getPkg]

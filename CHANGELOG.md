@@ -6,6 +6,13 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A release can be authenticated by its detached signature (#828, ADR-0428)
+
+- **`verify signature "openpgp-detached"`** works: discovery fetches the archive and its signature, and records the sha256 of the bytes that verified. Of 161 public sources measured, 96 publish such a signature and none could be used.
+- **Ed25519 keys verify**, beside RSA. SHA-1 signatures are refused by name.
+- **A pinned fingerprint names the key that signs**, primary or subkey, for the checksum lists too. The key store refuses a key block that does not hold it.
+- **An RSA signature whose number starts with a zero byte verifies.** About one in 256 does, and each was refused as if forged, so a good kernel release could have halted.
+
 ### A container that comes back takes its address with it at once (#827)
 
 - **cixd removes a container's network ports when it exits.** It used to leave them to the kernel, which waits until the network namespace is free, and a TCP connection with unsent data holds that for up to a couple of minutes. On the site box a rolled container's old port stayed 137 s, with the address its replacement had already taken and nothing listening, and clients on another network were refused.

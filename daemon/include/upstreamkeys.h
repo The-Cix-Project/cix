@@ -18,7 +18,7 @@
  * owner vouches once, in git, and every host follows), or by an
  * operator's call (POST /v1/pkg/{name}/upstream-keys). Never by
  * discovery, and only when the key's own fingerprint
- * (pgp_key_fingerprint()) is the pinned one. There is no trust on first
+ * (pgp_key_check()) is the pinned one. There is no trust on first
  * use: nothing here fetches a key.
  *
  * A recipe names the key it is authenticated by -- `verify checksums
@@ -29,7 +29,7 @@
  * Persisted: a key is the operator's decision and must outlive a restart.
  */
 
-#define UPSTREAMKEYS_MAX 64              /* across every package */
+#define UPSTREAMKEYS_MAX 256             /* across every package */
 #define UPSTREAMKEYS_KEY_MAX (64 * 1024) /* armored bytes */
 
 int upstreamkeys_init(const char *path);

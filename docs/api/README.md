@@ -1919,6 +1919,17 @@ Each row reports a `stage` and a `status` — ADR-0256's one vocabulary, the sam
 
 `pkg.discover` refreshes both kinds, then authenticates and authors releases of either kind (below). An own-forge template carries `{{REPO_TOKEN}}` in its url (cbs v0.1.104 treats `{{...}}` as opaque, cix-build-system#280); a recipe declaring no `source` is told to declare one.
 
+**Rung 1, a detached signature.** Most projects publish a `.sig` or `.asc` beside each archive (ADR-0428):
+
+  ```
+  verify signature "openpgp-detached" {
+      url "https://example.org/releases/example-{version}.tar.xz.sig"
+      key "<fingerprint of the key that signs>"
+  }
+  ```
+
+Discovery fetches both, verifies the archive, and records the sha256 of the bytes that verified. Where a file holds several people's signatures, one by the pinned key is enough. The key is RSA or Ed25519. The fingerprint is that of the key that made the signature, so where a project signs with a subkey it is the subkey's own. A signature over SHA-1 is refused.
+
 **Rung 2, a signed checksum list.** A project that signs a list of its release checksums, as kernel.org signs `sha256sums.asc` in each release directory, is authenticated from that list:
 
   ```

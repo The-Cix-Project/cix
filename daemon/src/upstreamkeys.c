@@ -145,7 +145,7 @@ static int put_key(const char *package, const char *pinned, const char *armored,
                    size_t armored_len, long long now, const char *source, char *err,
                    size_t err_size)
 {
-	char actual[PGP_FINGERPRINT_HEX_MAX], why[256];
+	char why[256];
 	char *copy;
 	int i;
 
@@ -159,13 +159,8 @@ static int put_key(const char *package, const char *pinned, const char *armored,
 		return -1;
 	}
 	why[0] = '\0';
-	if (pgp_key_fingerprint(armored, armored_len, actual, why, sizeof(why)) != PGP_VERIFY_OK) {
+	if (pgp_key_check(armored, armored_len, pinned, why, sizeof(why)) != PGP_VERIFY_OK) {
 		snprintf(err, err_size, "the key cannot be used to verify a release: %s", why);
-		return -1;
-	}
-	if (strcmp(actual, pinned) != 0) {
-		snprintf(err, err_size, "the key's fingerprint is %s, not the pinned %s -- nothing added",
-		         actual, pinned);
 		return -1;
 	}
 	copy = malloc(armored_len + 1);

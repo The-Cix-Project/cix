@@ -4627,6 +4627,130 @@ static void authenticate_by_origin(const char *name, const struct pkg_recipe *re
 }
 
 /*
+ * The key a signed method is checked under: the one the recipe pins,
+ * installed for THIS package (ADR-0318). Its armor, and the fingerprint
+ * normalised into fpr; or NULL with the row's note already written.
+ */
+static const char *pinned_upstream_key(const char *name, const struct pkg_recipe *recipe,
+                                       const char *version, char fpr[41], size_t *key_len)
+{
+	const char *key;
+	char why[768];
+
+	if (upstreamkeys_normalise(recipe->upstream_verify_key, fpr) != 0) {
+		snprintf(why, sizeof(why),
+		         "the recipe's verify key \"%s\" is not a 40-digit fingerprint",
+		         recipe->upstream_verify_key);
+		store_note(name, version, "authenticate", "blocked", why);
+		return NULL;
+	}
+	key = upstreamkeys_find(name, fpr, key_len);
+	if (key == NULL) {
+		snprintf(why, sizeof(why),
+		         "no upstream key %s is installed for %s -- an operator installs it with "
+		         "`cixctl pkg upstream-keys add %s --fingerprint=%s --file=KEY.asc` (ADR-0318)",
+		         fpr, name, name, fpr);
+		store_note(name, version, "authenticate", "blocked", why);
+	}
+	return key;
+}
+
+/* A signature is a few hundred bytes; a server answering with a page
+ * instead is refused before it is parsed. */
+#define DISCOVER_SIGNATURE_MAX (64 * 1024)
+
+/*
+ * Rung 1, a detached signature beside the archive (ADR-0428). Both are
+ * fetched, and the sha256 recorded is that of the very file that
+ * verified, so what the build later fetches must be those bytes.
+ */
+static void authenticate_by_signature(const char *name, const struct pkg_recipe *recipe,
+                                      const char *version, long now)
+{
+	char fpr[41], sig_raw[PKG_URL_MAX], sig_url[PKG_URL_MAX], src[PKG_URL_MAX], url[PKG_URL_MAX];
+	char tmp[PATH_MAX], sig_tmp[PATH_MAX], err[PKG_ERROR_MAX], why[768], stamp[32];
+	const char *key;
+	char *sig = NULL;
+	size_t key_len = 0, sig_len = 0;
+	enum pgp_verify_result vr;
+	struct srcrecord_candidate c;
+
+	if (strcmp(recipe->upstream_verify_format, "openpgp-detached") != 0) {
+		snprintf(why, sizeof(why),
+		         "the signature is declared as \"%s\"; this platform verifies "
+		         "\"openpgp-detached\" signatures",
+		         recipe->upstream_verify_format);
+		store_note(name, version, "authenticate", "blocked", why);
+		return;
+	}
+	key = pinned_upstream_key(name, recipe, version, fpr, &key_len);
+	if (key == NULL)
+		return;
+	if (srcupstream_expand(recipe->upstream_verify_url, version, sig_raw, sizeof(sig_raw)) != 0 ||
+	    url_with_token(name, sig_raw, sig_url, sizeof(sig_url)) != 0 ||
+	    srcupstream_expand(recipe->upstream_source, version, src, sizeof(src)) != 0 ||
+	    url_with_token(name, src, url, sizeof(url)) != 0) {
+		store_note(name, version, "authenticate", "failed",
+		           "the signature or release url could not be formed from its template");
+		return;
+	}
+	/* The signature first: it is small, and without it the archive is not
+	 * worth fetching. */
+	snprintf(sig_tmp, sizeof(sig_tmp), "%s/upstream/.signature-%s", g_pkg_dir, name);
+	if (discover_fetch(sig_url, sig_tmp, err, sizeof(err)) != 0 ||
+	    persist_read_file(sig_tmp, &sig, &sig_len) != 0 || sig == NULL) {
+		unlink(sig_tmp);
+		free(sig);
+		snprintf(why, sizeof(why), "the signature could not be fetched from %s: %s", sig_raw,
+		         err);
+		store_note(name, version, "authenticate", "failed", why);
+		return;
+	}
+	unlink(sig_tmp);
+	if (sig_len > DISCOVER_SIGNATURE_MAX) {
+		free(sig);
+		snprintf(why, sizeof(why), "what %s served is %zu bytes, which is no signature",
+		         sig_raw, sig_len);
+		store_note(name, version, "authenticate", "failed", why);
+		return;
+	}
+	snprintf(tmp, sizeof(tmp), "%s/upstream/.archive-%s", g_pkg_dir, name);
+	if (discover_fetch(url, tmp, err, sizeof(err)) != 0) {
+		free(sig);
+		snprintf(why, sizeof(why), "the release archive could not be fetched from %s: %s", src,
+		         err);
+		store_note(name, version, "authenticate", "failed", why);
+		return;
+	}
+	vr = pgp_detached_verify(tmp, sig, sig_len, key, key_len, fpr, err, sizeof(err));
+	free(sig);
+	if (vr != PGP_VERIFY_OK) {
+		unlink(tmp);
+		snprintf(why, sizeof(why), "%s did not verify under key %s with the signature %s: %s (%s)",
+		         src, fpr, sig_raw, pgp_verify_result_name(vr), err);
+		store_note(name, version, "authenticate", "failed", why);
+		return;
+	}
+	memset(&c, 0, sizeof(c));
+	if (pkg_run_capture_sha256(tmp, c.sha256, sizeof(c.sha256)) != 0) {
+		unlink(tmp);
+		store_note(name, version, "authenticate", "failed",
+		           "the verified archive could not be hashed");
+		return;
+	}
+	unlink(tmp);
+	utc_stamp(now, stamp, sizeof(stamp));
+	snprintf(c.version, sizeof(c.version), "%s", version);
+	snprintf(c.url, sizeof(c.url), "%s", src);
+	snprintf(c.verification, sizeof(c.verification),
+	         "detached signature: %s, verified under key %s at %s", sig_raw, fpr, stamp);
+	srcrecord_store_candidate(name, &c);
+	snprintf(why, sizeof(why), "sha256 %s, from an archive signed by %s; waiting for the author stage",
+	         c.sha256, fpr);
+	store_note(name, version, "authenticate", "ok", why);
+}
+
+/*
  * Rung 2, a signed checksum list (kernel.org's sha256sums.asc): the
  * list is fetched, verified against the key the recipe names -- which
  * must be installed for THIS package (ADR-0318) -- and the sha256 of
@@ -4653,22 +4777,9 @@ static void authenticate_by_checksums(const char *name, const struct pkg_recipe 
 		store_note(name, version, "authenticate", "blocked", why);
 		return;
 	}
-	if (upstreamkeys_normalise(recipe->upstream_verify_key, fpr) != 0) {
-		snprintf(why, sizeof(why),
-		         "the recipe's verify key \"%s\" is not a 40-digit fingerprint",
-		         recipe->upstream_verify_key);
-		store_note(name, version, "authenticate", "blocked", why);
+	key = pinned_upstream_key(name, recipe, version, fpr, &key_len);
+	if (key == NULL)
 		return;
-	}
-	key = upstreamkeys_find(name, fpr, &key_len);
-	if (key == NULL) {
-		snprintf(why, sizeof(why),
-		         "no upstream key %s is installed for %s -- an operator installs it with "
-		         "`cixctl pkg upstream-keys add %s --fingerprint=%s --file=KEY.asc` (ADR-0318)",
-		         fpr, name, name, fpr);
-		store_note(name, version, "authenticate", "blocked", why);
-		return;
-	}
 	if (srcupstream_expand(recipe->upstream_verify_url, version, raw, sizeof(raw)) != 0 ||
 	    url_with_token(name, raw, url, sizeof(url)) != 0 ||
 	    srcupstream_expand(recipe->upstream_source, version, src, sizeof(src)) != 0) {
@@ -4761,6 +4872,10 @@ static void authenticate_one(const char *name, const struct pkg_recipe *recipe, 
 		authenticate_by_checksums(name, recipe, e.resolved_version, now);
 		return;
 	}
+	if (strcmp(recipe->upstream_verify, "signature") == 0) {
+		authenticate_by_signature(name, recipe, e.resolved_version, now);
+		return;
+	}
 	if (recipe->upstream_verify[0] == '\0')
 		snprintf(why, sizeof(why),
 		         "the recipe's upstream block declares no verification, so no release of it "
@@ -4768,7 +4883,8 @@ static void authenticate_one(const char *name, const struct pkg_recipe *recipe, 
 	else
 		snprintf(why, sizeof(why),
 		         "the recipe verifies by \"%s\", which this platform does not implement yet "
-		         "-- origin trust (rung 4) and a signed checksum list (rung 2) are",
+		         "-- a detached signature (rung 1), a signed checksum list (rung 2) and "
+		         "origin trust (rung 4) are",
 		         recipe->upstream_verify);
 	store_note(name, e.resolved_version, "authenticate", "blocked", why);
 }

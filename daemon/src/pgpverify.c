@@ -1,5 +1,5 @@
 /*
- * OpenPGP clearsign verification. See pgpverify.h for why this exists
+ * OpenPGP signature verification, clearsigned and detached. See pgpverify.h for why this exists
  * and for the deliberate split between framing (here) and cryptography
  * (OpenSSL's).
  *
@@ -24,11 +24,19 @@
 
 #define PGP_TAG_SIGNATURE 2
 #define PGP_TAG_PUBKEY 6
+#define PGP_TAG_PUBSUBKEY 14
 #define PGP_PK_RSA 1
+#define PGP_PK_EDDSA 22
+#define PGP_HASH_SHA1 2
 #define PGP_HASH_SHA256 8
 #define PGP_HASH_SHA384 9
 #define PGP_HASH_SHA512 10
 #define PGP_FPR_LEN 20
+#define PGP_ED25519_LEN 32
+#define PGP_MAX_SIGNATURES 8
+
+static const char BEGIN_SIG[] = "-----BEGIN PGP SIGNATURE-----";
+static const char BEGIN_KEY[] = "-----BEGIN PGP PUBLIC KEY BLOCK-----";
 
 const char *pgp_verify_result_name(enum pgp_verify_result r)
 {
@@ -310,10 +318,12 @@ static int pkt_read(struct rd *r, unsigned *tag, const unsigned char **body, siz
 /* ---- public key -------------------------------------------------- */
 
 struct pgp_key {
-	const unsigned char *n;
+	unsigned algo;
+	const unsigned char *n; /* RSA */
 	size_t n_len;
 	const unsigned char *e;
 	size_t e_len;
+	const unsigned char *point; /* Ed25519: the 32-byte public point */
 	unsigned char fpr[PGP_FPR_LEN];
 };
 
@@ -344,61 +354,134 @@ static int key_fingerprint(const unsigned char *body, size_t len, unsigned char 
 	return ok ? 0 : -1;
 }
 
-/*
- * Finds the first RSA public-key packet. A transferable public key
- * begins with its primary key, and that is the one whose fingerprint
- * the caller pins -- subkeys are deliberately not searched, so a
- * keyring cannot smuggle in an unpinned signing subkey.
- */
-static enum pgp_verify_result key_parse(const unsigned char *buf, size_t len, struct pgp_key *k,
-                                         char *err, size_t errsz)
+static void fpr_hex(const unsigned char *fpr, char out[PGP_FINGERPRINT_HEX_MAX])
 {
-	struct rd r;
+	size_t i;
 
-	r.p = buf;
-	r.left = len;
-	for (;;) {
-		const unsigned char *body;
-		size_t body_len;
-		unsigned tag, ver, algo;
-		struct rd b;
+	for (i = 0; i < PGP_FPR_LEN; i++)
+		snprintf(out + i * 2, 3, "%02X", fpr[i]);
+}
 
-		if (pkt_read(&r, &tag, &body, &body_len) != 0) {
-			seterr(err, errsz, "no public-key packet in the armored key");
-			return PGP_VERIFY_MALFORMED;
-		}
-		if (tag != PGP_TAG_PUBKEY)
+static int fpr_matches(const unsigned char *fpr, const char *expect)
+{
+	char hex[PGP_FINGERPRINT_HEX_MAX];
+	char want[PGP_FINGERPRINT_HEX_MAX];
+	size_t i, j = 0;
+
+	fpr_hex(fpr, hex);
+	for (i = 0; expect[i] != '\0'; i++) {
+		char c = expect[i];
+
+		if (c == ' ' || c == ':')
 			continue;
+		if (j >= sizeof(want) - 1)
+			return 0;
+		if (c >= 'a' && c <= 'f')
+			c = (char)(c - 'a' + 'A');
+		want[j++] = c;
+	}
+	want[j] = '\0';
+	return j == PGP_FPR_LEN * 2 && strcmp(hex, want) == 0;
+}
 
-		b.p = body;
-		b.left = body_len;
-		if (rd_u8(&b, &ver) != 0) {
-			seterr(err, errsz, "truncated public-key packet");
-			return PGP_VERIFY_MALFORMED;
-		}
-		if (ver != 4) {
-			seterr(err, errsz, "public key is version %u, only version 4 is supported", ver);
-			return PGP_VERIFY_UNSUPPORTED;
-		}
-		if (rd_skip(&b, 4) != 0 || rd_u8(&b, &algo) != 0) {
-			seterr(err, errsz, "truncated public-key packet");
-			return PGP_VERIFY_MALFORMED;
-		}
-		if (algo != PGP_PK_RSA) {
-			seterr(err, errsz, "public key algorithm %u is not RSA, which is all this verifies",
-			       algo);
-			return PGP_VERIFY_UNSUPPORTED;
-		}
+/* The key material of one v4 public-key packet whose fingerprint is
+ * already in k->fpr. */
+static enum pgp_verify_result key_material(const unsigned char *body, size_t len,
+                                           struct pgp_key *k, char *err, size_t errsz)
+{
+	/* 1.3.6.1.4.1.11591.15.1, as an EdDSA key names its curve */
+	static const unsigned char ED25519_OID[] = { 0x2b, 0x06, 0x01, 0x04, 0x01,
+		                                     0xda, 0x47, 0x0f, 0x01 };
+	struct rd b;
+	unsigned oid_len;
+	const unsigned char *q;
+	size_t q_len;
+
+	b.p = body;
+	b.left = len;
+	if (rd_skip(&b, 5) != 0 || rd_u8(&b, &k->algo) != 0) {
+		seterr(err, errsz, "truncated public-key packet");
+		return PGP_VERIFY_MALFORMED;
+	}
+	if (k->algo == PGP_PK_RSA) {
 		if (rd_mpi(&b, &k->n, &k->n_len) != 0 || rd_mpi(&b, &k->e, &k->e_len) != 0) {
 			seterr(err, errsz, "truncated RSA key material");
 			return PGP_VERIFY_MALFORMED;
 		}
+		return PGP_VERIFY_OK;
+	}
+	if (k->algo == PGP_PK_EDDSA) {
+		if (rd_u8(&b, &oid_len) != 0 || b.left < oid_len) {
+			seterr(err, errsz, "truncated EdDSA key material");
+			return PGP_VERIFY_MALFORMED;
+		}
+		if (oid_len != sizeof(ED25519_OID) || memcmp(b.p, ED25519_OID, oid_len) != 0) {
+			seterr(err, errsz, "the EdDSA key is not on Ed25519, the only curve this verifies");
+			return PGP_VERIFY_UNSUPPORTED;
+		}
+		/* 0x40 says the point is in its native 32-byte form */
+		if (rd_skip(&b, oid_len) != 0 || rd_mpi(&b, &q, &q_len) != 0 ||
+		    q_len != PGP_ED25519_LEN + 1 || q[0] != 0x40) {
+			seterr(err, errsz, "malformed Ed25519 key material");
+			return PGP_VERIFY_MALFORMED;
+		}
+		k->point = q + 1;
+		return PGP_VERIFY_OK;
+	}
+	seterr(err, errsz, "public key algorithm %u is neither RSA nor Ed25519, which is all this "
+	       "verifies", k->algo);
+	return PGP_VERIFY_UNSUPPORTED;
+}
+
+/*
+ * Finds the key whose own fingerprint is the pinned one, primary or
+ * subkey (ADR-0428).
+ *
+ * A project often signs with a subkey, and the pin names that subkey
+ * itself. So nothing is accepted because it travels with a pinned
+ * primary key: a key block cannot smuggle in a signing subkey nobody
+ * pinned, and no binding signature, key flag or expiry has to be parsed
+ * and trusted here. A subkey the project rotates stops its package until
+ * a person pins the new one.
+ *
+ * Keys that are not v4 are passed over: they cannot have the pinned v4
+ * fingerprint.
+ */
+static enum pgp_verify_result key_find(const unsigned char *buf, size_t len, const char *expect,
+                                       struct pgp_key *k, char *err, size_t errsz)
+{
+	char first[PGP_FINGERPRINT_HEX_MAX] = "";
+	struct rd r;
+
+	r.p = buf;
+	r.left = len;
+	while (r.left > 0) {
+		const unsigned char *body;
+		size_t body_len;
+		unsigned tag;
+
+		if (pkt_read(&r, &tag, &body, &body_len) != 0)
+			break;
+		if ((tag != PGP_TAG_PUBKEY && tag != PGP_TAG_PUBSUBKEY) || body_len == 0 ||
+		    body[0] != 4)
+			continue;
+		memset(k, 0, sizeof(*k));
 		if (key_fingerprint(body, body_len, k->fpr) != 0) {
 			seterr(err, errsz, "could not compute the key fingerprint");
 			return PGP_VERIFY_INTERNAL;
 		}
-		return PGP_VERIFY_OK;
+		if (fpr_matches(k->fpr, expect))
+			return key_material(body, body_len, k, err, errsz);
+		if (first[0] == '\0')
+			fpr_hex(k->fpr, first);
 	}
+	if (first[0] == '\0') {
+		seterr(err, errsz, "no version 4 public key in the armored key");
+		return PGP_VERIFY_MALFORMED;
+	}
+	seterr(err, errsz, "the key block is %s's, and no key in it has the pinned fingerprint %s",
+	       first, expect);
+	return PGP_VERIFY_WRONG_KEY;
 }
 
 /* ---- cleartext canonicalisation (RFC 4880 section 7.1) ----------- */
@@ -535,8 +618,38 @@ static EVP_PKEY *rsa_pubkey(const struct pgp_key *k)
 	return pkey;
 }
 
+static EVP_PKEY *key_load(const struct pgp_key *k)
+{
+	if (k->algo == PGP_PK_EDDSA)
+		return EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519, NULL, k->point,
+		                                   PGP_ED25519_LEN);
+	return rsa_pubkey(k);
+}
+
+/* What a signature covers: bytes in memory, or a whole file. */
+struct signed_bytes {
+	const unsigned char *mem;
+	size_t len;
+	FILE *file;
+};
+
+static int hash_bytes(EVP_MD_CTX *ctx, const struct signed_bytes *s)
+{
+	unsigned char buf[65536];
+	size_t n;
+
+	if (s->file == NULL)
+		return EVP_DigestUpdate(ctx, s->mem, s->len) == 1 ? 0 : -1;
+	if (fseek(s->file, 0, SEEK_SET) != 0)
+		return -1;
+	while ((n = fread(buf, 1, sizeof(buf), s->file)) > 0)
+		if (EVP_DigestUpdate(ctx, buf, n) != 1)
+			return -1;
+	return ferror(s->file) ? -1 : 0;
+}
+
 /*
- * The hash a v4 signature commits to is the canonical text followed by
+ * The hash a v4 signature commits to is the signed bytes followed by
  * the signature's own metadata: version, type, algorithms, and the
  * whole hashed-subpacket area, then a six-byte trailer giving the
  * length of that metadata.
@@ -546,7 +659,7 @@ static EVP_PKEY *rsa_pubkey(const struct pgp_key *k)
  * claims (its type, or a hashed subpacket such as the issuer) while
  * the signature still verified over the same text.
  */
-static enum pgp_verify_result sig_hash(const EVP_MD *md, const unsigned char *text, size_t text_len,
+static enum pgp_verify_result sig_hash(const EVP_MD *md, const struct signed_bytes *s,
                                         const unsigned char *sigbody, size_t meta_len,
                                         unsigned char *out, unsigned int *out_len)
 {
@@ -563,7 +676,7 @@ static enum pgp_verify_result sig_hash(const EVP_MD *md, const unsigned char *te
 	trailer[4] = (unsigned char)((meta_len >> 8) & 0xff);
 	trailer[5] = (unsigned char)(meta_len & 0xff);
 
-	if (EVP_DigestInit_ex(ctx, md, NULL) == 1 && EVP_DigestUpdate(ctx, text, text_len) == 1 &&
+	if (EVP_DigestInit_ex(ctx, md, NULL) == 1 && hash_bytes(ctx, s) == 0 &&
 	    EVP_DigestUpdate(ctx, sigbody, meta_len) == 1 && EVP_DigestUpdate(ctx, trailer, 6) == 1 &&
 	    EVP_DigestFinal_ex(ctx, out, out_len) == 1)
 		rc = PGP_VERIFY_OK;
@@ -571,27 +684,230 @@ static enum pgp_verify_result sig_hash(const EVP_MD *md, const unsigned char *te
 	return rc;
 }
 
-static int fpr_matches(const unsigned char *fpr, const char *expect)
+/*
+ * An MPI drops its leading zero bytes, and both schemes want a value of
+ * a fixed width. Without this about one RSA signature in 256 is refused
+ * for being short, and a halted package with a good signature is hard to
+ * tell from a forged one. -1 when the value is wider than the field.
+ */
+static int left_pad(unsigned char *out, size_t width, const unsigned char *v, size_t len)
 {
-	char hex[PGP_FPR_LEN * 2 + 1];
-	size_t i, j = 0;
-	char want[PGP_FPR_LEN * 2 + 1];
+	if (len > width)
+		return -1;
+	memset(out, 0, width - len);
+	memcpy(out + width - len, v, len);
+	return 0;
+}
 
-	for (i = 0; i < PGP_FPR_LEN; i++)
-		snprintf(hex + i * 2, 3, "%02x", fpr[i]);
-	for (i = 0; expect[i] != '\0'; i++) {
-		char c = expect[i];
+static int rsa_check(EVP_PKEY *pkey, const EVP_MD *md, const unsigned char *sig, size_t sig_len,
+                     const unsigned char *digest, size_t digest_len)
+{
+	unsigned char padded[2048]; /* a 16384-bit modulus */
+	int size = EVP_PKEY_get_size(pkey);
+	EVP_PKEY_CTX *ctx;
+	int ok;
 
-		if (c == ' ' || c == ':')
-			continue;
-		if (j >= sizeof(want) - 1)
-			return 0;
-		if (c >= 'A' && c <= 'F')
-			c = (char)(c - 'A' + 'a');
-		want[j++] = c;
+	if (size <= 0 || (size_t)size > sizeof(padded) ||
+	    left_pad(padded, (size_t)size, sig, sig_len) != 0)
+		return 0;
+	ctx = EVP_PKEY_CTX_new(pkey, NULL);
+	ok = ctx != NULL && EVP_PKEY_verify_init(ctx) == 1 &&
+	     EVP_PKEY_CTX_set_rsa_padding(ctx, RSA_PKCS1_PADDING) == 1 &&
+	     EVP_PKEY_CTX_set_signature_md(ctx, md) == 1 &&
+	     EVP_PKEY_verify(ctx, padded, (size_t)size, digest, digest_len) == 1;
+	EVP_PKEY_CTX_free(ctx);
+	return ok;
+}
+
+/* OpenPGP's EdDSA signs the document's hash as Ed25519's message. */
+static int ed25519_check(EVP_PKEY *pkey, const unsigned char *rv, size_t r_len,
+                         const unsigned char *sv, size_t s_len, const unsigned char *digest,
+                         size_t digest_len)
+{
+	unsigned char sig[PGP_ED25519_LEN * 2];
+	EVP_MD_CTX *ctx;
+	int ok;
+
+	if (left_pad(sig, PGP_ED25519_LEN, rv, r_len) != 0 ||
+	    left_pad(sig + PGP_ED25519_LEN, PGP_ED25519_LEN, sv, s_len) != 0)
+		return 0;
+	ctx = EVP_MD_CTX_new();
+	ok = ctx != NULL && EVP_DigestVerifyInit(ctx, NULL, NULL, NULL, pkey) == 1 &&
+	     EVP_DigestVerify(ctx, sig, sizeof(sig), digest, digest_len) == 1;
+	EVP_MD_CTX_free(ctx);
+	return ok;
+}
+
+/* One signature packet, checked against one key over the signed bytes. */
+static enum pgp_verify_result sig_check(const unsigned char *body, size_t body_len,
+                                        const struct pgp_key *key, EVP_PKEY *pkey,
+                                        const struct signed_bytes *s, char *err, size_t errsz)
+{
+	unsigned ver, sigtype, pkalgo, hashalgo, hlen, ulen;
+	const unsigned char *m1, *m2 = NULL;
+	size_t m1_len, m2_len = 0;
+	unsigned char digest[EVP_MAX_MD_SIZE];
+	unsigned int digest_len = 0;
+	const EVP_MD *md;
+	struct rd b;
+	int ok;
+
+	b.p = body;
+	b.left = body_len;
+	if (rd_u8(&b, &ver) != 0 || rd_u8(&b, &sigtype) != 0 || rd_u8(&b, &pkalgo) != 0 ||
+	    rd_u8(&b, &hashalgo) != 0 || rd_u16(&b, &hlen) != 0) {
+		seterr(err, errsz, "truncated signature packet");
+		return PGP_VERIFY_MALFORMED;
 	}
-	want[j] = '\0';
-	return j == PGP_FPR_LEN * 2 && strcmp(hex, want) == 0;
+	if (ver != 4) {
+		seterr(err, errsz, "signature is version %u, only version 4 is supported", ver);
+		return PGP_VERIFY_UNSUPPORTED;
+	}
+	/* 0x01 signs text with its line endings normalised, which only the
+	 * clearsigned path does. */
+	if (sigtype != 0x00 && !(sigtype == 0x01 && s->file == NULL)) {
+		seterr(err, errsz, "signature type 0x%02x is not a document signature", sigtype);
+		return PGP_VERIFY_UNSUPPORTED;
+	}
+	md = md_for(hashalgo);
+	if (md == NULL) {
+		seterr(err, errsz, "hash algorithm %u%s is not supported", hashalgo,
+		       hashalgo == PGP_HASH_SHA1 ? " (SHA-1, which no longer proves anything)" : "");
+		return PGP_VERIFY_UNSUPPORTED;
+	}
+	if (pkalgo != key->algo) {
+		seterr(err, errsz, "the signature uses key algorithm %u and the pinned key is "
+		       "algorithm %u, so that key did not make it", pkalgo, key->algo);
+		return PGP_VERIFY_BAD_SIGNATURE;
+	}
+	if (rd_skip(&b, hlen) != 0 || rd_u16(&b, &ulen) != 0 || rd_skip(&b, ulen) != 0 ||
+	    rd_skip(&b, 2) != 0 || rd_mpi(&b, &m1, &m1_len) != 0 ||
+	    (pkalgo == PGP_PK_EDDSA && rd_mpi(&b, &m2, &m2_len) != 0)) {
+		seterr(err, errsz, "truncated signature packet");
+		return PGP_VERIFY_MALFORMED;
+	}
+	if (sig_hash(md, s, body, 6 + (size_t)hlen, digest, &digest_len) != PGP_VERIFY_OK) {
+		seterr(err, errsz, "could not hash the signed bytes");
+		return PGP_VERIFY_INTERNAL;
+	}
+	if (pkalgo == PGP_PK_EDDSA)
+		ok = ed25519_check(pkey, m1, m1_len, m2, m2_len, digest, digest_len);
+	else
+		ok = rsa_check(pkey, md, m1, m1_len, digest, digest_len);
+	if (!ok) {
+		seterr(err, errsz, "signature does not verify against the pinned key");
+		return PGP_VERIFY_BAD_SIGNATURE;
+	}
+	return PGP_VERIFY_OK;
+}
+
+/*
+ * The signatures in one block, against the pinned key. A release may be
+ * signed by several people, so any one that verifies is enough; when none
+ * does, the first one's reason is what is reported. Bounded, because each
+ * one hashes the whole archive.
+ */
+static enum pgp_verify_result sigs_verify(const unsigned char *sigs, size_t sigs_len,
+                                          const char *pubkey_armored, size_t pubkey_len,
+                                          const char *expect_fingerprint,
+                                          const struct signed_bytes *s, char *err, size_t errsz)
+{
+	unsigned char *keybuf = NULL;
+	size_t keylen = 0;
+	struct pgp_key key;
+	EVP_PKEY *pkey;
+	enum pgp_verify_result rc, first = PGP_VERIFY_OK;
+	struct rd r;
+	int seen = 0;
+
+	if (armor_decode(pubkey_armored, pubkey_len, BEGIN_KEY, &keybuf, &keylen) != 0) {
+		seterr(err, errsz, "could not decode the public key armor");
+		return PGP_VERIFY_MALFORMED;
+	}
+	rc = key_find(keybuf, keylen, expect_fingerprint, &key, err, errsz);
+	if (rc != PGP_VERIFY_OK) {
+		free(keybuf);
+		return rc;
+	}
+	pkey = key_load(&key);
+	if (pkey == NULL) {
+		free(keybuf);
+		seterr(err, errsz, "could not load the public key");
+		return PGP_VERIFY_INTERNAL;
+	}
+	r.p = sigs;
+	r.left = sigs_len;
+	while (r.left > 0 && seen < PGP_MAX_SIGNATURES) {
+		const unsigned char *body;
+		size_t body_len;
+		unsigned tag;
+
+		if (pkt_read(&r, &tag, &body, &body_len) != 0 || tag != PGP_TAG_SIGNATURE)
+			break;
+		seen++;
+		rc = sig_check(body, body_len, &key, pkey, s, first == PGP_VERIFY_OK ? err : NULL,
+		               first == PGP_VERIFY_OK ? errsz : 0);
+		if (rc == PGP_VERIFY_OK) {
+			first = PGP_VERIFY_OK;
+			break;
+		}
+		if (first == PGP_VERIFY_OK)
+			first = rc;
+	}
+	EVP_PKEY_free(pkey);
+	free(keybuf);
+	if (seen == 0) {
+		seterr(err, errsz, "there is no signature packet in the signature");
+		return PGP_VERIFY_MALFORMED;
+	}
+	if (first == PGP_VERIFY_OK)
+		seterr(err, errsz, "ok");
+	return first;
+}
+
+static int no_pin(const char *expect_fingerprint, char *err, size_t errsz)
+{
+	if (expect_fingerprint != NULL && expect_fingerprint[0] != '\0')
+		return 0;
+	seterr(err, errsz,
+	       "no fingerprint to verify against -- checking a signature without pinning the key "
+	       "that made it is not verification");
+	return 1;
+}
+
+enum pgp_verify_result pgp_detached_verify(const char *path, const char *sig, size_t sig_len,
+                                           const char *pubkey_armored, size_t pubkey_len,
+                                           const char *expect_fingerprint, char *err,
+                                           size_t err_size)
+{
+	unsigned char *decoded = NULL;
+	const unsigned char *sigs = (const unsigned char *)sig;
+	size_t sigs_len = sig_len;
+	struct signed_bytes s;
+	enum pgp_verify_result rc;
+
+	if (no_pin(expect_fingerprint, err, err_size))
+		return PGP_VERIFY_WRONG_KEY;
+	/* Every packet header has its top bit set, and armor is ASCII. */
+	if (sig_len == 0 || (sigs[0] & 0x80) == 0) {
+		if (armor_decode(sig, sig_len, BEGIN_SIG, &decoded, &sigs_len) != 0) {
+			seterr(err, err_size, "the signature is neither OpenPGP packets nor armor");
+			return PGP_VERIFY_MALFORMED;
+		}
+		sigs = decoded;
+	}
+	memset(&s, 0, sizeof(s));
+	s.file = fopen(path, "rbe");
+	if (s.file == NULL) {
+		free(decoded);
+		seterr(err, err_size, "could not open the signed file");
+		return PGP_VERIFY_INTERNAL;
+	}
+	rc = sigs_verify(sigs, sigs_len, pubkey_armored, pubkey_len, expect_fingerprint, &s, err,
+	                 err_size);
+	fclose(s.file);
+	free(decoded);
+	return rc;
 }
 
 enum pgp_verify_result pgp_clearsign_verify(const char *doc, size_t doc_len,
@@ -600,20 +916,10 @@ enum pgp_verify_result pgp_clearsign_verify(const char *doc, size_t doc_len,
                                              size_t *out_len, char *err, size_t err_size)
 {
 	static const char BEGIN_MSG[] = "-----BEGIN PGP SIGNED MESSAGE-----";
-	static const char BEGIN_SIG[] = "-----BEGIN PGP SIGNATURE-----";
 	const char *text_start, *text_end, *p;
-	unsigned char *keybuf = NULL, *sigbuf = NULL, *canon = NULL;
-	size_t keylen = 0, siglen = 0, canon_len = 0;
-	struct pgp_key key;
-	struct rd r, b;
-	const unsigned char *sigbody, *mpi;
-	size_t sigbody_len, mpi_len, meta_len;
-	unsigned tag, ver, sigtype, pkalgo, hashalgo, hlen, ulen;
-	unsigned char digest[EVP_MAX_MD_SIZE];
-	unsigned int digest_len = 0;
-	const EVP_MD *md;
-	EVP_PKEY *pkey = NULL;
-	EVP_PKEY_CTX *vctx = NULL;
+	unsigned char *sigbuf = NULL, *canon = NULL;
+	size_t siglen = 0, canon_len = 0;
+	struct signed_bytes s;
 	enum pgp_verify_result rc;
 	size_t i;
 
@@ -622,12 +928,8 @@ enum pgp_verify_result pgp_clearsign_verify(const char *doc, size_t doc_len,
 	if (out_len != NULL)
 		*out_len = 0;
 
-	if (expect_fingerprint == NULL || expect_fingerprint[0] == '\0') {
-		seterr(err, err_size,
-		       "no fingerprint to verify against -- checking a signature without pinning the key "
-		       "that made it is not verification");
+	if (no_pin(expect_fingerprint, err, err_size))
 		return PGP_VERIFY_WRONG_KEY;
-	}
 
 	/* The signed text: after the blank line that ends the armor
 	 * headers, up to the signature block. */
@@ -681,149 +983,50 @@ enum pgp_verify_result pgp_clearsign_verify(const char *doc, size_t doc_len,
 		seterr(err, err_size, "could not decode the signature armor");
 		return PGP_VERIFY_MALFORMED;
 	}
-	if (armor_decode(pubkey_armored, pubkey_len, "-----BEGIN PGP PUBLIC KEY BLOCK-----", &keybuf,
-	                 &keylen) != 0) {
-		free(sigbuf);
-		seterr(err, err_size, "could not decode the public key armor");
-		return PGP_VERIFY_MALFORMED;
-	}
-
-	rc = key_parse(keybuf, keylen, &key, err, err_size);
-	if (rc != PGP_VERIFY_OK)
-		goto out;
-
-	if (!fpr_matches(key.fpr, expect_fingerprint)) {
-		char got[PGP_FPR_LEN * 2 + 1];
-
-		for (i = 0; i < PGP_FPR_LEN; i++)
-			snprintf(got + i * 2, 3, "%02X", key.fpr[i]);
-		seterr(err, err_size, "key fingerprint %s is not the pinned %s", got, expect_fingerprint);
-		rc = PGP_VERIFY_WRONG_KEY;
-		goto out;
-	}
-
-	r.p = sigbuf;
-	r.left = siglen;
-	if (pkt_read(&r, &tag, &sigbody, &sigbody_len) != 0 || tag != PGP_TAG_SIGNATURE) {
-		seterr(err, err_size, "signature armor does not contain a signature packet");
-		rc = PGP_VERIFY_MALFORMED;
-		goto out;
-	}
-
-	b.p = sigbody;
-	b.left = sigbody_len;
-	if (rd_u8(&b, &ver) != 0 || rd_u8(&b, &sigtype) != 0 || rd_u8(&b, &pkalgo) != 0 ||
-	    rd_u8(&b, &hashalgo) != 0 || rd_u16(&b, &hlen) != 0) {
-		seterr(err, err_size, "truncated signature packet");
-		rc = PGP_VERIFY_MALFORMED;
-		goto out;
-	}
-	if (ver != 4) {
-		seterr(err, err_size, "signature is version %u, only version 4 is supported", ver);
-		rc = PGP_VERIFY_UNSUPPORTED;
-		goto out;
-	}
-	if (sigtype != 0x01 && sigtype != 0x00) {
-		seterr(err, err_size, "signature type 0x%02x is not a document signature", sigtype);
-		rc = PGP_VERIFY_UNSUPPORTED;
-		goto out;
-	}
-	if (pkalgo != PGP_PK_RSA) {
-		seterr(err, err_size, "signature algorithm %u is not RSA, which is all this verifies",
-		       pkalgo);
-		rc = PGP_VERIFY_UNSUPPORTED;
-		goto out;
-	}
-	md = md_for(hashalgo);
-	if (md == NULL) {
-		seterr(err, err_size, "hash algorithm %u is not supported", hashalgo);
-		rc = PGP_VERIFY_UNSUPPORTED;
-		goto out;
-	}
-	if (rd_skip(&b, hlen) != 0 || rd_u16(&b, &ulen) != 0 || rd_skip(&b, ulen) != 0 ||
-	    rd_skip(&b, 2) != 0 || rd_mpi(&b, &mpi, &mpi_len) != 0) {
-		seterr(err, err_size, "truncated signature packet");
-		rc = PGP_VERIFY_MALFORMED;
-		goto out;
-	}
-	meta_len = 6 + (size_t)hlen;
-
 	if (canonicalise(text_start, (size_t)(text_end - text_start), &canon, &canon_len) != 0) {
+		free(sigbuf);
 		seterr(err, err_size, "out of memory canonicalising the signed text");
-		rc = PGP_VERIFY_INTERNAL;
-		goto out;
+		return PGP_VERIFY_INTERNAL;
 	}
-	rc = sig_hash(md, canon, canon_len, sigbody, meta_len, digest, &digest_len);
-	if (rc != PGP_VERIFY_OK) {
-		seterr(err, err_size, "could not hash the signed text");
-		goto out;
-	}
-
-	pkey = rsa_pubkey(&key);
-	if (pkey == NULL) {
-		seterr(err, err_size, "could not load the RSA public key");
-		rc = PGP_VERIFY_INTERNAL;
-		goto out;
-	}
-	vctx = EVP_PKEY_CTX_new(pkey, NULL);
-	if (vctx == NULL || EVP_PKEY_verify_init(vctx) != 1 ||
-	    EVP_PKEY_CTX_set_rsa_padding(vctx, RSA_PKCS1_PADDING) != 1 ||
-	    EVP_PKEY_CTX_set_signature_md(vctx, md) != 1) {
-		seterr(err, err_size, "could not set up RSA verification");
-		rc = PGP_VERIFY_INTERNAL;
-		goto out;
-	}
-	if (EVP_PKEY_verify(vctx, mpi, mpi_len, digest, digest_len) != 1) {
-		seterr(err, err_size, "signature does not verify against the pinned key");
-		rc = PGP_VERIFY_BAD_SIGNATURE;
-		goto out;
-	}
-
-	if (out_text != NULL) {
+	memset(&s, 0, sizeof(s));
+	s.mem = canon;
+	s.len = canon_len;
+	rc = sigs_verify(sigbuf, siglen, pubkey_armored, pubkey_len, expect_fingerprint, &s, err,
+	                 err_size);
+	if (rc == PGP_VERIFY_OK && out_text != NULL) {
 		char *t = malloc(canon_len + 1);
 
 		if (t == NULL) {
 			seterr(err, err_size, "out of memory returning the verified text");
 			rc = PGP_VERIFY_INTERNAL;
-			goto out;
+		} else {
+			memcpy(t, canon, canon_len);
+			t[canon_len] = '\0';
+			*out_text = t;
+			if (out_len != NULL)
+				*out_len = canon_len;
 		}
-		memcpy(t, canon, canon_len);
-		t[canon_len] = '\0';
-		*out_text = t;
-		if (out_len != NULL)
-			*out_len = canon_len;
 	}
-	seterr(err, err_size, "ok");
-	rc = PGP_VERIFY_OK;
-
-out:
-	EVP_PKEY_CTX_free(vctx);
-	EVP_PKEY_free(pkey);
 	free(canon);
-	free(keybuf);
 	free(sigbuf);
 	return rc;
 }
 
-enum pgp_verify_result pgp_key_fingerprint(const char *pubkey_armored, size_t pubkey_len,
-                                           char out[PGP_FINGERPRINT_HEX_MAX], char *err,
-                                           size_t err_size)
+enum pgp_verify_result pgp_key_check(const char *pubkey_armored, size_t pubkey_len,
+                                     const char *expect_fingerprint, char *err, size_t err_size)
 {
 	unsigned char *keybuf = NULL;
-	size_t keylen = 0, i;
+	size_t keylen = 0;
 	struct pgp_key key;
 	enum pgp_verify_result rc;
 
-	out[0] = '\0';
-	if (armor_decode(pubkey_armored, pubkey_len, "-----BEGIN PGP PUBLIC KEY BLOCK-----", &keybuf,
-	                 &keylen) != 0) {
+	if (no_pin(expect_fingerprint, err, err_size))
+		return PGP_VERIFY_WRONG_KEY;
+	if (armor_decode(pubkey_armored, pubkey_len, BEGIN_KEY, &keybuf, &keylen) != 0) {
 		seterr(err, err_size, "could not decode the public key armor");
 		return PGP_VERIFY_MALFORMED;
 	}
-	rc = key_parse(keybuf, keylen, &key, err, err_size);
-	if (rc == PGP_VERIFY_OK)
-		for (i = 0; i < PGP_FPR_LEN; i++)
-			snprintf(out + i * 2, 3, "%02X", key.fpr[i]);
+	rc = key_find(keybuf, keylen, expect_fingerprint, &key, err, err_size);
 	free(keybuf);
 	return rc;
 }

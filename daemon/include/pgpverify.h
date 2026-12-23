@@ -4,8 +4,9 @@
 #include <stddef.h>
 
 /*
- * OpenPGP clearsigned-document verification, for upstream checksum
- * files that carry their own signature.
+ * OpenPGP signature verification: clearsigned documents, for upstream
+ * checksum files that carry their own signature, and detached signatures
+ * beside a release archive.
  *
  * WHY THIS EXISTS (ADR-0193's open question, and issue #65's real one).
  *
@@ -44,7 +45,8 @@
  * over the network would rebuild trust-on-first-use one layer up,
  * which is the exact thing this file exists to avoid.
  *
- * Supported: v4 signatures, RSA (algorithm 1), SHA-256/384/512.
+ * Supported: v4 signatures by RSA (algorithm 1) or Ed25519 (algorithm 22),
+ * over SHA-256, 384 or 512. SHA-1 is refused whatever the key (ADR-0428).
  * Anything else is refused by name rather than approximated.
  */
 
@@ -65,7 +67,8 @@ const char *pgp_verify_result_name(enum pgp_verify_result r);
  * doc/doc_len          the whole "-----BEGIN PGP SIGNED MESSAGE-----"
  *                      text, exactly as fetched.
  * pubkey_armored       an ASCII-armored public key block.
- * expect_fingerprint   hex, case-insensitive, no spaces (40 chars for a
+ * expect_fingerprint   the signing key's own, a subkey's included: hex,
+ *                      case-insensitive (40 digits for a
  *                      v4 key). Required -- passing NULL is refused,
  *                      because "verify against whatever key you were
  *                      handed" is not verification.
@@ -84,20 +87,31 @@ enum pgp_verify_result pgp_clearsign_verify(const char *doc, size_t doc_len,
                                              const char *expect_fingerprint, char **out_text,
                                              size_t *out_len, char *err, size_t err_size);
 
+/*
+ * Verifies a detached signature over the whole file at `path`: `sig` is
+ * the .sig or .asc beside a release archive, binary or armored, and may
+ * hold several people's signatures, of which one by the pinned key is
+ * enough. The archive's bytes are what was signed, so the caller hashes
+ * that same file afterwards rather than fetching it again.
+ */
+enum pgp_verify_result pgp_detached_verify(const char *path, const char *sig, size_t sig_len,
+                                           const char *pubkey_armored, size_t pubkey_len,
+                                           const char *expect_fingerprint, char *err,
+                                           size_t err_size);
+
 /* 40 hex digits and the NUL, for a v4 key. */
 #define PGP_FINGERPRINT_HEX_MAX 41
 
 /*
- * The v4 fingerprint of an armored public key's primary key, uppercase
- * hex. ADR-0318's upstream key store refuses a key unless this equals
- * the fingerprint the operator pinned, so a mistyped pin or the wrong
- * key fails when it is added, not at the first release it should
- * authenticate. Accepts exactly the keys pgp_clearsign_verify() can
- * verify with (v4 RSA); anything else is refused by name.
+ * Whether an armored key block holds a key this platform can verify with
+ * whose own fingerprint is the pinned one -- the primary key or a
+ * subkey, since the pin names the key that signs (ADR-0428). The
+ * upstream key store refuses a key otherwise, so a mistyped pin or the
+ * wrong key fails when it is added, not at the first release it should
+ * authenticate.
  */
-enum pgp_verify_result pgp_key_fingerprint(const char *pubkey_armored, size_t pubkey_len,
-                                           char out[PGP_FINGERPRINT_HEX_MAX], char *err,
-                                           size_t err_size);
+enum pgp_verify_result pgp_key_check(const char *pubkey_armored, size_t pubkey_len,
+                                     const char *expect_fingerprint, char *err, size_t err_size);
 
 /*
  * Pulls "<sha256>  <name>" out of an already-VERIFIED checksum listing.
