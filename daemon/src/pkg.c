@@ -20051,6 +20051,9 @@ int pkg_image_drop_refused(const char *image, char *err, size_t err_size)
 	const char *norm = normalize_image(image);
 	int i, j;
 
+	/* A slot can keep a name after its job ended (#246), so reap before
+	 * asking, as every request that asks this does. */
+	chain_reap_stale();
 	if (pkg_any_job_in_flight()) {
 		snprintf(err, err_size, "a package job is running, and its build may be reading this "
 		         "image -- try again when it has finished");
