@@ -7609,4 +7609,4 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
 - The kernel's `arp_notify` was tried first and did not reach a silent neighbour (`@1-10`). The container's own announcement does, and the test fails with it switched off (`@1-11`).
 - Compile probe `0.3.0-31` (4e8ccb15) passed the full suite.
 - On 2026-12-23 a root-only roll switched the box in place to 0.3.0-21 with 42 containers taken over. No address on the two networks involved was held by two ports.
-- Not verified yet: a roll on the box of a container together with its clients, which is what set it off.
+- The case that set it off, on the box: at 01:13 to 01:14 UTC the same container and its four clients were rolled together. In the kernel log each old port went in the second its replacement came up, and no client was refused.
