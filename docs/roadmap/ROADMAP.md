@@ -7684,3 +7684,13 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
 - Node 24.24.0's real checksum list is a fixture. cixd had refused it, and OpenSSL's own command verified it (`probe-ed25519-check@1-2`), which is what showed the fault was cixd's. After the switch the box authenticated it and wrote the recipe.
 - OpenSSL 3.0.22, Python 3.13.18, dnsmasq 2.93 and chrony 4.9 were found, authenticated, built and rolled out the same day. The two DNS servers and two routers restarted one at a time, and no name lookup made meanwhile failed.
 - One roll went wrong and came back: a search engine crash-looped on a libxml2 built without a feature it needs, and was put back on its image by itself.
+
+## Part 425: a sync never goes back, and dates are versions (0.3.0-32 and -33, #828, #839)
+
+**What shipped.** 0.3.0-32: a recipe sync never takes a deployment to a lower version than the one held. 0.3.0-33: a version numbered by date is read as one, and a package with such versions moves from one to the next.
+
+**How it was verified.**
+- `test_pkg` replays the report: a source that has only the lower version leaves the higher one in place, and a higher one is taken.
+- `test_srcdepth` reads and orders dates, and refuses a date in any later place of a version, which is a development snapshot.
+- Compile probes `0.3.0-59` (9f1d2020) and `0.3.0-62` (3cfd7ccd) passed the full suite. 0.3.0-32 switched the box in place at 22:46 UTC on 2026-12-23 with every container kept.
+- The last two unused images were removed with their packages, seven in all that day.
