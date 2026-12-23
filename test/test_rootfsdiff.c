@@ -11,6 +11,7 @@
 #include "json.h"
 #include "rootfsdiff.h"
 #include "container.h" /* CIX_RUNTIME_MOUNT_POINTS */
+#include "internal.h"  /* container_dev_stage_links() */
 
 #include <errno.h>
 #include <fcntl.h>
@@ -149,6 +150,60 @@ static void check_mount_points_match_mountns(void)
 		fail("no mkdir(\"/...\") found in src/mountns.c -- the scan is broken");
 }
 
+/*
+ * The links every container's /dev has (#831), made the way a userns
+ * container's are, from outside. A plain file left where a link belongs,
+ * by a program that wrote to /dev/stderr before there was one, gives way
+ * to it.
+ */
+static int baseline_links_check(void)
+{
+	static const char *const want[][2] = {
+		{ "ptmx", "pts/ptmx" },
+		{ "fd", "/proc/self/fd" },
+		{ "stdin", "/proc/self/fd/0" },
+		{ "stdout", "/proc/self/fd/1" },
+		{ "stderr", "/proc/self/fd/2" },
+	};
+	char root[] = "/tmp/cix_dev_links_XXXXXX", dev[128], path[256], target[64], cmd[300];
+	FILE *f;
+	size_t i;
+	int rc = 0;
+
+	if (mkdtemp(root) == NULL)
+		return -1;
+	snprintf(dev, sizeof(dev), "%s/dev", root);
+	if (mkdir(dev, 0755) != 0)
+		rc = -1;
+	snprintf(path, sizeof(path), "%s/dev/stderr", root);
+	f = fopen(path, "w");
+	if (f != NULL) {
+		fputs("a message nobody read\n", f);
+		fclose(f);
+	}
+	/* twice, as a container that keeps its rootfs is started twice */
+	if (container_dev_stage_links(dev, 0) != 0 || container_dev_stage_links(dev, 0) != 0) {
+		perror("container_dev_stage_links");
+		rc = -1;
+	}
+	for (i = 0; rc == 0 && i < sizeof(want) / sizeof(want[0]); i++) {
+		ssize_t n;
+
+		snprintf(path, sizeof(path), "%s/dev/%s", root, want[i][0]);
+		n = readlink(path, target, sizeof(target) - 1);
+		target[n > 0 ? n : 0] = '\0';
+		if (strcmp(target, want[i][1]) != 0) {
+			fprintf(stderr, "/dev/%s is \"%s\", not a link to %s\n", want[i][0], target,
+			        want[i][1]);
+			rc = -1;
+		}
+	}
+	snprintf(cmd, sizeof(cmd), "rm -rf %s", root);
+	if (system(cmd) != 0)
+		fprintf(stderr, "(could not remove %s)\n", root);
+	return rc;
+}
+
 int main(void)
 {
 	char base[] = "/tmp/test_rootfsdiff_XXXXXX";
@@ -170,6 +225,8 @@ int main(void)
 	size_t i;
 
 	umask(022);
+	if (baseline_links_check() != 0)
+		fail("the links in a container's /dev");
 	if (mkdtemp(base) == NULL) {
 		perror("mkdtemp");
 		return 1;

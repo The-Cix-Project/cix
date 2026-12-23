@@ -284,10 +284,9 @@ struct device_spec {
  * is one an image needs to run at all, and a block device is always a
  * considered grant.
  *
- * The `ptmx` symlink is NOT in this list. It is a symlink to pts/ptmx,
- * whose target lives on the devpts mount the policy treats separately,
- * so container_dev_stage_baseline() creates it alone and there is no
- * node here to permit. Do not add it.
+ * The links in /dev are NOT in this list but in CIX_BASELINE_LINKS below:
+ * a link is not a node, so there is nothing here to permit. Do not add
+ * one.
  */
 #define CIX_BASELINE_DEVICES(X)                                                                    \
 	X("null", 1, 3)                                                                            \
@@ -297,6 +296,23 @@ struct device_spec {
 	X("urandom", 1, 9)                                                                         \
 	/* tty 5:0 (#577): the controlling terminal -- what sudo, su and ssh -t need. */        \
 	X("tty", 5, 0)
+
+/*
+ * The links in a container's /dev, X(name, target). None is a device, so
+ * the device policy has nothing to permit for them.
+ *
+ * ptmx's target is on the devpts mount the container makes for itself.
+ * The other four are the process's own open files, which the OCI runtime
+ * specification has every runtime provide: without them bash fails on
+ * `<(...)`, and a program run as root that opens /dev/stderr to write
+ * makes a plain file there, and what it says is lost.
+ */
+#define CIX_BASELINE_LINKS(X)                                                                      \
+	X("ptmx", "pts/ptmx")                                                                      \
+	X("fd", "/proc/self/fd")                                                                   \
+	X("stdin", "/proc/self/fd/0")                                                              \
+	X("stdout", "/proc/self/fd/1")                                                             \
+	X("stderr", "/proc/self/fd/2")
 
 /*
  * ADR-0421: the directories mountns_pivot() creates on a container's

@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### Every container has /dev/fd, /dev/stdin, /dev/stdout and /dev/stderr (#831)
+
+- **The four links the OCI runtime specification asks for are made at every start**, beside `/dev/ptmx`. Without them bash failed on `<(...)`, and a program run as root that wrote to `/dev/stderr` made a plain file there, so its messages were lost without a word.
+- A plain file already there, in a container that keeps its rootfs, gives way to the link.
+
 ### A release checked by its signature can be written (#828)
 
 - **The next recipe of such a package was refused as still naming the old release.** The line it named was the changelog cixd had just written, which names the old release on purpose and is passed over by comparing it whole. A signature's address begins with the archive's, and blanking the archive's address first broke that comparison. xz 5.8.5 was found and verified on the box, and stopped there.

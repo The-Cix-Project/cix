@@ -1092,8 +1092,8 @@ $(BUILD)/test_fresh_output_dir: test/test_fresh_output_dir.c daemon/src/persist.
 
 $(BUILD)/test_datadir: test/test_datadir.c daemon/src/datadir.c daemon/src/treecopy.c daemon/src/json.c | $(BUILD)
 	$(CC) $(CFLAGS) -Idaemon/include test/test_datadir.c daemon/src/datadir.c daemon/src/treecopy.c daemon/src/json.c -o $@
-$(BUILD)/test_rootfsdiff: test/test_rootfsdiff.c daemon/src/rootfsdiff.c daemon/src/json.c | $(BUILD)
-	$(CC) $(CFLAGS) -Idaemon/include test/test_rootfsdiff.c daemon/src/rootfsdiff.c daemon/src/json.c -o $@
+$(BUILD)/test_rootfsdiff: test/test_rootfsdiff.c daemon/src/rootfsdiff.c daemon/src/json.c $(LIB_SRCS) | $(BUILD)
+	$(CC) $(CFLAGS) -Idaemon/include test/test_rootfsdiff.c daemon/src/rootfsdiff.c daemon/src/json.c $(LIB_SRCS) -o $@
 
 # ADR-0254: OpenPGP clearsign verification. Fixtures are embedded, so
 # this runs with no network and no gpg -- a test needing either is a

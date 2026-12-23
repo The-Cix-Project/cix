@@ -380,6 +380,12 @@ int container_dev_mknod(const char *rootfs_dir, uid_t owner_offset,
 int container_dev_stage_baseline(const char *rootfs_dir, uid_t owner_offset);
 
 /*
+ * The part of it that needs no privilege: the links of CIX_BASELINE_LINKS,
+ * made in dev_dir. A plain file under one of their names is replaced.
+ */
+int container_dev_stage_links(const char *dev_dir, uid_t owner_offset);
+
+/*
  * Child side, called right before the final execve() in container_create()
  * -- the last point still running as the pre-exec setup code (mount,
  * pivot_root, cgroup join all already done, so this needs no privilege

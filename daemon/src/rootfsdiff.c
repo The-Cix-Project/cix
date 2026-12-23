@@ -52,13 +52,15 @@ struct rd_ctx {
 /*
  * What every start makes outside cixd's staging record, the same for
  * every container: container_dev_stage_baseline()'s nodes and the
- * /dev/ptmx link it makes beside them, host-side.
+ * links it makes beside them, host-side.
  */
 static const char *const g_fixed_paths[] = {
 #define ROOTFSDIFF_DEV_(name, maj, min) "/dev/" name,
 	CIX_BASELINE_DEVICES(ROOTFSDIFF_DEV_)
 #undef ROOTFSDIFF_DEV_
-	"/dev/ptmx",
+#define ROOTFSDIFF_LINK_(name, target) "/dev/" name,
+	CIX_BASELINE_LINKS(ROOTFSDIFF_LINK_)
+#undef ROOTFSDIFF_LINK_
 	/* And the directories mountns_pivot() makes to mount over. Fixed,
 	 * so they need no record, and a container that has not started
 	 * since its record began still has them marked (measured on dns-1,

@@ -259,6 +259,45 @@ int container_dev_mknod(const char *rootfs_dir, uid_t owner_offset,
 	return 0;
 }
 
+/* The links of CIX_BASELINE_LINKS, in dev_dir. See internal.h. */
+int container_dev_stage_links(const char *dev_dir, uid_t owner_offset)
+{
+	static const struct {
+		const char *name;
+		const char *target;
+	} links[] = {
+#define CIX_BASELINE_LINK_(lname, ltarget) { lname, ltarget },
+		CIX_BASELINE_LINKS(CIX_BASELINE_LINK_)
+#undef CIX_BASELINE_LINK_
+	};
+	char path[PATH_MAX];
+	size_t i;
+
+	/*
+	 * lchown rather than chown: a link's target does not exist yet at
+	 * this point, and chown would follow it and fail ENOENT.
+	 *
+	 * A plain file under one of these names is what a program that wrote
+	 * to /dev/stderr left before the link existed. A container that keeps
+	 * its rootfs would keep it for ever, so it is replaced.
+	 */
+	for (i = 0; i < sizeof(links) / sizeof(links[0]); i++) {
+		struct stat st;
+
+		if (snprintf(path, sizeof(path), "%s/%s", dev_dir, links[i].name) >= (int)sizeof(path)) {
+			errno = ENAMETOOLONG;
+			return -1;
+		}
+		if (lstat(path, &st) == 0 && S_ISREG(st.st_mode) && unlink(path) != 0)
+			return -1;
+		if (symlink(links[i].target, path) != 0 && errno != EEXIST)
+			return -1;
+		if (owner_offset != 0 && lchown(path, owner_offset, (gid_t)owner_offset) != 0)
+			return -1;
+	}
+	return 0;
+}
+
 /*
  * The standard device nodes every container gets, created HOST-SIDE into
  * a container's own rootfs before it starts (ADR-0333, #581).
@@ -366,22 +405,5 @@ int container_dev_stage_baseline(const char *rootfs_dir, uid_t owner_offset)
 			return -1;
 	}
 
-	/*
-	 * /dev/ptmx is a SYMLINK to pts/ptmx, not a node -- its target lives
-	 * on the devpts mount the container makes for itself, so there is
-	 * nothing here to permit and it is deliberately absent from
-	 * CIX_BASELINE_DEVICES (see that list's own comment). lchown rather
-	 * than chown: the target does not exist yet at this point, and
-	 * chown would follow the link and fail ENOENT.
-	 */
-	if (snprintf(path, sizeof(path), "%s/ptmx", dev_dir) >= (int)sizeof(path)) {
-		errno = ENAMETOOLONG;
-		return -1;
-	}
-	if (symlink("pts/ptmx", path) != 0 && errno != EEXIST)
-		return -1;
-	if (owner_offset != 0 && lchown(path, owner_offset, (gid_t)owner_offset) != 0)
-		return -1;
-
-	return 0;
+	return container_dev_stage_links(dev_dir, owner_offset);
 }
