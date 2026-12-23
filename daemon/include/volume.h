@@ -69,7 +69,9 @@ enum volume_error {
 	VOLUME_ERR_NO_UUID,
 	/* ADR-0405: "nocow" was asked for on a filesystem that has no
 	 * copy-on-write to turn off (ext4, tmpfs). */
-	VOLUME_ERR_NOCOW_UNSUPPORTED
+	VOLUME_ERR_NOCOW_UNSUPPORTED,
+	/* #838: the disk to adopt already holds a volume Cix created. */
+	VOLUME_ERR_DISK_HAS_VOLUMES
 };
 
 /*

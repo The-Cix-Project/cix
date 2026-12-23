@@ -34926,6 +34926,41 @@ static int volume_is_owner_only(const char *volume)
 	return hit;
 }
 
+/* One disk is, or is a partition of, the other: sda and sda1. A name
+ * that merely begins the same is refused too, which costs an owner's
+ * login and nothing else. */
+static int disk_is_related(const char *a, const char *b)
+{
+	size_t la = strlen(a), lb = strlen(b);
+
+	return la > 0 && lb > 0 && strncmp(a, b, la < lb ? la : lb) == 0;
+}
+
+/*
+ * ADR-0412, #838: whether `disk` holds an owner-only volume, or the
+ * backups of one; with disk NULL, whether any such backup exists. Taking
+ * such a disk's role away and giving it another mounts its files as they
+ * are, where they can be adopted into a container, so the disk is as
+ * much the owner's as the volume is.
+ */
+static int disk_is_owner_only(const char *disk)
+{
+	static struct volume list[VOLUME_MAX];
+	const char *backups = volumebackup_disk();
+	int n = volume_list(list, VOLUME_MAX), i;
+
+	for (i = 0; i < n; i++) {
+		int backed_up = list[i].backup_enabled || list[i].backup_last_at != 0;
+
+		if (!(disk != NULL && disk_is_related(disk, list[i].disk)) &&
+		    !(backed_up && (disk == NULL || disk_is_related(disk, backups))))
+			continue;
+		if (volume_is_owner_only(list[i].name))
+			return 1;
+	}
+	return 0;
+}
+
 /*
  * ADR-0412: what only an owner may do. A deployment named in owner_only
  * is that deployment, its container (the same name, ADR-0151) and every
@@ -35040,6 +35075,24 @@ static int owner_only_refuses(const struct api_route *route, char params[][APIRO
 			hit = params[0];
 		else if (strcmp(area, "volumes") == 0 && volume_is_owner_only(params[0]))
 			hit = params[0];
+	}
+	/* #838: a change to the disk one of them, or its backups, is on. A
+	 * scrub reads the disk and gives nothing away. */
+	if (hit == NULL && strcmp(area, "storage") == 0 && strcmp(route->method, "GET") != 0 &&
+	    ((route->n_segs >= 3 && route->segs[2] == NULL) || strcmp(op, "deleteStorageRole") == 0) &&
+	    strcmp(op, "startStorageScrub") != 0 && strcmp(op, "cancelStorageScrub") != 0 &&
+	    disk_is_owner_only(params[0])) {
+		snprintf(why, why_size,
+		         "disk %s holds an owner-only volume or its backups; %s takes an owner's login "
+		         "session (ADR-0412)",
+		         params[0], op);
+		return 1;
+	}
+	if (strcmp(op, "setVolumeBackupConfig") == 0 && disk_is_owner_only(NULL)) {
+		snprintf(why, why_size,
+		         "an owner-only volume is backed up, so where backups go takes an owner's login "
+		         "session (ADR-0412)");
+		return 1;
 	}
 	/* A body naming a marked container, deployment or volume. */
 	if (hit == NULL &&

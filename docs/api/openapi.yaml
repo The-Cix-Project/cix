@@ -8829,6 +8829,8 @@ paths:
             (#661) -- the same check a volume's migrate makes of its target.
             A create used to place such a volume on the OS disk while
             recording the disk.
+            So is `adopt` of a disk that already holds a volume Cix
+            created (#838).
           content:
             application/json:
               schema:

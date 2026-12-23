@@ -504,6 +504,10 @@ enum volume_error volume_adopt(const char *name, const char *disk, struct volume
 		if (g_volumes[i].in_use && g_volumes[i].adopted &&
 		    strcasecmp(g_volumes[i].disk_uuid, uuid) == 0)
 			return VOLUME_ERR_NO_UUID;
+		/* #838: adopting it would put that volume's files inside this
+		 * one, for whoever may mount this one. */
+		if (g_volumes[i].in_use && !g_volumes[i].adopted && strcmp(g_volumes[i].disk, disk) == 0)
+			return VOLUME_ERR_DISK_HAS_VOLUMES;
 		if (!g_volumes[i].in_use && slot < 0)
 			slot = i;
 	}

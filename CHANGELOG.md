@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### The disk of an owner-only volume, and of its backups, is the owner's too (#838)
+
+- **An admin who is not the owner could reach an owner-only volume's data through its disk:** take the backup disk's role away, give it another, adopt the disk as a volume, and mount that. Unmounting, formatting or repartitioning such a disk, removing its role, and changing where volume backups go now take an owner's login session.
+- **`adopt` refuses a disk that already holds a volume Cix created,** whoever asks. It would have put every such volume's files inside the new one.
+
 ### A volume backup no longer stops cixd from answering (#836)
 
 - **The daily volume backup copied every volume on cixd's event loop.** On a box with five volumes it held the loop for 112 s: no login, no page, no API answer, and no restart of a container that exited. The copy, a restore and the removal of old snapshots now run in a helper child, one volume at a time, and a request for one waits for it.

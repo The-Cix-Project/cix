@@ -103,6 +103,12 @@ static void respond_volume_error(int fd, enum volume_error e)
 		              "that disk's filesystem UUID is not known (it may still be being read -- "
 		              "retry), or a volume already adopts that filesystem");
 		return;
+	case VOLUME_ERR_DISK_HAS_VOLUMES:
+		respond_error(fd, 409, "Conflict",
+		              "that disk already holds a volume Cix created, whose files adopting the "
+		              "whole disk would put inside this one -- adopt is for a disk with an "
+		              "existing filesystem of your own (ADR-0390)");
+		return;
 	case VOLUME_ERR_NOCOW_UNSUPPORTED:
 		respond_error(fd, 409, "Conflict",
 		              "this volume's filesystem has no copy-on-write to turn off (nocow is a "

@@ -1531,6 +1531,64 @@ out:
 	return ok;
 }
 
+/*
+ * #838: the disk an owner-only volume's backups are on. Its role, its
+ * filesystem and where backups go are the owner's too, since a disk given
+ * another role is mounted as it is and could be adopted into a container.
+ * `other` is another admin's session. 1 when all of it holds.
+ */
+static int owner_only_disk_checks(const struct cix_client *c, const char *owner, const char *other)
+{
+	static const struct {
+		const char *token_of, *method, *path, *body;
+		int status; /* 0: anything but 403 */
+	} step[] = {
+		{ "owner", "POST", "/v1/volumes", "{\"name\":\"ownedvol\"}", 201 },
+		{ "owner", "POST", "/v1/deployments",
+		  "{\"name\":\"ownedsvc\",\"content\":\"{\\\"name\\\":\\\"ownedsvc\\\",\\\"image\\\":\\\"base\\\","
+		  "\\\"services\\\":[{\\\"name\\\":\\\"main\\\",\\\"cmd\\\":[\\\"/bin/true\\\"]}],"
+		  "\\\"volumes\\\":[{\\\"name\\\":\\\"ownedvol\\\",\\\"path\\\":\\\"/data\\\"}]}\"}",
+		  201 },
+		{ "owner", "PUT", "/v1/system/volume-backup-config",
+		  "{\"disk\":\"bkdisk\",\"enabled\":false}", 200 },
+		/* Not backed up yet, so the disk is nobody's. */
+		{ "other", "POST", "/v1/storage/bkdisk/unmount", "{}", 0 },
+		{ "owner", "PUT", "/v1/volumes/ownedvol/backups", "{\"enabled\":true}", 200 },
+		{ "other", "PUT", "/v1/volumes/ownedvol/backups", "{\"enabled\":false}", 403 },
+		{ "other", "POST", "/v1/storage/bkdisk/unmount", "{}", 403 },
+		{ "other", "POST", "/v1/storage/bkdisk/format", "{}", 403 },
+		{ "other", "DELETE", "/v1/storage/bkdisk/partitions/bkdisk1", NULL, 403 },
+		{ "other", "DELETE", "/v1/storage/roles/bkdisk", NULL, 403 },
+		{ "other", "PUT", "/v1/system/volume-backup-config",
+		  "{\"disk\":\"theirs\",\"enabled\":false}", 403 },
+		{ "other", "POST", "/v1/storage/elsewhere/unmount", "{}", 0 },
+		{ "other", "DELETE", "/v1/storage/roles/elsewhere", NULL, 0 },
+		{ "owner", "POST", "/v1/storage/bkdisk/unmount", "{}", 0 },
+		{ "owner", "DELETE", "/v1/storage/roles/bkdisk", NULL, 0 },
+	};
+	int i, ok = 1;
+
+	for (i = 0; i < (int)(sizeof(step) / sizeof(step[0])); i++) {
+		struct cix_response r;
+		int good;
+
+		memset(&r, 0, sizeof(r));
+		good = request_with_token(c, step[i].method, step[i].path,
+		                          strcmp(step[i].token_of, "owner") == 0 ? owner : other,
+		                          step[i].body, &r) == 0 &&
+		       (step[i].status != 0 ? r.status == step[i].status : r.status != 403);
+		if (!good) {
+			fprintf(stderr, "FAIL: #838 %s %s as %s: got %d, expected %s%d %.200s\n",
+			        step[i].method, step[i].path, step[i].token_of, r.status,
+			        step[i].status != 0 ? "" : "anything but ",
+			        step[i].status != 0 ? step[i].status : 403, r.body != NULL ? r.body : "");
+			ok = 0;
+		}
+		cix_response_free(&r);
+	}
+	return ok;
+}
+
 int main(void)
 {
 	pid_t daemon_pid;
@@ -2847,6 +2905,8 @@ int main(void)
 											}
 											cix_response_free(&r);
 										}
+										if (token2[0] != '\0' && !owner_only_disk_checks(&client, token, token2))
+											ok = 0;
 										st = basic_request("GET", "/v1/containers/ownedsvc/files?path=/etc/hostname",
 										                   "root_admin", admin_secret, NULL, body, sizeof(body));
 										if (st != 403) {
