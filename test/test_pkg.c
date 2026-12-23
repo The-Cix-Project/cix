@@ -8993,6 +8993,27 @@ skip_resume:
 					ok = 0;
 				}
 				cix_response_free(&r);
+				/* The stall check above left a build that does not end,
+				 * and a build may be reading any image. It is named, and
+				 * then cancelled. */
+				memset(&r, 0, sizeof(r));
+				if (cix_client_request(&client, "DELETE", "/v1/images/dropme?packages=true", NULL,
+				                       &r) != 0 ||
+				    r.status != 409 || r.body == NULL || strstr(r.body, "stallpkg@base") == NULL) {
+					fprintf(stderr, "FAIL: #832 want a 409 naming the build that is running, "
+					                "got %d %s\n",
+					        r.status, r.body != NULL ? r.body : "");
+					ok = 0;
+				}
+				cix_response_free(&r);
+				memset(&r, 0, sizeof(r));
+				if (cix_client_request(&client, "POST", "/v1/pkg/cancel", "{\"name\":\"stallpkg\"}",
+				                       &r) != 0 ||
+				    r.status >= 300) {
+					fprintf(stderr, "FAIL: #832 could not cancel stallpkg, status=%d\n", r.status);
+					ok = 0;
+				}
+				cix_response_free(&r);
 				for (tries = 0; tries < 100; tries++) {
 					int busy;
 
