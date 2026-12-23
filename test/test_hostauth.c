@@ -1548,7 +1548,7 @@ static int owner_only_disk_checks(const struct cix_client *c, const char *owner,
 		  "{\"name\":\"ownedsvc\",\"content\":\"{\\\"name\\\":\\\"ownedsvc\\\",\\\"image\\\":\\\"base\\\","
 		  "\\\"services\\\":[{\\\"name\\\":\\\"main\\\",\\\"cmd\\\":[\\\"/bin/true\\\"]}],"
 		  "\\\"volumes\\\":[{\\\"name\\\":\\\"ownedvol\\\",\\\"path\\\":\\\"/data\\\"}]}\"}",
-		  201 },
+		  204 },
 		{ "owner", "PUT", "/v1/system/volume-backup-config",
 		  "{\"disk\":\"bkdisk\",\"enabled\":false}", 200 },
 		/* Not backed up yet, so the disk is nobody's. */

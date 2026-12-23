@@ -1109,7 +1109,7 @@ $(BUILD)/test_rootfsdiff: test/test_rootfsdiff.c daemon/src/rootfsdiff.c daemon/
 # ADR-0254: OpenPGP clearsign verification. Fixtures are embedded, so
 # this runs with no network and no gpg -- a test needing either is a
 # test that silently stops running in a build container.
-$(BUILD)/test_pgpverify: test/test_pgpverify.c test/test_pgp_fixture.h daemon/src/pgpverify.c | $(BUILD)
+$(BUILD)/test_pgpverify: test/test_pgpverify.c test/test_pgp_fixture.h test/pgp_node_doc.h daemon/src/pgpverify.c | $(BUILD)
 	$(CC) $(CFLAGS) -Idaemon/include test/test_pgpverify.c daemon/src/pgpverify.c -lssl -lcrypto -o $@
 
 $(BUILD)/test_upstreamkeys: test/test_upstreamkeys.c test/test_pgp_fixture.h daemon/src/upstreamkeys.c daemon/src/pgpverify.c daemon/src/persist.c daemon/src/json.c | $(BUILD)

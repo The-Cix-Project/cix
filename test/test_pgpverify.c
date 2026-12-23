@@ -14,6 +14,7 @@
  * nothing.
  */
 #include "pgpverify.h"
+#include "pgp_node_doc.h"
 #include "test_pgp_fixture.h"
 
 #include <openssl/evp.h>
@@ -287,6 +288,18 @@ int main(void)
 	char *truncated;
 	enum pgp_verify_result r;
 	size_t i;
+
+	{
+		char err[256] = "", *listed = NULL, sum[65] = "";
+
+		r = pgp_clearsign_verify(NODE_DOC, sizeof(NODE_DOC) - 1, NODE_KEY, sizeof(NODE_KEY) - 1,
+		                         NODE_FPR, &listed, NULL, err, sizeof(err));
+		if (r != PGP_VERIFY_OK)
+			fail("Node's Ed25519 checksum list did not verify", err);
+		else if (pgp_checksum_lookup(listed, "node-v24.24.0.tar.gz", sum, sizeof(sum)) != 0)
+			fail("Node's list does not name its own archive", sum);
+		free(listed);
+	}
 
 	r = verify(SIGNED_DOC, TEST_FPR, &text);
 	if (r != PGP_VERIFY_OK)
