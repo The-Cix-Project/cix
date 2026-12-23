@@ -7627,3 +7627,16 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
 **What shipped.** A sync that refreshes a recipe whose copy in git builds the same package: comments, the `upstream` block, and `${version}` for a version spelled out. Compile probe `0.3.0-33` (72b1fcbc) passed the full suite, and on 2026-12-23 the box switched in place with 41 containers taken over.
 
 **What it got wrong.** The first real opt-in, xz, was refused as different content. The comparison was given an empty version at publish, so `${version}` matched nothing. Nothing was harmed: the stored recipe was kept. Its unit test could not see this, since it supplied the version. The fix is 0.3.0-24, with the case in `test_pkg` through a real sync.
+
+## Part 420: packages follow their upstreams (0.3.0-24 and -25, #828, #829)
+
+**What shipped.** A recipe starts following its upstream with no rebuild, a release checked by a detached signature can be written, and the kernel's release list survives a restart.
+
+**How it was verified, on the site box on 2026-12-23.**
+- Compile probes `0.3.0-34` (5d031f13) and `0.3.0-35` (b7affdff) passed the full suite, and both releases switched in place with every container kept.
+- 28 packages were switched on, none of them rebuilt by it: `refreshed` in the sync report, and no revision written.
+- `pkg.discover` then found, authenticated, wrote and published the newer release of 24 of them, by kernel.org's signed checksum lists and by detached signatures from kernel.org, GNU, OpenBSD, curl and GitHub. Among them OpenSSH 10.4p1 to 10.6p2, curl 8.21.0 to 8.24.0, git 2.55.0 to 2.98.0, coreutils 9.11 to 9.12 and binutils 2.42 to 2.47.
+- Five first builds failed: git, iproute2, m4, libtool and automake. Each was our recipe naming something of the old release or missing a dependency, and is fixed so the next release does not trip on it. No image moved while they failed.
+- No container was rolled back, and no version was marked bad.
+
+**What is left.** The unsigned upstreams wait for the owner's approval. Images that pin their packages do not take these versions, and Python and OpenSSL need a `line` in their recipes first.
