@@ -28,6 +28,12 @@ A kind with channels is not affected: kernel.org's `stable` is already the choic
 
 ADR-0323's answer 1 stands. Origin trust for an external project is the owner's decision for each package, taken from one list. A package not approved stays pinned and shows how far behind it is.
 
+### Unsigned upstreams the owner approved
+
+On 2026-12-23 the owner approved origin trust for these, each from its project's own site (*"yes to both"*): postgresql, sqlite, tuwunel, victoriametrics, victorialogs, radicale with granian and pydantic-core, bird, keepalived, ipset, mtr, iperf3, htop, btop, fastfetch, byobu, net-tools, sysklogd, squashfs-tools, perl, libffi, liburing, glib, libxml2, libxslt, ninja, pkgconf, efivar, gnu-efi, mokutil, curl-impersonate and usb-modeswitch-data.
+
+Not vaultwarden, whose releases wait for the owner because it holds passwords, and not vim, which tags several releases a day.
+
 ### A key is pinned by the fingerprint of the key that signs
 
 A project often signs with a subkey. The recipe and the catalogue pin that subkey's own fingerprint, and the verifier looks for exactly that key in the key block. It does not follow a primary key to whatever subkeys come with it. So no binding signature has to be trusted, and a rotated subkey stops the package, visibly, until someone pins the new one.
