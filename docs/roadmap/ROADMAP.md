@@ -7598,3 +7598,15 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
 - On 2026-12-22 a root-only roll switched the box in place from 0.3.0-18 to 0.3.0-20 with 42 containers taken over. Descriptors went from 712 to 394, `kernel.pid_max` from 32768 to 4194304, and `tasks_limit` reads 232323, the box's `threads-max`.
 - 0.3.0-19 was tagged and never published.
 - Not verified yet: that the count stays level through a wave of package updates on the box.
+
+## Part 417: a container that comes back takes its address with it at once (0.3.0-21, #827)
+
+**What shipped.** cixd removes a container's host ends when it exits, before a replacement can be created with its addresses. A container announces its addresses once its link is running, at create and at a live attach.
+
+**How it was verified.**
+- The site saw a rolled container's old port stay 137 s with the address its replacement had, and clients on another network refused (2026-12-22).
+- `test_port_handoff` kills a container with unsent data to a client. On the unfixed daemon (`probe-exhaustion@1-7`) the host had two ports for one address, and one was left after the container was deleted.
+- The kernel's `arp_notify` was tried first and did not reach a silent neighbour (`@1-10`). The container's own announcement does, and the test fails with it switched off (`@1-11`).
+- Compile probe `0.3.0-31` (4e8ccb15) passed the full suite.
+- On 2026-12-23 a root-only roll switched the box in place to 0.3.0-21 with 42 containers taken over. No address on the two networks involved was held by two ports.
+- Not verified yet: a roll on the box of a container together with its clients, which is what set it off.
