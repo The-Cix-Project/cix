@@ -8960,7 +8960,7 @@ skip_resume:
 				{ "{\"name\":\"dropsplit-tool\",\"image\":\"dropme\"}", "dropsplit-tool@dropme" },
 				{ "{\"name\":\"dropsplit-tool\"}", "dropsplit-tool" },
 			};
-			char tarball_d[PATH_MAX], sha_d[65], st_d[64];
+			char tarball_d[PATH_MAX], sha_d[65], st_d[64], why_d[512] = "";
 			int d_ok, d, tries, status = 0;
 
 			d_ok = stage_fixture_tarball(scratch_dir, "dropsplit", "1.0", tarball_d,
@@ -9001,7 +9001,7 @@ skip_resume:
 					                       "/v1/images/dropme?packages=true", NULL, &r) != 0)
 						break;
 					busy = r.body != NULL && strstr(r.body, "package job") != NULL;
-					if (!busy && (r.status != 409 || r.body == NULL ||
+					if ((!busy || tries == 99) && (busy || r.status != 409 || r.body == NULL ||
 					              strstr(r.body, "dropsplit-tool@1.0-1") == NULL)) {
 						fprintf(stderr, "FAIL: #832 dropping the only install of an output "
 						                "must be a 409 naming it, got %d %s\n",
@@ -9020,6 +9020,7 @@ skip_resume:
 				                       &r) != 0)
 					break;
 				status = r.status;
+				snprintf(why_d, sizeof(why_d), "%s", r.body != NULL ? r.body : "");
 				cix_response_free(&r);
 				if (status != 409)
 					break;
@@ -9041,9 +9042,9 @@ skip_resume:
 				(void)poll_pkg_state(&client, "dropsplit-tool", st_d, sizeof(st_d), 1);
 				if (status != 204 || !gone_image || !gone_pkg || !str_eq(st_d, "installed")) {
 					fprintf(stderr, "FAIL: #832 want 204, the image and its package gone and "
-					                "base's kept; got %d, image gone=%d, package gone=%d, "
+					                "base's kept; got %d %s, image gone=%d, package gone=%d, "
 					                "base's %s\n",
-					        status, gone_image, gone_pkg, st_d);
+					        status, why_d, gone_image, gone_pkg, st_d);
 					ok = 0;
 				}
 			}
