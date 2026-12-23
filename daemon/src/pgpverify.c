@@ -743,7 +743,7 @@ static enum pgp_verify_result sig_check(const unsigned char *body, size_t body_l
                                         const struct pgp_key *key, EVP_PKEY *pkey,
                                         const struct signed_bytes *s, char *err, size_t errsz)
 {
-	unsigned ver, sigtype, pkalgo, hashalgo, hlen, ulen;
+	unsigned ver, sigtype, pkalgo, hashalgo, hlen, ulen, hint;
 	const unsigned char *m1, *m2 = NULL;
 	size_t m1_len, m2_len = 0;
 	unsigned char digest[EVP_MAX_MD_SIZE];
@@ -781,7 +781,7 @@ static enum pgp_verify_result sig_check(const unsigned char *body, size_t body_l
 		return PGP_VERIFY_BAD_SIGNATURE;
 	}
 	if (rd_skip(&b, hlen) != 0 || rd_u16(&b, &ulen) != 0 || rd_skip(&b, ulen) != 0 ||
-	    rd_skip(&b, 2) != 0 || rd_mpi(&b, &m1, &m1_len) != 0 ||
+	    rd_u16(&b, &hint) != 0 || rd_mpi(&b, &m1, &m1_len) != 0 ||
 	    (pkalgo == PGP_PK_EDDSA && rd_mpi(&b, &m2, &m2_len) != 0)) {
 		seterr(err, errsz, "truncated signature packet");
 		return PGP_VERIFY_MALFORMED;
@@ -795,7 +795,12 @@ static enum pgp_verify_result sig_check(const unsigned char *body, size_t body_l
 	else
 		ok = rsa_check(pkey, md, m1, m1_len, digest, digest_len);
 	if (!ok) {
-		seterr(err, errsz, "signature does not verify against the pinned key");
+		/* A signature repeats the first two bytes of the hash it was made
+		 * over. They prove nothing, but they tell a document that changed
+		 * from a signature that is not this key's. */
+		seterr(err, errsz, "signature does not verify against the pinned key; it was made over "
+		       "a hash beginning %04x, and this document's begins %02x%02x",
+		       hint, digest[0], digest[1]);
 		return PGP_VERIFY_BAD_SIGNATURE;
 	}
 	return PGP_VERIFY_OK;
