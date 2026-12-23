@@ -139,7 +139,7 @@ DAEMON_SELFTESTS = \
 	$(BUILD)/test_network_interfaces $(BUILD)/test_routes \
 	$(BUILD)/test_management_address $(BUILD)/test_storage_placement \
 	$(BUILD)/test_factory_reset $(BUILD)/test_hostauth $(BUILD)/test_https_chain \
-	$(BUILD)/test_config_roundtrip \
+	$(BUILD)/test_config_roundtrip $(BUILD)/test_ldap \
 	$(BUILD)/test_kmod $(BUILD)/test_layout_upgrade \
 	$(BUILD)/test_signing_keys $(BUILD)/test_stallwatch $(BUILD)/test_logread_live $(BUILD)/test_sysctl \
 	$(BUILD)/test_system_update $(BUILD)/test_tls_throttle $(BUILD)/test_rtnetlink \
@@ -922,7 +922,7 @@ $(BUILD)/test_dns: test/test_dns.c test/test_image_fixture.c test/test_cleanup.c
 $(BUILD)/test_ntp: test/test_ntp.c test/test_image_fixture.c test/test_drift.c $(CLIENT_SRCS) | $(BUILD)
 	$(CC) $(CLIENT_CFLAGS) $^ -o $@
 
-$(BUILD)/test_ldap: test/test_ldap.c test/test_image_fixture.c $(CLIENT_SRCS) | $(BUILD)
+$(BUILD)/test_ldap: test/test_ldap.c test/test_image_fixture.c test/test_drift.c $(CLIENT_SRCS) | $(BUILD)
 	$(CC) $(CLIENT_CFLAGS) $^ -o $@
 
 $(BUILD)/test_pki: test/test_pki.c test/test_image_fixture.c test/test_drift.c $(CLIENT_SRCS) | $(BUILD)

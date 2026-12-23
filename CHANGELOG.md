@@ -9,7 +9,7 @@ All notable changes to this project are recorded here, **newest first**. Format 
 ### A provisioned container's directory account keeps its fields (#834)
 
 - **A container with `ldap_provision` whose account had a secondary group started once and was refused at the next restart** (`the account could not be created or updated (err=6)`). Each start gives the account a new secret and passes its other fields back unchanged, but the update cleared every field before copying it, from the same record. The group became 0, which names no group, and the names, mail, shell, home and ssh key became empty.
-- `test_ldap` restarts such a container twice and compares the account.
+- `test_ldap` restarts such a container twice and compares the account. It ran in no release until now, and is in the release suite from here on.
 
 ### Any user in a container can write to its /dev/stdout and /dev/stderr (#833)
 
