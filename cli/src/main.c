@@ -10520,12 +10520,13 @@ static int cmd_image_rm(const struct cix_client *c, int json_mode, int argc, cha
 		return 2;
 	}
 	for (i = 1; i < argc; i++) {
-		if (strcmp(argv[i], "--packages=true") == 0) {
-			with_packages = 1;
-		} else if (strcmp(argv[i], "--packages=false") != 0) {
-			fprintf(stderr, "cixctl: unknown image rm option '%s'\n", argv[i]);
+		const char *v = strncmp(argv[i], "--packages=", 11) == 0 ? argv[i] + 11 : NULL;
+
+		if (v == NULL || (strcmp(v, "true") != 0 && strcmp(v, "false") != 0)) {
+			fprintf(stderr, "cixctl: image rm takes --packages=true or false, not '%s'\n", argv[i]);
 			return 2;
 		}
+		with_packages = strcmp(v, "true") == 0;
 	}
 	n = snprintf(path, sizeof(path), CIX_API_deleteImage, argv[0]);
 	if (with_packages && n > 0 && (size_t)n < sizeof(path))
