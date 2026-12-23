@@ -9743,7 +9743,7 @@ static int init_transport_open(struct init_transport *t, const struct cixinit_ta
 	(void)fcntl(t->rep[0], F_SETFL, O_NONBLOCK);
 	if (shared_out < 0) {
 		for (k = 0; k < t->count; k++) {
-			if (pipe2(t->out[k], O_CLOEXEC) != 0) {
+			if (container_output_pipe(t->out[k]) != 0) {
 				snprintf(err, err_size, "cannot create a service output pipe: %s", strerror(errno));
 				init_transport_close_all(t);
 				return -1;
@@ -20424,7 +20424,7 @@ static int create_or_check_container(const char *body, size_t body_len,
 	 * still gets created, it just runs without capture, exactly like
 	 * pkg.c's own build path degrades.
 	 */
-	if (pipe2(output_pipe, O_CLOEXEC) == 0) {
+	if (container_output_pipe(output_pipe) == 0) {
 		if (fcntl(output_pipe[0], F_SETFL, O_NONBLOCK) == 0) {
 			spec.capture_output = 1;
 			spec.stdout_fd = output_pipe[1];

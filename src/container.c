@@ -380,6 +380,21 @@ static int spec_has_cap(const struct container_spec *spec, const char *name)
 	return 0;
 }
 
+int container_output_pipe(int fds[2])
+{
+	if (pipe2(fds, O_CLOEXEC) != 0)
+		return -1;
+	if (fchmod(fds[1], 0622) != 0) {
+		int err = errno;
+
+		close(fds[0]);
+		close(fds[1]);
+		errno = err;
+		return -1;
+	}
+	return 0;
+}
+
 /*
  * #810: the descriptor limit a workload starts with, whatever cixd's own
  * is. cixd raises its own (headroom_raise_nofile()) and a child inherits

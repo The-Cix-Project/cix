@@ -13757,7 +13757,7 @@ static int start_build_container_spec(int chain_idx, struct pkg_entry *e,
 		 * and an EAGAIN there would be a real, unhandled error for
 		 * most programs.
 		 */
-		if (pipe2(output_pipe, O_CLOEXEC) == 0) {
+		if (container_output_pipe(output_pipe) == 0) {
 			if (fcntl(output_pipe[0], F_SETFL, O_NONBLOCK) == 0) {
 				spec_out->capture_output = 1;
 				spec_out->stdout_fd = output_pipe[1];
