@@ -9745,7 +9745,10 @@ skip_resume:
 			                      test_http_src(tarball), sha, NULL,
 			                      "            tool \"bash\"\n"
 			                      "            tool \"coreutils\"\n",
-			                      NULL, "",
+			                      NULL,
+			                      "    toolchain \"gcc\" {\n"
+			                      "        reason \"measured on 1.0, which is not a hard-coded release either\"\n"
+			                      "    }\n\n",
 			                      "        # 1.0 in a comment is not a hard-coded release (cix#567)\n"
 			                      "        run \"true\" {\n        }\n",
 			                      "        mkdir \"${dest}/usr/share/commitpkg\" parents\n");

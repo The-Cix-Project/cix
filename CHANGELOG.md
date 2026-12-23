@@ -6,6 +6,10 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A recipe's reason for its compiler may name a release (#828)
+
+- **A toolchain exception's `reason` no longer keeps a package from following its upstream.** It is prose, and no build reads it, but naming the release it was measured on read as a recipe still building the old one. It held binutils, and would have held libffi, liburing and libxslt.
+
 ### An unused image can be removed with its packages (#832)
 
 - **`DELETE /v1/images/{name}?packages=true`** and `cixctl image rm NAME --packages=true` remove an image and every package in it in one step, with no new versions. It used to take one removal per package, each making a version: 165 for seven images left by a retired deployment. The dashboard's Remove does the same.

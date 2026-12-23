@@ -20736,7 +20736,8 @@ static int revision_says(const char *text, size_t len, const char *version, long
  * ${version}, so it is refused here, where the catalogue row says which
  * line to change, rather than failing a build at 03:00.
  *
- * Not counted: comments (a `#` outside a string starts one), and the
+ * Not counted: comments (a `#` outside a string starts one), a
+ * toolchain exception's `reason`, which no build reads, and the
  * values cixd itself just wrote -- the main url and the changelog, which
  * names the revision it was written from on purpose. A match is the old
  * version standing alone, not part of a longer number on either side
@@ -20804,6 +20805,15 @@ static int revision_drops_old_version(const char *text, size_t len, const char *
 		while (end < len && buf[end] != '\n')
 			end++;
 		line_no++;
+
+		/* A toolchain exception's reason is prose about a measurement,
+		 * and often names the release it was made on. */
+		for (i = start; i < end && (buf[i] == ' ' || buf[i] == '\t'); i++)
+			;
+		if (end - i > 8 && memcmp(buf + i, "reason \"", 8) == 0) {
+			start = end + 1;
+			continue;
+		}
 
 		/* Where the code ends: the first `#` outside a string. */
 		code_end = end;
