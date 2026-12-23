@@ -20049,14 +20049,13 @@ static int uninstall_strands_output(const struct pkg_entry *e)
 int pkg_image_drop_refused(const char *image, char *err, size_t err_size)
 {
 	const char *norm = normalize_image(image);
+	char jobs[256];
 	int i, j;
 
-	/* A slot can keep a name after its job ended (#246), so reap before
-	 * asking, as every request that asks this does. */
-	chain_reap_stale();
-	if (pkg_any_job_in_flight()) {
-		snprintf(err, err_size, "a package job is running, and its build may be reading this "
-		         "image -- try again when it has finished");
+	/* This reaps a slot that keeps a name after its job ended (#246). */
+	if (pkg_active_chain_names(jobs, sizeof(jobs)) > 0) {
+		snprintf(err, err_size, "a package job is running (%s), and its build may be reading "
+		         "this image -- try again when it has finished", jobs);
 		return 1;
 	}
 	for (i = 0; i < PKG_MAX_PACKAGES; i++) {
