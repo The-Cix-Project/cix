@@ -978,6 +978,78 @@ int main(void)
 			ok = 0;
 		}
 
+		/* 24b. #834: the account's own fields survive the container's
+		 * starts. Each start gives the account a new secret and passes its
+		 * other fields back unchanged; that used to blank them, and turned
+		 * the secondary group into group 0, so the second start was refused. */
+		memset(&r, 0, sizeof(r));
+		if (cix_client_request(&client, "PUT", "/v1/ldap/users/provtest",
+		                       "{\"uidnumber\":7901,\"primarygroup\":7001,"
+		                       "\"secondary_groups\":[7001],\"givenname\":\"Prov\","
+		                       "\"sn\":\"Test\",\"mail\":\"prov@example.org\","
+		                       "\"loginshell\":\"/usr/bin/bash\","
+		                       "\"homedirectory\":\"/home/prov\",\"can_search\":true}",
+		                       &r) != 0 ||
+		    r.status != 200) {
+			fprintf(stderr, "FAIL: PUT provtest ldap user, status=%d\n", r.status);
+			ok = 0;
+		}
+		cix_response_free(&r);
+		for (int round = 1; round <= 2; round++) {
+			const struct json_value *jsec;
+			int tries;
+
+			memset(&r, 0, sizeof(r));
+			if (cix_client_request(&client, "POST", "/v1/containers/provtest/stop", NULL,
+			                       &r) != 0 ||
+			    r.status < 200 || r.status > 299) {
+				fprintf(stderr, "FAIL: stop provtest (round %d), status=%d\n", round,
+				        r.status);
+				ok = 0;
+			}
+			cix_response_free(&r);
+			/* The start is refused until the stop has finished. */
+			for (tries = 0; tries < 200; tries++) {
+				memset(&r, 0, sizeof(r));
+				if (cix_client_request(&client, "POST", "/v1/containers/provtest/start",
+				                       NULL, &r) == 0 &&
+				    r.status != 409)
+					break;
+				cix_response_free(&r);
+				usleep(100000);
+			}
+			if (tries == 200 || r.status < 200 || r.status > 299) {
+				fprintf(stderr, "FAIL: start provtest (round %d), status=%d\n", round,
+				        tries == 200 ? 409 : r.status);
+				ok = 0;
+			}
+			if (tries < 200)
+				cix_response_free(&r);
+
+			memset(&r, 0, sizeof(r));
+			if (cix_client_request(&client, "GET", "/v1/ldap/users/provtest", NULL, &r) != 0 ||
+			    r.status != 200) {
+				fprintf(stderr, "FAIL: GET provtest ldap user (round %d), status=%d\n",
+				        round, r.status);
+				ok = 0;
+				cix_response_free(&r);
+				continue;
+			}
+			jsec = json_object_get(r.json, "secondary_groups");
+			if (jsec == NULL || jsec->type != JSON_ARRAY || jsec->u.array.count != 1 ||
+			    (int)json_as_number(jsec->u.array.items[0]) != 7001 ||
+			    !str_eq(json_str_field(r.json, "givenname"), "Prov") ||
+			    !str_eq(json_str_field(r.json, "sn"), "Test") ||
+			    !str_eq(json_str_field(r.json, "mail"), "prov@example.org") ||
+			    !str_eq(json_str_field(r.json, "loginshell"), "/usr/bin/bash") ||
+			    !str_eq(json_str_field(r.json, "homedirectory"), "/home/prov") ||
+			    !str_eq(json_str_field(r.json, "owner"), "provtest")) {
+				fprintf(stderr, "FAIL: provtest's account changed at start %d\n", round);
+				ok = 0;
+			}
+			cix_response_free(&r);
+		}
+
 		/* 25. deleting the container removes the auto-provisioned
 		 * account too (ldap_user_forget_owner(), mirroring
 		 * dns_record_forget_owner()/pki_cert_forget_owner()) */

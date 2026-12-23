@@ -2497,34 +2497,42 @@ static void fill_user_fields(struct ldap_user *u, int uidnumber, int primarygrou
                               const char *loginshell, const char *homedirectory,
                               const char *passbcrypt, int disabled, const char *ssh_public_key)
 {
-	u->uidnumber = uidnumber;
-	u->primarygroup = primarygroup;
-	memset(u->secondary_groups, 0, sizeof(u->secondary_groups));
+	/* A caller updating one field passes the account's others back, as
+	 * pointers into *u itself. So the result is built in a copy: clearing a
+	 * field of *u first would clear the value about to be copied into it
+	 * (#834). */
+	struct ldap_user n = *u;
+
+	n.uidnumber = uidnumber;
+	n.primarygroup = primarygroup;
+	memset(n.secondary_groups, 0, sizeof(n.secondary_groups));
 	if (secondary_group_count > 0)
-		memcpy(u->secondary_groups, secondary_groups,
+		memcpy(n.secondary_groups, secondary_groups,
 		       (size_t)secondary_group_count * sizeof(*secondary_groups));
-	u->secondary_group_count = secondary_group_count;
-	memset(u->givenname, 0, sizeof(u->givenname));
+	n.secondary_group_count = secondary_group_count;
+	memset(n.givenname, 0, sizeof(n.givenname));
 	if (givenname != NULL)
-		strncpy(u->givenname, givenname, sizeof(u->givenname) - 1);
-	memset(u->sn, 0, sizeof(u->sn));
+		strncpy(n.givenname, givenname, sizeof(n.givenname) - 1);
+	memset(n.sn, 0, sizeof(n.sn));
 	if (sn != NULL)
-		strncpy(u->sn, sn, sizeof(u->sn) - 1);
-	memset(u->mail, 0, sizeof(u->mail));
+		strncpy(n.sn, sn, sizeof(n.sn) - 1);
+	memset(n.mail, 0, sizeof(n.mail));
 	if (mail != NULL)
-		strncpy(u->mail, mail, sizeof(u->mail) - 1);
-	memset(u->loginshell, 0, sizeof(u->loginshell));
+		strncpy(n.mail, mail, sizeof(n.mail) - 1);
+	memset(n.loginshell, 0, sizeof(n.loginshell));
 	if (loginshell != NULL)
-		strncpy(u->loginshell, loginshell, sizeof(u->loginshell) - 1);
-	memset(u->homedirectory, 0, sizeof(u->homedirectory));
+		strncpy(n.loginshell, loginshell, sizeof(n.loginshell) - 1);
+	memset(n.homedirectory, 0, sizeof(n.homedirectory));
 	if (homedirectory != NULL)
-		strncpy(u->homedirectory, homedirectory, sizeof(u->homedirectory) - 1);
+		strncpy(n.homedirectory, homedirectory, sizeof(n.homedirectory) - 1);
 	if (passbcrypt != NULL && passbcrypt[0] != '\0')
-		snprintf(u->passbcrypt, sizeof(u->passbcrypt), "%s", passbcrypt);
-	u->disabled = disabled ? 1 : 0;
-	memset(u->ssh_public_key, 0, sizeof(u->ssh_public_key));
+		snprintf(n.passbcrypt, sizeof(n.passbcrypt), "%s", passbcrypt);
+	n.disabled = disabled ? 1 : 0;
+	memset(n.ssh_public_key, 0, sizeof(n.ssh_public_key));
 	if (ssh_public_key != NULL)
-		strncpy(u->ssh_public_key, ssh_public_key, sizeof(u->ssh_public_key) - 1);
+		strncpy(n.ssh_public_key, ssh_public_key, sizeof(n.ssh_public_key) - 1);
+
+	*u = n;
 }
 
 /* #720: one uid, one user, so a file's owner names one account. Every

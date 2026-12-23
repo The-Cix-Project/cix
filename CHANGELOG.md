@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A provisioned container's directory account keeps its fields (#834)
+
+- **A container with `ldap_provision` whose account had a secondary group started once and was refused at the next restart** (`the account could not be created or updated (err=6)`). Each start gives the account a new secret and passes its other fields back unchanged, but the update cleared every field before copying it, from the same record. The group became 0, which names no group, and the names, mail, shell, home and ssh key became empty.
+- `test_ldap` restarts such a container twice and compares the account.
+
 ### Any user in a container can write to its /dev/stdout and /dev/stderr (#833)
 
 - **0.3.0-26 gave containers those names, and most programs could not open them.** They lead to the pipe cixd captures output with, which belonged to cixd alone. A web server that had stopped being root was refused its log and crash-looped. The pipe is now writable by whoever is in the container.
