@@ -6635,11 +6635,11 @@ async function runImageGc(dryRun) {
 }
 
 async function removeImage(name) {
-	if (!confirm("Remove image \"" + name + "\" and its whole root filesystem? The host refuses "
-	             + "while a running container or an installed package still uses it."))
+	if (!confirm("Remove image \"" + name + "\" with every package in it? The host refuses "
+	             + "while any container is made from it."))
 		return;
 	try {
-		await apiRequest("DELETE", CIX_API.deleteImage(name));
+		await apiRequest("DELETE", CIX_API.deleteImage(name) + "?packages=true");
 		showStatus("Removed image " + name);
 		if (onPageOf("images") && parseHash().name === name)
 			location.hash = "#images";

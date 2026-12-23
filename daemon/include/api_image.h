@@ -18,7 +18,7 @@
  */
 
 void handle_image_create(int fd, const char *body, size_t body_len);
-void handle_image_delete(int fd, const char *name);
+void handle_image_delete(int fd, const char *name, int with_packages);
 void handle_image_get_one(int fd, const char *name);
 void handle_image_list(int fd);
 void handle_image_version_manifest(int fd, const char *name, const char *version);

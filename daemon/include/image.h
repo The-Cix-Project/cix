@@ -123,14 +123,16 @@ int image_sweep_replaced_trees(void);
  * for "base" specifically. IMAGE_ERR_IN_USE if registry_image_in_use()
  * reports a running container still referencing it. IMAGE_ERR_HAS_PACKAGES
  * if pkg_image_has_packages() reports any package still tracked against
- * it -- remove those first, avoiding orphaned pkg.c state referencing a
+ * it, unless with_packages, when the caller has asked
+ * pkg_image_drop_refused() and drops their entries afterwards (#832) --
+ * remove those first, avoiding orphaned pkg.c state referencing a
  * deleted rootfs. Otherwise every tree in it -- each version's rootfs,
  * and any staging leftover -- is set aside through the installed discard
  * function (ADR-0343), and what is left, files only, is removed with the
  * directory. The trees' bytes are freed by a helper child afterwards, so
  * the name is free at once and the space comes back later.
  */
-enum image_error image_delete(const char *name);
+enum image_error image_delete(const char *name, int with_packages);
 
 /*
  * Renames an image directory, and with it every package row recorded

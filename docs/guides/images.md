@@ -136,7 +136,7 @@ cixctl pkg rm dnsmasq@tools
 cixctl image rm tools
 ```
 
-`image rm` is refused for `base`, for an image a running container uses, and for an image that still has packages installed — remove those first with `pkg rm NAME@IMAGE`.
+`image rm` is refused for `base`, for an image a running container uses, and for an image that still has packages installed. Remove those first with `pkg rm NAME@IMAGE`, or remove an image nothing is made from in one step with `cixctl image rm NAME --packages=true`. That is refused when a build elsewhere needs a package only this image has, and says which.
 
 ## Build images
 

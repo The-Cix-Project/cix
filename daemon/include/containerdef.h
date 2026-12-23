@@ -355,6 +355,10 @@ int containerdef_resolve_order(char out_order[][REGISTRY_NAME_MAX]);
  */
 int containerdef_list_names(char out[][REGISTRY_NAME_MAX], int max);
 
+/* 1 when a definition, running or not, is made from `image`, with its name
+ * in out_name. */
+int containerdef_uses_image(const char *image, char *out_name, size_t out_size);
+
 /*
  * Writes one synthesized, Container-shaped JSON object (ADR-0045) for
  * every persisted definition that has NO live registry entry -- i.e.

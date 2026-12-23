@@ -8948,6 +8948,107 @@ skip_resume:
 			}
 		}
 		/*
+		 * #832: an unused image goes with its packages in one request.
+		 * dropme holds the only install of dropsplit's output while the
+		 * main package is in base, so it is refused until the output is in
+		 * base too (ADR-0372). Without packages=true it is refused for
+		 * holding packages at all.
+		 */
+		{
+			static const char *const step[][2] = {
+				{ "{\"name\":\"dropsplit\"}", "dropsplit" },
+				{ "{\"name\":\"dropsplit-tool\",\"image\":\"dropme\"}", "dropsplit-tool@dropme" },
+				{ "{\"name\":\"dropsplit-tool\"}", "dropsplit-tool" },
+			};
+			char tarball_d[PATH_MAX], sha_d[65], st_d[64];
+			int d_ok, d, tries, status = 0;
+
+			d_ok = stage_fixture_tarball(scratch_dir, "dropsplit", "1.0", tarball_d,
+			                             sizeof(tarball_d), sha_d, sizeof(sha_d)) == 0 &&
+			       write_split_recipe(&client, "dropsplit", "1.0", tarball_d, sha_d, 2) == 0 &&
+			       create_image(&client, "dropme") == 0;
+			for (d = 0; d_ok && d < 3; d++) {
+				memset(&r, 0, sizeof(r));
+				if (cix_client_request(&client, "POST", "/v1/pkg/install", step[d][0], &r) != 0 ||
+				    (r.status != 202 && r.status != 200))
+					d_ok = 0;
+				cix_response_free(&r);
+				st_d[0] = '\0';
+				if (d_ok && (poll_pkg_state(&client, step[d][1], st_d, sizeof(st_d), 240) != 0 ||
+				             !str_eq(st_d, "installed")))
+					d_ok = 0;
+				if (!d_ok) {
+					fprintf(stderr, "FAIL: #832 could not install %s (state=%s)\n", step[d][1],
+					        st_d);
+					ok = 0;
+				}
+				if (!d_ok || d != 1)
+					continue;
+				memset(&r, 0, sizeof(r));
+				if (cix_client_request(&client, "DELETE", "/v1/images/dropme", NULL, &r) != 0 ||
+				    r.status != 409) {
+					fprintf(stderr, "FAIL: #832 an image with packages went without "
+					                "packages=true, status=%d\n",
+					        r.status);
+					ok = 0;
+				}
+				cix_response_free(&r);
+				for (tries = 0; tries < 100; tries++) {
+					int busy;
+
+					memset(&r, 0, sizeof(r));
+					if (cix_client_request(&client, "DELETE",
+					                       "/v1/images/dropme?packages=true", NULL, &r) != 0)
+						break;
+					busy = r.body != NULL && strstr(r.body, "package job") != NULL;
+					if (!busy && (r.status != 409 || r.body == NULL ||
+					              strstr(r.body, "dropsplit-tool@1.0-1") == NULL)) {
+						fprintf(stderr, "FAIL: #832 dropping the only install of an output "
+						                "must be a 409 naming it, got %d %s\n",
+						        r.status, r.body != NULL ? r.body : "");
+						ok = 0;
+					}
+					cix_response_free(&r);
+					if (!busy)
+						break;
+					usleep(300000);
+				}
+			}
+			for (tries = 0; d_ok && tries < 100; tries++) {
+				memset(&r, 0, sizeof(r));
+				if (cix_client_request(&client, "DELETE", "/v1/images/dropme?packages=true", NULL,
+				                       &r) != 0)
+					break;
+				status = r.status;
+				cix_response_free(&r);
+				if (status != 409)
+					break;
+				usleep(300000);
+			}
+			if (d_ok) {
+				int gone_image = 0, gone_pkg = 0;
+
+				memset(&r, 0, sizeof(r));
+				if (cix_client_request(&client, "GET", "/v1/images/dropme", NULL, &r) == 0)
+					gone_image = r.status == 404;
+				cix_response_free(&r);
+				memset(&r, 0, sizeof(r));
+				if (cix_client_request(&client, "GET", "/v1/pkg/dropsplit-tool@dropme", NULL, &r) ==
+				    0)
+					gone_pkg = r.status == 404;
+				cix_response_free(&r);
+				st_d[0] = '\0';
+				(void)poll_pkg_state(&client, "dropsplit-tool", st_d, sizeof(st_d), 1);
+				if (status != 204 || !gone_image || !gone_pkg || !str_eq(st_d, "installed")) {
+					fprintf(stderr, "FAIL: #832 want 204, the image and its package gone and "
+					                "base's kept; got %d, image gone=%d, package gone=%d, "
+					                "base's %s\n",
+					        status, gone_image, gone_pkg, st_d);
+					ok = 0;
+				}
+			}
+		}
+		/*
 		 * #668: an output's approval carried forward to the next
 		 * revision is refused, as the main package's is (#525). 1.2
 		 * declares one for multiout-tool; 1.3, copied from it, declares

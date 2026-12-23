@@ -600,15 +600,37 @@ void handle_image_get_one(int fd, const char *name)
 	jw_free(&w);
 }
 
-void handle_image_delete(int fd, const char *name)
+/*
+ * with_packages (#832) removes an image nothing uses together with every
+ * package in it. Without it, an image with packages is refused, as ever.
+ */
+void handle_image_delete(int fd, const char *name, int with_packages)
 {
-	enum image_error ierr = image_delete(name);
+	enum image_error ierr;
+	char user[REGISTRY_NAME_MAX], err[640];
 
+	if (with_packages && image_exists(name)) {
+		if (containerdef_uses_image(name, user, sizeof(user))) {
+			snprintf(err, sizeof(err), "container %s is made from this image", user);
+			respond_error(fd, 409, "Conflict", err);
+			return;
+		}
+		if (pkg_image_drop_refused(name, err, sizeof(err))) {
+			respond_error(fd, 409, "Conflict", err);
+			return;
+		}
+	}
+	ierr = image_delete(name, with_packages);
 	if (ierr != IMAGE_OK) {
 		respond_image_error(fd, ierr);
 		return;
 	}
 	pkg_image_forgotten(name); /* #382: the queue and any grant go with it */
+	if (with_packages && pkg_image_drop_packages(name) != 0) {
+		respond_error(fd, 500, "Internal Server Error",
+		              "the image is gone, but the package list without it could not be saved");
+		return;
+	}
 	http_set_blocking(fd);
 	http_write_response(fd, 204, "No Content", "application/json", "", 0);
 }

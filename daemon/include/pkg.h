@@ -1616,6 +1616,8 @@ enum pkg_error pkg_delete_start(const char *name, const char *image, pid_t *out_
  * parameter in this header.
  */
 int pkg_image_has_packages(const char *image);
+int pkg_image_drop_refused(const char *image, char *err, size_t err_size);
+int pkg_image_drop_packages(const char *image);
 
 /* Issue #124: repoint every package row recorded against old_image to
  * new_image, persisting the result. Returns the number of rows moved,

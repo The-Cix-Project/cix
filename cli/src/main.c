@@ -10513,12 +10513,23 @@ static int cmd_image_rm(const struct cix_client *c, int json_mode, int argc, cha
 {
 	struct cix_response r;
 	char path[256];
+	int i, n, with_packages = 0;
 
 	if (argc < 1) {
 		fprintf(stderr, "cixctl: image rm requires an image name\n");
 		return 2;
 	}
-	snprintf(path, sizeof(path), CIX_API_deleteImage, argv[0]);
+	for (i = 1; i < argc; i++) {
+		if (strcmp(argv[i], "--packages=true") == 0) {
+			with_packages = 1;
+		} else if (strcmp(argv[i], "--packages=false") != 0) {
+			fprintf(stderr, "cixctl: unknown image rm option '%s'\n", argv[i]);
+			return 2;
+		}
+	}
+	n = snprintf(path, sizeof(path), CIX_API_deleteImage, argv[0]);
+	if (with_packages && n > 0 && (size_t)n < sizeof(path))
+		snprintf(path + n, sizeof(path) - (size_t)n, "?packages=true");
 	if (cix_client_request(c, "DELETE", path, NULL, &r) != 0) {
 		fprintf(stderr, "cixctl: could not reach daemon\n");
 		return 1;
@@ -11713,7 +11724,7 @@ static int cmd_image(const struct cix_client *c, int json_mode, int argc, char *
 		fprintf(stderr, "usage: cixctl image create --name=NAME\n"
 		                "       cixctl image ls\n"
 		                "       cixctl image show NAME\n"
-		                "       cixctl image rm NAME\n"
+		                "       cixctl image rm NAME [--packages=true]\n"
 		                "       cixctl image manifest set --image=NAME --package=NAME "
 		                "--mode=pinned|rolling --version=VERSION\n"
 		                "       cixctl image manifest rm --image=NAME --package=NAME\n"

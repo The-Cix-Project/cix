@@ -424,7 +424,7 @@ See [`networking.md`](networking.md).
 | `image create --name=NAME` | An empty image with no packages, not even a C library, ready for `pkg install --image=NAME` |
 | `image materialize NAME` | Create the image if absent, declare its manifest from the image recipe `NAME`, and install every package in it (#141) |
 | `image ls` / `image show NAME` | List / inspect one (manifest, current version, version history) |
-| `image rm NAME` | Remove one; refused for `base`, for an image in use, or with packages installed |
+| `image rm NAME [--packages=true]` | Remove one; refused for `base`, for an image in use, or with packages installed. `--packages=true` removes the packages with it, when no container, running or not, is made from the image (#832) |
 | `image manifest set --image=NAME --package=NAME --mode=pinned\|rolling --version=VERSION` | Add or replace one manifest entry (ADR-0107). `pinned` never advances; `rolling` rebuilds onto a newer recipe version when one is published |
 | `image manifest rm --image=NAME --package=NAME` | Remove one entry |
 | `image manifest show --image=NAME --version=VERSION` | The `name@version` pairs one image **version** holds, recorded when it was produced (#398). A version produced before these records existed returns 404 |

@@ -9480,7 +9480,7 @@ paths:
         Removes an image's entire rootfs directory. Refused (400) for "base" itself
         (every container's own default, never removable); refused (409) if a running
         container still references it, or if any package (see GET /pkg) is still
-        tracked against it -- remove those first.
+        tracked against it -- remove those first, or pass `packages=true`.
       operationId: deleteImage
       x-cix-invalidates: [listImages, getImage, getImageVersionManifest, listImageRecipes, getImageRecipe, getImagePolicy]
       x-cix-permission: images:write
@@ -9488,6 +9488,18 @@ paths:
       x-cix-expose: [cli, web]
       parameters:
         - $ref: "#/components/parameters/ImageName"
+        - name: packages
+          in: query
+          required: false
+          schema:
+            type: string
+          description: >
+            `true` removes the image together with every package in it, making no
+            new versions (#832). It is then refused (409) while any container is made
+            from the image, running or not, while a package job runs, and when a
+            package in it is the only install of an output whose main package stays
+            in another image (ADR-0372). Anything else, or absent, keeps the refusal
+            of an image with packages.
       responses:
         "204":
           description: Removed

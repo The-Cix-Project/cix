@@ -33625,7 +33625,11 @@ static void op_getImage(const struct api_ctx *ctx)
 
 static void op_deleteImage(const struct api_ctx *ctx)
 {
-	handle_image_delete(ctx->fd, ctx->p[0]);
+	char packages[8];
+	int with_packages = url_query_param(ctx->req->path, "packages", packages, sizeof(packages)) == 0 &&
+	                    strcmp(packages, "true") == 0;
+
+	handle_image_delete(ctx->fd, ctx->p[0], with_packages);
 }
 
 static void op_getImageVersionManifest(const struct api_ctx *ctx)

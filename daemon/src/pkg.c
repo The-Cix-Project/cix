@@ -10015,7 +10015,7 @@ static void buildenv_compose_failed_cleanup(int chain_idx, const char *env_image
 		    strcmp(g_chains[i].buildenv_image, env_image) == 0)
 			return;
 	}
-	image_delete(env_image);
+	image_delete(env_image, 0);
 }
 
 int pkg_recipe_seed_source_offers(const char *source)
@@ -17749,7 +17749,7 @@ static void buildenv_release(int chain_idx)
 	 * install over. Reported rather than swallowed so it does not
 	 * accumulate silently, which is exactly what went unnoticed
 	 * before. */
-	if (image_delete(image) != IMAGE_OK)
+	if (image_delete(image, 0) != IMAGE_OK)
 		fprintf(stderr, "pkg: could not remove the build environment %s\n", image);
 }
 
@@ -20036,6 +20036,78 @@ static int uninstall_strands_output(const struct pkg_entry *e)
 	         "uninstall %s there first, or install %s@%s in another image",
 	         e->name, e->version, main_name, m->image, main_name, main_name, e->name, e->version);
 	return 1;
+}
+
+/*
+ * #832: may this image go with every package in it? The entries leave
+ * together, so an output is stranded only when its recipe's main package
+ * stays behind, in another image, at the same version, and no other image
+ * has that output there (uninstall_strands_output()'s rule, asked of the
+ * whole set). While a package job runs, a build may be reading this very
+ * image, so it waits. 1 when refused, with why in err.
+ */
+int pkg_image_drop_refused(const char *image, char *err, size_t err_size)
+{
+	const char *norm = normalize_image(image);
+	int i, j;
+
+	if (pkg_any_job_in_flight()) {
+		snprintf(err, err_size, "a package job is running, and its build may be reading this "
+		         "image -- try again when it has finished");
+		return 1;
+	}
+	for (i = 0; i < PKG_MAX_PACKAGES; i++) {
+		const struct pkg_entry *e = &g_packages[i];
+		char main_name[PKG_NAME_MAX];
+		const char *main_in = NULL;
+		int elsewhere = 0;
+
+		if (!e->in_use || e->state != PKG_STATE_INSTALLED || strcmp(e->image, norm) != 0)
+			continue;
+		recipe_family(e->name, main_name, sizeof(main_name));
+		if (strcmp(main_name, e->name) == 0)
+			continue;
+		for (j = 0; j < PKG_MAX_PACKAGES && !elsewhere; j++) {
+			const struct pkg_entry *o = &g_packages[j];
+
+			if (!o->in_use || o->state != PKG_STATE_INSTALLED || strcmp(o->image, norm) == 0 ||
+			    strcmp(o->version, e->version) != 0)
+				continue;
+			elsewhere = strcmp(o->name, e->name) == 0;
+			if (strcmp(o->name, main_name) == 0)
+				main_in = o->image;
+		}
+		if (!elsewhere && main_in != NULL) {
+			snprintf(err, err_size,
+			         "%s@%s is installed only here, and %s, whose recipe it comes from, is "
+			         "installed at that version in image %s: builds declaring %s as a tool "
+			         "need both (ADR-0372). Install %s in another image first",
+			         e->name, e->version, main_name, main_in, main_name, e->name);
+			return 1;
+		}
+	}
+	return 0;
+}
+
+/* Forgets every package entry of an image that is gone (#832). 0, or -1
+ * when that could not be saved. */
+int pkg_image_drop_packages(const char *image)
+{
+	const char *norm = normalize_image(image);
+	int i, dropped = 0;
+
+	for (i = 0; i < PKG_MAX_PACKAGES; i++) {
+		if (!g_packages[i].in_use || strcmp(g_packages[i].image, norm) != 0)
+			continue;
+		pkg_entry_free_files(&g_packages[i]);
+		memset(&g_packages[i], 0, sizeof(g_packages[i]));
+		dropped++;
+	}
+	if (dropped == 0)
+		return 0;
+	pkg_announce_jobs();
+	logstore_write("cixd", "info", "image %s removed with its %d package(s) (#832)", image, dropped);
+	return save_state();
 }
 
 static enum pkg_error delete_start(const char *name, const char *image, int is_stray,
@@ -26706,7 +26778,7 @@ enum pkg_error pkg_buildenv_delete(const char *name)
 	}
 	if (buildenv_in_use(name))
 		return PKG_ERR_BUSY;
-	if (image_delete(name) != IMAGE_OK)
+	if (image_delete(name, 0) != IMAGE_OK)
 		return PKG_ERR_PERSIST_FAILED;
 	return PKG_OK;
 }
@@ -26724,7 +26796,7 @@ int pkg_buildenv_reclaim(void)
 			continue;
 		if (buildenv_idle_seconds(names[i]) < PKG_BUILDENV_RETENTION_SECONDS)
 			continue;
-		if (image_delete(names[i]) == IMAGE_OK) {
+		if (image_delete(names[i], 0) == IMAGE_OK) {
 			removed++;
 			logstore_write("cixd", "info",
 			               "build environment %s reclaimed after %lld days idle -- it will be "

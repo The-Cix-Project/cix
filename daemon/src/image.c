@@ -483,7 +483,7 @@ enum image_error image_rename(const char *old_name, const char *new_name)
 	return IMAGE_OK;
 }
 
-enum image_error image_delete(const char *name)
+enum image_error image_delete(const char *name, int with_packages)
 {
 	char path[PATH_MAX];
 	char image_dir[PATH_MAX];
@@ -500,7 +500,7 @@ enum image_error image_delete(const char *name)
 		return IMAGE_ERR_PROTECTED;
 	if (registry_image_in_use(name))
 		return IMAGE_ERR_IN_USE;
-	if (pkg_image_has_packages(name))
+	if (!with_packages && pkg_image_has_packages(name))
 		return IMAGE_ERR_HAS_PACKAGES;
 
 	snprintf(image_dir, sizeof(image_dir), "%s/%s", g_images_dir, name);

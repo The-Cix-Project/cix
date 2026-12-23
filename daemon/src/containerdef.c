@@ -35,6 +35,28 @@ int containerdef_list_names(char out[][REGISTRY_NAME_MAX], int max)
 	return n;
 }
 
+int containerdef_uses_image(const char *image, char *out_name, size_t out_size)
+{
+	int i, used;
+
+	for (i = 0; i < CONTAINERDEF_MAX; i++) {
+		struct json_value *root;
+		const char *of;
+
+		if (!g_defs[i].in_use)
+			continue;
+		root = json_parse(g_defs[i].body, g_defs[i].body_len);
+		of = root != NULL ? json_as_string(json_object_get(root, "image")) : NULL;
+		used = of != NULL && strcmp(of, image) == 0;
+		json_free(root);
+		if (used) {
+			snprintf(out_name, out_size, "%s", g_defs[i].name);
+			return 1;
+		}
+	}
+	return 0;
+}
+
 static int save_state(void)
 {
 	struct json_writer w;

@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### An unused image can be removed with its packages (#832)
+
+- **`DELETE /v1/images/{name}?packages=true`** and `cixctl image rm NAME --packages=true` remove an image and every package in it in one step, with no new versions. It used to take one removal per package, each making a version: 165 for seven images left by a retired deployment. The dashboard's Remove does the same.
+- It is refused while any container, running or not, is made from the image, while a package job runs, and when a build elsewhere needs a package only that image has. The refusal names it.
+
 ### Every container has /dev/fd, /dev/stdin, /dev/stdout and /dev/stderr (#831)
 
 - **The four links the OCI runtime specification asks for are made at every start**, beside `/dev/ptmx`. Without them bash failed on `<(...)`, and a program run as root that wrote to `/dev/stderr` made a plain file there, so its messages were lost without a word.

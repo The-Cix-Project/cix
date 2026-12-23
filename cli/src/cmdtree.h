@@ -991,6 +991,11 @@ static const struct cli_node n_image_policy_subs[] = {
 	{ NULL, NULL, NULL },
 };
 
+static const char *const n_image_rm_flags[] = {
+	"--packages=",
+	NULL,
+};
+
 static const struct cli_node n_image_subs[] = {
 	{ "apply-recipe", n_image_apply_recipe_flags, NULL },
 	{ "create", n_image_create_flags, NULL },
@@ -1000,7 +1005,7 @@ static const struct cli_node n_image_subs[] = {
 	{ "materialize", NULL, NULL },
 	{ "policy", NULL, n_image_policy_subs },
 	{ "recipe", NULL, n_image_recipe_subs },
-	{ "rm", NULL, NULL },
+	{ "rm", n_image_rm_flags, NULL },
 	{ "show", NULL, NULL },
 	{ NULL, NULL, NULL },
 };
