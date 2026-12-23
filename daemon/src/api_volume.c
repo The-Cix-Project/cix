@@ -342,16 +342,36 @@ static int volume_referenced_by_container(const char *volume_name, char *out_con
  * registry_find() alone is NOT the test: since ADR-0181 the registry
  * also holds exited containers, so a container that ran once and
  * stopped would block every snapshot forever.
+ *
+ * Every container that mounts it is asked: two may share a volume, and
+ * the first being stopped says nothing about the second.
  */
+static int volume_has_container(const char *volume_name, int writable_only)
+{
+	char order[CONTAINERDEF_MAX][REGISTRY_NAME_MAX];
+	int count = containerdef_resolve_order(order);
+	int i;
+
+	for (i = 0; i < count; i++) {
+		struct registry_entry *e;
+
+		if (!container_mounts_volume(order[i], volume_name))
+			continue;
+		e = registry_find(order[i]);
+		if (e != NULL && e->running && !(writable_only && e->paused))
+			return 1;
+	}
+	return 0;
+}
+
 static int volume_has_running_container(const char *volume_name)
 {
-	char user[REGISTRY_NAME_MAX];
-	struct registry_entry *e;
+	return volume_has_container(volume_name, 0);
+}
 
-	if (!volume_referenced_by_container(volume_name, user, sizeof(user)))
-		return 0;
-	e = registry_find(user);
-	return e != NULL && e->running;
+static int volume_has_writing_container(const char *volume_name)
+{
+	return volume_has_container(volume_name, 1);
 }
 
 /*
@@ -428,6 +448,20 @@ static int volume_apply_quota(const char *volume_name, const char *dir, long lon
 	return 0;
 }
 
+/* 1, and answered, when a backup or restore is working on this volume, so
+ * what would move, remove or re-own its data waits. */
+static int refuse_while_busy(int fd, const char *name)
+{
+	const char *busy = volumebackup_busy_volume();
+
+	if (busy == NULL || strcmp(busy, name) != 0)
+		return 0;
+	respond_error(fd, 409, "Conflict",
+	              "a backup or restore of this volume is running -- try again when it has "
+	              "finished");
+	return 1;
+}
+
 /*
  * POST /v1/volumes/{name}/migrate -- move a volume's data to another
  * disk or partition, then repoint it.
@@ -451,6 +485,8 @@ void handle_volume_migrate(int fd, const char *name, const char *body, size_t bo
 		respond_error(fd, 404, "Not Found", "no such volume");
 		return;
 	}
+	if (refuse_while_busy(fd, name))
+		return;
 	root = json_parse(body, body_len);
 	if (root == NULL || root->type != JSON_OBJECT) {
 		json_free(root);
@@ -754,6 +790,8 @@ void handle_volume_quota_put(int fd, const char *name, const char *body, size_t 
 		respond_volume_error(fd, VOLUME_ERR_ADOPTED);
 		return;
 	}
+	if (refuse_while_busy(fd, name))
+		return;
 	root = json_parse(body, body_len);
 	if (root == NULL || root->type != JSON_OBJECT) {
 		json_free(root);
@@ -828,6 +866,24 @@ void handle_volume_quota_put(int fd, const char *name, const char *body, size_t 
 }
 
 /* ---- Issue #96: volume content snapshots ---- */
+/* What the last freeze froze, so its thaw leaves a container an operator
+ * paused as it was. One backup runs at a time (volumebackup.h). */
+static char g_backup_froze[CONTAINERDEF_MAX][REGISTRY_NAME_MAX];
+static int g_backup_froze_count;
+
+static void volume_thaw_frozen(void)
+{
+	int i;
+
+	for (i = 0; i < g_backup_froze_count; i++) {
+		struct registry_entry *e = registry_find(g_backup_froze[i]);
+
+		if (e != NULL && e->running && e->paused)
+			registry_set_paused(e, 0);
+	}
+	g_backup_froze_count = 0;
+}
+
 /*
  * Issue #96: freeze (or thaw) every running container mounting this
  * volume. Returns how many were acted on, or -1 if any failed.
@@ -847,9 +903,16 @@ void handle_volume_quota_put(int fd, const char *name, const char *body, size_t 
 static int volume_set_containers_paused(const char *volume_name, int freeze)
 {
 	char order[CONTAINERDEF_MAX][REGISTRY_NAME_MAX];
-	int count = containerdef_resolve_order(order);
-	int i, acted = 0, failed = 0;
+	int count, i;
 
+	if (!freeze) {
+		int thawed = g_backup_froze_count;
+
+		volume_thaw_frozen();
+		return thawed;
+	}
+	g_backup_froze_count = 0;
+	count = containerdef_resolve_order(order);
 	for (i = 0; i < count; i++) {
 		struct registry_entry *e;
 
@@ -858,30 +921,22 @@ static int volume_set_containers_paused(const char *volume_name, int freeze)
 		e = registry_find(order[i]);
 		if (e == NULL || !e->running)
 			continue;
-		if (freeze && e->paused)
+		if (e->paused)
 			continue; /* already frozen by someone else -- leave it alone */
-		if (registry_set_paused(e, freeze) != 0) {
-			failed = 1;
-			break;
+		if (registry_set_paused(e, 1) != 0) {
+			/* Undo what this call managed before giving up. */
+			volume_thaw_frozen();
+			return -1;
 		}
-		acted++;
+		snprintf(g_backup_froze[g_backup_froze_count++], REGISTRY_NAME_MAX, "%s", order[i]);
 	}
-	if (failed && freeze) {
-		/* Undo what this call managed before giving up. */
-		for (i = 0; i < count; i++) {
-			struct registry_entry *e = registry_find(order[i]);
-
-			if (e != NULL && e->running && e->paused && container_mounts_volume(order[i], volume_name))
-				registry_set_paused(e, 0);
-		}
-		return -1;
-	}
-	return acted;
+	return g_backup_froze_count;
 }
 
 static const struct volumebackup_hooks g_volumebackup_hooks = {
-	volume_has_running_container,
-	volume_set_containers_paused,
+	.is_running = volume_has_running_container,
+	.is_writable = volume_has_writing_container,
+	.set_paused = volume_set_containers_paused,
 };
 
 /*
@@ -928,6 +983,16 @@ static void respond_volumebackup_error(int fd, enum volumebackup_error e)
 	case VOLUMEBACKUP_ERR_INVALID:
 		respond_error(fd, 400, "Bad Request", "invalid request");
 		break;
+	case VOLUMEBACKUP_ERR_BUSY: {
+		char msg[256];
+
+		snprintf(msg, sizeof(msg),
+		         "a backup or restore of volume \"%s\" is running, and one runs at a time -- "
+		         "try again when it has finished",
+		         volumebackup_busy_volume() != NULL ? volumebackup_busy_volume() : "");
+		respond_error(fd, 409, "Conflict", msg);
+		break;
+	}
 	case VOLUMEBACKUP_ERR_ADOPTED:
 		respond_error(fd, 409, "Conflict",
 		              "this is an adopted volume (ADR-0390): Cix never snapshots or restores an "
@@ -1079,15 +1144,54 @@ void handle_volume_backup_policy_put(int fd, const char *name, const char *body,
 	handle_volume_backups_get(fd, name);
 }
 
-void handle_volume_backup_now(int fd, const char *name)
+/*
+ * #836: a backup, a restore or a removal, for the request being served.
+ * begin's checks run here; the copying runs in a helper child while the
+ * request waits (volbackup_submit()), and the request is then served
+ * again from the start, where volbackup_wait() says it is done. So a
+ * handler asks that first, and begins only when nothing was asked yet.
+ * 1 when the request has its answer, or is waiting for one.
+ */
+static int volbackup_answered(int fd, const char *name)
 {
-	enum volumebackup_error verr = volumebackup_take(name, &g_volumebackup_hooks);
+	switch (volbackup_wait()) {
+	case VOLBACKUP_WAIT_NONE:
+		return 0;
+	case VOLBACKUP_WAIT_DONE:
+		handle_volume_backups_get(fd, name);
+		return 1;
+	case VOLBACKUP_WAIT_FAILED:
+		respond_error(fd, 500, "Internal Server Error", volumebackup_last_error()[0] != '\0'
+		                  ? volumebackup_last_error()
+		                  : "the work did not finish");
+		return 1;
+	case VOLBACKUP_WAIT_UNAVAILABLE:
+	default:
+		respond_error(fd, 503, "Service Unavailable",
+		              "the work could not be started -- try again shortly");
+		return 1;
+	}
+}
 
+static void volbackup_begun(int fd, enum volumebackup_error verr,
+                            const struct volumebackup_job *job)
+{
 	if (verr != VOLUMEBACKUP_OK) {
 		respond_volumebackup_error(fd, verr);
 		return;
 	}
-	handle_volume_backups_get(fd, name);
+	if (volbackup_submit(job) != 0)
+		respond_error(fd, 503, "Service Unavailable",
+		              "the work could not be started -- try again shortly");
+}
+
+void handle_volume_backup_now(int fd, const char *name)
+{
+	struct volumebackup_job job;
+
+	if (volbackup_answered(fd, name))
+		return;
+	volbackup_begun(fd, volumebackup_begin_take(name, &g_volumebackup_hooks, &job), &job);
 }
 
 /*
@@ -1099,7 +1203,7 @@ void handle_volume_restore(int fd, const char *name, const char *body, size_t bo
 {
 	struct json_value *root = json_parse(body, body_len);
 	const char *stamp, *confirm;
-	enum volumebackup_error verr;
+	struct volumebackup_job job;
 
 	if (root == NULL || root->type != JSON_OBJECT) {
 		json_free(root);
@@ -1120,24 +1224,19 @@ void handle_volume_restore(int fd, const char *name, const char *body, size_t bo
 		respond_error(fd, 400, "Bad Request", "snapshot is required");
 		return;
 	}
-	verr = volumebackup_restore(name, stamp, &g_volumebackup_hooks);
+	if (!volbackup_answered(fd, name))
+		volbackup_begun(fd, volumebackup_begin_restore(name, stamp, &g_volumebackup_hooks, &job),
+		                &job);
 	json_free(root);
-	if (verr != VOLUMEBACKUP_OK) {
-		respond_volumebackup_error(fd, verr);
-		return;
-	}
-	handle_volume_backups_get(fd, name);
 }
 
 void handle_volume_backup_delete(int fd, const char *name, const char *stamp)
 {
-	enum volumebackup_error verr = volumebackup_delete_snapshot(name, stamp);
+	struct volumebackup_job job;
 
-	if (verr != VOLUMEBACKUP_OK) {
-		respond_volumebackup_error(fd, verr);
+	if (volbackup_answered(fd, name))
 		return;
-	}
-	handle_volume_backups_get(fd, name);
+	volbackup_begun(fd, volumebackup_begin_delete(name, stamp, &job), &job);
 }
 
 void handle_volume_delete(int fd, const char *name)
@@ -1149,6 +1248,8 @@ void handle_volume_delete(int fd, const char *name)
 		respond_error(fd, 404, "Not Found", "no such volume");
 		return;
 	}
+	if (refuse_while_busy(fd, name))
+		return;
 	if (volume_referenced_by_container(name, user, sizeof(user))) {
 		char msg[256];
 

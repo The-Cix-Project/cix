@@ -13,6 +13,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 
 /*
  * Where snapshots live on the backup disk. One directory per volume,
@@ -248,18 +249,14 @@ static int compare_stamp_desc(const void *a, const void *b)
 	return strcmp(sb->stamp, sa->stamp);
 }
 
-int volumebackup_list(const char *volume_name, struct volumebackup_snapshot *out, int cap)
+/* One volume's snapshots in dir, newest first. A name with a leading dot
+ * is a copy being made or a tree being removed, and is not one. */
+static int list_dir(const char *dir, struct volumebackup_snapshot *out, int cap)
 {
-	char root[PATH_MAX];
-	char dir[PATH_MAX];
-	DIR *d;
+	DIR *d = opendir(dir);
 	struct dirent *ent;
 	int count = 0;
 
-	if (store_root(root, sizeof(root)) != 0)
-		return 0;
-	snprintf(dir, sizeof(dir), "%s/%s", root, volume_name);
-	d = opendir(dir);
 	if (d == NULL)
 		return 0;
 	while ((ent = readdir(d)) != NULL && count < cap) {
@@ -272,6 +269,17 @@ int volumebackup_list(const char *volume_name, struct volumebackup_snapshot *out
 	closedir(d);
 	qsort(out, (size_t)count, sizeof(out[0]), compare_stamp_desc);
 	return count;
+}
+
+int volumebackup_list(const char *volume_name, struct volumebackup_snapshot *out, int cap)
+{
+	char root[PATH_MAX];
+	char dir[PATH_MAX];
+
+	if (store_root(root, sizeof(root)) != 0)
+		return 0;
+	snprintf(dir, sizeof(dir), "%s/%s", root, volume_name);
+	return list_dir(dir, out, cap);
 }
 
 void volumebackup_write_list_json(struct json_writer *w, const char *volume_name)
@@ -290,62 +298,106 @@ void volumebackup_write_list_json(struct json_writer *w, const char *volume_name
 	jw_arr_close(w);
 }
 
-/* Trims to the newest `retain` snapshots. Runs after a successful
- * snapshot, never before -- deleting the oldest to make room for one
- * that then fails would lose history for nothing. */
-static void trim_to_retention(const char *volume_name, int retain)
+/* The job running now. One at a time: two copies would only share the
+ * disk, and one job is one volume held. */
+static char g_busy_volume[VOLUME_NAME_MAX];
+static int g_busy_holds;
+
+const char *volumebackup_busy_volume(void)
 {
-	struct volumebackup_snapshot snaps[VOLUMEBACKUP_MAX_SNAPSHOTS];
-	char root[PATH_MAX];
-	int n, i;
-
-	if (retain <= 0)
-		retain = VOLUMEBACKUP_DEFAULT_RETAIN;
-	if (store_root(root, sizeof(root)) != 0)
-		return;
-	n = volumebackup_list(volume_name, snaps, VOLUMEBACKUP_MAX_SNAPSHOTS);
-	for (i = retain; i < n; i++) {
-		char path[PATH_MAX];
-
-		snprintf(path, sizeof(path), "%s/%s/%s", root, volume_name, snaps[i].stamp);
-		persist_remove_tree(path);
-	}
+	return g_busy_volume[0] != '\0' ? g_busy_volume : NULL;
 }
 
-/*
- * Thaws whatever this call froze. Called on every exit path after the
- * freeze, including the failures: a copy that fails must not leave a
- * container frozen, or a missed backup becomes an outage.
- */
-static void thaw_if_paused(const char *volume_name, const struct volumebackup_hooks *hooks,
-                           int paused)
+int volumebackup_holds(const char *volume_name)
 {
-	if (!paused || hooks == NULL || hooks->set_paused == NULL)
-		return;
-	hooks->set_paused(volume_name, 0);
+	return g_busy_holds && volume_name != NULL && strcmp(g_busy_volume, volume_name) == 0;
 }
 
-enum volumebackup_error volumebackup_take(const char *volume_name,
-                                          const struct volumebackup_hooks *hooks)
+/* Why the last job that failed did, for the request that asked for it. */
+static char g_job_error[160];
+
+const char *volumebackup_last_error(void)
+{
+	return g_job_error;
+}
+
+/* The volume and the store, as every job needs them. */
+static enum volumebackup_error begin_common(struct volumebackup_job *job, const char *volume_name,
+                                            struct volume **out_v)
 {
 	struct volume *v = volume_find(volume_name);
 	char root[PATH_MAX];
-	char src[PATH_MAX];
-	char dst[PATH_MAX];
-	char stamp[VOLUMEBACKUP_STAMP_MAX];
-	time_t now = time(NULL);
 	int rc;
-	/* Whether this call froze anything, so every exit path below thaws
-	 * it again -- leaving a container frozen because a copy failed
-	 * would turn a missed backup into an outage. */
-	int paused = 0;
 
+	memset(job, 0, sizeof(*job));
 	if (v == NULL)
 		return VOLUMEBACKUP_ERR_NOT_FOUND;
 	/* ADR-0390: an adopted volume is an existing filesystem Cix did not
 	 * create; a restore would empty it first. Never snapshot or restore. */
 	if (v->adopted)
 		return VOLUMEBACKUP_ERR_ADOPTED;
+	if (g_busy_volume[0] != '\0')
+		return VOLUMEBACKUP_ERR_BUSY;
+	rc = store_root(root, sizeof(root));
+	if (rc == -2)
+		return VOLUMEBACKUP_ERR_DISK_NOT_READY;
+	if (rc != 0)
+		return VOLUMEBACKUP_ERR_NO_DISK;
+	if (snprintf(job->dir, sizeof(job->dir), "%s/%s", root, volume_name) >=
+	    (int)sizeof(job->dir))
+		return VOLUMEBACKUP_ERR_INVALID;
+	if (volume_host_path(v, job->data, sizeof(job->data)) != 0)
+		return VOLUMEBACKUP_ERR_COPY_FAILED;
+	snprintf(job->volume, sizeof(job->volume), "%s", volume_name);
+	*out_v = v;
+	return VOLUMEBACKUP_OK;
+}
+
+static void hold(const struct volumebackup_job *job, int holds)
+{
+	snprintf(g_busy_volume, sizeof(g_busy_volume), "%s", job->volume);
+	g_busy_holds = holds;
+}
+
+static void release(void)
+{
+	g_busy_volume[0] = '\0';
+	g_busy_holds = 0;
+}
+
+/* Why a take did not begin, for the volume's status. A name that is no
+ * volume has none, and a busy store is not this volume's failure. */
+static void record_not_begun(const char *volume_name, enum volumebackup_error e)
+{
+	switch (e) {
+	case VOLUMEBACKUP_ERR_DISK_NOT_READY:
+		record_attempt(volume_name, 0, "the configured backup disk is not mounted");
+		break;
+	case VOLUMEBACKUP_ERR_NO_DISK:
+		record_attempt(volume_name, 0, "no backup disk configured");
+		break;
+	case VOLUMEBACKUP_ERR_COPY_FAILED:
+		record_attempt(volume_name, 0, "could not resolve the volume's own path");
+		break;
+	default:
+		break;
+	}
+}
+
+enum volumebackup_error volumebackup_begin_take(const char *volume_name,
+                                                const struct volumebackup_hooks *hooks,
+                                                struct volumebackup_job *job)
+{
+	struct volume *v = NULL;
+	enum volumebackup_error e = begin_common(job, volume_name, &v);
+
+	if (e != VOLUMEBACKUP_OK) {
+		record_not_begun(volume_name, e);
+		return e;
+	}
+	job->kind = VOLUMEBACKUP_JOB_TAKE;
+	job->retain = v->backup_retain > 0 ? v->backup_retain : VOLUMEBACKUP_DEFAULT_RETAIN;
+	stamp_now(job->stamp, sizeof(job->stamp), time(NULL));
 	/*
 	 * A live writer means the copy captures whatever was on disk at
 	 * that moment, so a file being written mid-copy is caught
@@ -353,10 +405,11 @@ enum volumebackup_error volumebackup_take(const char *volume_name,
 	 * default: a service container is normally `restart: always` and
 	 * never stops, so an unconditional refusal would mean "never back
 	 * this up", quietly, for exactly the volumes that most need it.
-	 * allow_while_running is the operator saying their data tolerates
+	 * VOLUME_RUNNING_ALLOW is the operator saying their data tolerates
 	 * a crash-consistent copy, which for a home or config tree it
 	 * generally does.
 	 */
+	job->quiet = v->backup_while_running != VOLUME_RUNNING_ALLOW;
 	if (hooks != NULL && hooks->is_running != NULL && hooks->is_running(volume_name)) {
 		if (v->backup_while_running == VOLUME_RUNNING_REFUSE) {
 			record_attempt(volume_name, 0, "a container mounting this volume is running");
@@ -364,67 +417,44 @@ enum volumebackup_error volumebackup_take(const char *volume_name,
 		}
 		if (v->backup_while_running == VOLUME_RUNNING_PAUSE) {
 			if (hooks->set_paused == NULL || hooks->set_paused(volume_name, 1) < 0) {
-				record_attempt(volume_name, 0, "could not pause the containers using this volume");
+				record_attempt(volume_name, 0,
+				               "could not pause the containers using this volume");
 				return VOLUMEBACKUP_ERR_IN_USE_RUNNING;
 			}
-			paused = 1;
+			job->paused = 1;
 		}
 	}
-	rc = store_root(root, sizeof(root));
-	if (rc == -2) {
-		thaw_if_paused(volume_name, hooks, paused);
-		record_attempt(volume_name, 0, "the configured backup disk is not mounted");
-		return VOLUMEBACKUP_ERR_DISK_NOT_READY;
-	}
-	if (rc != 0) {
-		thaw_if_paused(volume_name, hooks, paused);
-		record_attempt(volume_name, 0, "no backup disk configured");
-		return VOLUMEBACKUP_ERR_NO_DISK;
-	}
-	if (volume_host_path(v, src, sizeof(src)) != 0) {
-		thaw_if_paused(volume_name, hooks, paused);
-		record_attempt(volume_name, 0, "could not resolve the volume's own path");
-		return VOLUMEBACKUP_ERR_COPY_FAILED;
-	}
-
-	stamp_now(stamp, sizeof(stamp), now);
-	snprintf(dst, sizeof(dst), "%s/%s/%s", root, volume_name, stamp);
-	if (persist_mkdir_p(dst) != 0 || treecopy_recursive(src, dst) != 0) {
-		/* A partial copy is not a snapshot. Remove it rather than
-		 * leaving something that will later be restored as if whole. */
-		persist_remove_tree(dst);
-		thaw_if_paused(volume_name, hooks, paused);
-		record_attempt(volume_name, 0, "copying the volume's data failed");
-		return VOLUMEBACKUP_ERR_COPY_FAILED;
-	}
-	/* Thawed as soon as the copy is done -- retention and bookkeeping
-	 * below touch the backup store, never the volume, so holding the
-	 * freeze through them would be downtime for nothing. */
-	thaw_if_paused(volume_name, hooks, paused);
-
-	trim_to_retention(volume_name, v->backup_retain);
-	volume_note_backup_taken(volume_name, now);
-	record_attempt(volume_name, 1, "");
+	hold(job, job->quiet);
 	return VOLUMEBACKUP_OK;
 }
 
-enum volumebackup_error volumebackup_restore(const char *volume_name, const char *stamp,
-                                             const struct volumebackup_hooks *hooks)
+/* A snapshot's name from a request. A leading dot would name a copy
+ * still being made or removed, and "..". */
+static int stamp_is_valid(const char *stamp)
 {
-	struct volume *v = volume_find(volume_name);
-	char root[PATH_MAX];
-	char src[PATH_MAX];
-	char dst[PATH_MAX];
-	struct stat st;
-	int rc;
+	return stamp != NULL && stamp[0] != '\0' && stamp[0] != '.' && strchr(stamp, '/') == NULL &&
+	       strlen(stamp) < VOLUMEBACKUP_STAMP_MAX;
+}
 
-	if (v == NULL)
-		return VOLUMEBACKUP_ERR_NOT_FOUND;
-	/* ADR-0390: an adopted volume is an existing filesystem Cix did not
-	 * create; a restore would empty it first. Never snapshot or restore. */
-	if (v->adopted)
-		return VOLUMEBACKUP_ERR_ADOPTED;
-	if (stamp == NULL || stamp[0] == '\0' || strchr(stamp, '/') != NULL)
+static int snapshot_exists(const struct volumebackup_job *job)
+{
+	char path[PATH_MAX];
+	struct stat st;
+
+	return snprintf(path, sizeof(path), "%s/%s", job->dir, job->stamp) < (int)sizeof(path) &&
+	       lstat(path, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+enum volumebackup_error volumebackup_begin_restore(const char *volume_name, const char *stamp,
+                                                   const struct volumebackup_hooks *hooks,
+                                                   struct volumebackup_job *job)
+{
+	struct volume *v = NULL;
+	enum volumebackup_error e = begin_common(job, volume_name, &v);
+
+	if (e != VOLUMEBACKUP_OK)
+		return e;
+	if (!stamp_is_valid(stamp))
 		return VOLUMEBACKUP_ERR_INVALID;
 	/* Always refused while running, whatever the volume's snapshot
 	 * policy says: this replaces data rather than reading it, and no
@@ -432,58 +462,233 @@ enum volumebackup_error volumebackup_restore(const char *volume_name, const char
 	 * live process safe. */
 	if (hooks != NULL && hooks->is_running != NULL && hooks->is_running(volume_name))
 		return VOLUMEBACKUP_ERR_IN_USE_RUNNING;
-	rc = store_root(root, sizeof(root));
-	if (rc == -2)
-		return VOLUMEBACKUP_ERR_DISK_NOT_READY;
-	if (rc != 0)
-		return VOLUMEBACKUP_ERR_NO_DISK;
-
-	snprintf(src, sizeof(src), "%s/%s/%s", root, volume_name, stamp);
-	if (stat(src, &st) != 0 || !S_ISDIR(st.st_mode))
+	job->kind = VOLUMEBACKUP_JOB_RESTORE;
+	snprintf(job->stamp, sizeof(job->stamp), "%s", stamp);
+	if (!snapshot_exists(job))
 		return VOLUMEBACKUP_ERR_NO_SUCH_SNAPSHOT;
-	if (volume_host_path(v, dst, sizeof(dst)) != 0)
-		return VOLUMEBACKUP_ERR_COPY_FAILED;
-
-	/*
-	 * Replace, not merge. Copying over the existing tree would leave
-	 * files that the snapshot does not contain, so the result would be
-	 * neither the old state nor the backed-up one -- and a restore that
-	 * produces a third thing nobody has ever seen is worse than a
-	 * refusal.
-	 */
-	persist_remove_tree(dst);
-	if (persist_mkdir_p(dst) != 0 || treecopy_recursive(src, dst) != 0)
-		return VOLUMEBACKUP_ERR_COPY_FAILED;
+	hold(job, 1);
 	return VOLUMEBACKUP_OK;
 }
 
-enum volumebackup_error volumebackup_delete_snapshot(const char *volume_name, const char *stamp)
+enum volumebackup_error volumebackup_begin_delete(const char *volume_name, const char *stamp,
+                                                  struct volumebackup_job *job)
 {
-	char root[PATH_MAX];
-	char path[PATH_MAX];
-	struct stat st;
+	struct volume *v = NULL;
+	enum volumebackup_error e = begin_common(job, volume_name, &v);
 
-	if (stamp == NULL || stamp[0] == '\0' || strchr(stamp, '/') != NULL)
+	if (e != VOLUMEBACKUP_OK)
+		return e;
+	if (!stamp_is_valid(stamp))
 		return VOLUMEBACKUP_ERR_INVALID;
-	if (store_root(root, sizeof(root)) != 0)
-		return VOLUMEBACKUP_ERR_NO_DISK;
-	snprintf(path, sizeof(path), "%s/%s/%s", root, volume_name, stamp);
-	if (stat(path, &st) != 0 || !S_ISDIR(st.st_mode))
+	job->kind = VOLUMEBACKUP_JOB_DELETE;
+	snprintf(job->stamp, sizeof(job->stamp), "%s", stamp);
+	if (!snapshot_exists(job))
 		return VOLUMEBACKUP_ERR_NO_SUCH_SNAPSHOT;
-	persist_remove_tree(path);
+	hold(job, 0);
 	return VOLUMEBACKUP_OK;
 }
 
-int volumebackup_sweep(time_t now, const struct volumebackup_hooks *hooks)
+/*
+ * The child's half: everything below, to volumebackup_job_finish(), runs
+ * in a helper (#836). It reads only the job and the disk.
+ */
+
+/* A name no listing shows, for a copy being made or a tree being
+ * removed: volumebackup_list() skips a leading dot. */
+static int hidden_path(const struct volumebackup_job *job, const char *stamp, char *out,
+                       size_t out_size)
+{
+	return snprintf(out, out_size, "%s/.%s", job->dir, stamp) < (int)out_size ? 0 : -1;
+}
+
+/* Removes one snapshot. It leaves the listing first, at once, so a
+ * removal that does not finish never leaves half a snapshot that looks
+ * whole; what is left is cleared by the next take. */
+static int remove_snapshot(const struct volumebackup_job *job, const char *stamp)
+{
+	char path[PATH_MAX], aside[PATH_MAX];
+
+	if (snprintf(path, sizeof(path), "%s/%s", job->dir, stamp) >= (int)sizeof(path) ||
+	    hidden_path(job, stamp, aside, sizeof(aside)) != 0 || rename(path, aside) != 0)
+		return -1;
+	return persist_remove_tree(aside);
+}
+
+/* What an interrupted take or removal left behind. */
+static void clear_leftovers(const struct volumebackup_job *job)
+{
+	DIR *d = opendir(job->dir);
+	struct dirent *ent;
+
+	if (d == NULL)
+		return;
+	while ((ent = readdir(d)) != NULL) {
+		char path[PATH_MAX];
+
+		if (ent->d_name[0] != '.' || strcmp(ent->d_name, ".") == 0 ||
+		    strcmp(ent->d_name, "..") == 0)
+			continue;
+		if (snprintf(path, sizeof(path), "%s/%s", job->dir, ent->d_name) < (int)sizeof(path))
+			persist_remove_tree(path);
+	}
+	closedir(d);
+}
+
+/* Trims to the newest `retain` snapshots. Runs after a successful
+ * snapshot, never before -- deleting the oldest to make room for one
+ * that then fails would lose history for nothing. */
+static void trim_to_retention(const struct volumebackup_job *job)
+{
+	struct volumebackup_snapshot snaps[VOLUMEBACKUP_MAX_SNAPSHOTS];
+	int n = list_dir(job->dir, snaps, VOLUMEBACKUP_MAX_SNAPSHOTS);
+	int i;
+
+	for (i = job->retain; i < n; i++)
+		remove_snapshot(job, snaps[i].stamp);
+}
+
+static int run_take(const struct volumebackup_job *job)
+{
+	char partial[PATH_MAX];
+
+	clear_leftovers(job);
+	if (hidden_path(job, job->stamp, partial, sizeof(partial)) != 0)
+		return -1;
+	if (persist_mkdir_p(partial) != 0 || treecopy_recursive(job->data, partial) != 0) {
+		persist_remove_tree(partial);
+		return -1;
+	}
+	return 0;
+}
+
+/*
+ * Replace, not merge. Copying over the existing tree would leave files
+ * that the snapshot does not contain, so the result would be neither the
+ * old state nor the backed-up one -- and a restore that produces a third
+ * thing nobody has ever seen is worse than a refusal. The volume's own
+ * directory stays: its size limit and its no-copy-on-write flag are on it.
+ */
+static int run_restore(const struct volumebackup_job *job)
+{
+	char from[PATH_MAX];
+	DIR *d;
+	struct dirent *ent;
+	int rc = 0;
+
+	if (snprintf(from, sizeof(from), "%s/%s", job->dir, job->stamp) >= (int)sizeof(from))
+		return -1;
+	d = opendir(job->data);
+	if (d == NULL)
+		return -1;
+	while (rc == 0 && (ent = readdir(d)) != NULL) {
+		char path[PATH_MAX];
+		struct stat st;
+
+		if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0)
+			continue;
+		if (snprintf(path, sizeof(path), "%s/%s", job->data, ent->d_name) >=
+		        (int)sizeof(path) ||
+		    lstat(path, &st) != 0)
+			rc = -1;
+		else
+			rc = S_ISDIR(st.st_mode) ? persist_remove_tree(path) : unlink(path);
+	}
+	closedir(d);
+	return rc == 0 ? treecopy_recursive(from, job->data) : -1;
+}
+
+int volumebackup_job_run(const struct volumebackup_job *job)
+{
+	switch (job->kind) {
+	case VOLUMEBACKUP_JOB_TAKE:
+		return run_take(job);
+	case VOLUMEBACKUP_JOB_TRIM:
+		trim_to_retention(job);
+		return 0;
+	case VOLUMEBACKUP_JOB_RESTORE:
+		return run_restore(job);
+	case VOLUMEBACKUP_JOB_DELETE:
+		return remove_snapshot(job, job->stamp);
+	}
+	return -1;
+}
+
+/* The daemon's half again. */
+
+static void thaw(struct volumebackup_job *job, const struct volumebackup_hooks *hooks)
+{
+	if (job->paused && hooks != NULL && hooks->set_paused != NULL)
+		hooks->set_paused(job->volume, 0);
+	job->paused = 0;
+}
+
+void volumebackup_job_abort(struct volumebackup_job *job, const struct volumebackup_hooks *hooks)
+{
+	thaw(job, hooks);
+	release();
+	if (job->kind == VOLUMEBACKUP_JOB_TAKE)
+		record_attempt(job->volume, 0, "the backup could not be started");
+}
+
+enum volumebackup_error volumebackup_job_finish(struct volumebackup_job *job, int child_ok,
+                                                const struct volumebackup_hooks *hooks, int *again)
+{
+	char partial[PATH_MAX], final[PATH_MAX];
+	int written_to;
+
+	*again = 0;
+	if (job->kind != VOLUMEBACKUP_JOB_TAKE) {
+		release();
+		/* The snapshot a trim follows is already recorded. */
+		if (child_ok || job->kind == VOLUMEBACKUP_JOB_TRIM)
+			return VOLUMEBACKUP_OK;
+		snprintf(g_job_error, sizeof(g_job_error), "%s",
+		         job->kind == VOLUMEBACKUP_JOB_RESTORE
+		             ? "the restore did not finish, so this volume's contents are incomplete -- "
+		               "restore it again before starting anything that uses it"
+		             : "the snapshot could not be removed whole; the rest is cleared by the "
+		               "next backup");
+		return VOLUMEBACKUP_ERR_COPY_FAILED;
+	}
+	/* Asked before the thaw, which is what lets the paused ones write. */
+	written_to = job->quiet && hooks != NULL && hooks->is_writable != NULL &&
+	             hooks->is_writable(job->volume);
+	thaw(job, hooks);
+	if (!child_ok || written_to ||
+	    hidden_path(job, job->stamp, partial, sizeof(partial)) != 0 ||
+	    snprintf(final, sizeof(final), "%s/%s", job->dir, job->stamp) >= (int)sizeof(final) ||
+	    rename(partial, final) != 0) {
+		/* Never listed, so never restored as if whole. */
+		release();
+		snprintf(g_job_error, sizeof(g_job_error), "%s",
+		         child_ok && written_to
+		             ? "a container using this volume ran while it was being copied"
+		             : "copying the volume's data failed");
+		record_attempt(job->volume, 0, g_job_error);
+		return VOLUMEBACKUP_ERR_COPY_FAILED;
+	}
+	volume_note_backup_taken(job->volume, time(NULL));
+	record_attempt(job->volume, 1, "");
+	/* The oldest go in a second child: until here nothing was sure to be
+	 * kept. It holds nothing, since it never reads the volume. */
+	job->kind = VOLUMEBACKUP_JOB_TRIM;
+	hold(job, 0);
+	*again = 1;
+	return VOLUMEBACKUP_OK;
+}
+
+int volumebackup_sweep_names(char names[][VOLUME_NAME_MAX], int cap,
+                             const struct volumebackup_hooks *hooks)
 {
 	struct volume list[VOLUME_MAX];
-	int n, i, taken = 0;
+	int n, i, count = 0;
 
 	if (!g_enabled || g_disk[0] == '\0')
 		return 0;
 	n = volume_list(list, VOLUME_MAX);
-	for (i = 0; i < n; i++) {
-		if (!list[i].backup_enabled)
+	for (i = 0; i < n && count < cap; i++) {
+		/* ADR-0390: an adopted volume is never snapshotted. */
+		if (!list[i].backup_enabled || list[i].adopted)
 			continue;
 		/*
 		 * No per-volume due check any more (ADR-0257). Being called IS
@@ -494,21 +699,20 @@ int volumebackup_sweep(time_t now, const struct volumebackup_hooks *hooks)
 		 */
 		/*
 		 * A volume whose container is running and has not opted into
-		 * crash-consistent copies is skipped BEFORE take() is called,
-		 * so no failed attempt is recorded. It is a normal, expected
-		 * state for a workload that stays up; recording a failure
-		 * every interval would fill the status with something the
-		 * operator already knows and drown the real failures in it.
-		 * The state is visible either way -- the volume's own policy
-		 * says whether it can be backed up while running.
+		 * crash-consistent copies is skipped here, so no failed attempt
+		 * is recorded. It is a normal, expected state for a workload
+		 * that stays up; recording a failure every interval would fill
+		 * the status with something the operator already knows and drown
+		 * the real failures in it. The state is visible either way --
+		 * the volume's own policy says whether it can be backed up
+		 * while running.
 		 */
 		if (list[i].backup_while_running == VOLUME_RUNNING_REFUSE && hooks != NULL &&
 		    hooks->is_running != NULL && hooks->is_running(list[i].name))
 			continue;
-		if (volumebackup_take(list[i].name, hooks) == VOLUMEBACKUP_OK)
-			taken++;
+		snprintf(names[count++], VOLUME_NAME_MAX, "%s", list[i].name);
 	}
-	return taken;
+	return count;
 }
 
 void volumebackup_write_status_json(struct json_writer *w, const char *volume_name)

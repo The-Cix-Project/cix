@@ -8121,7 +8121,7 @@ static int action_system_backup(const char *params, char *reason, size_t reason_
 
 static int action_volume_backup(const char *params, char *reason, size_t reason_size)
 {
-	int taken;
+	int started;
 
 	(void)params;
 	if (!volumebackup_enabled()) {
@@ -8129,8 +8129,16 @@ static int action_volume_backup(const char *params, char *reason, size_t reason_
 		         "volume backups are disabled -- enable them in PUT /v1/volume-backup-config");
 		return -1;
 	}
-	taken = volumebackup_sweep_now();
-	snprintf(reason, reason_size, "snapshotted %d volume(s)", taken);
+	started = volumebackup_sweep_now();
+	if (started < 0) {
+		snprintf(reason, reason_size, "the last volume backup has not finished yet");
+		return -1;
+	}
+	/* #836: each is copied in a helper child, one after another. */
+	snprintf(reason, reason_size,
+	         "started backing up %d volume(s) -- each volume's own backup status says how it "
+	         "ended",
+	         started);
 	return 0;
 }
 
@@ -14831,13 +14839,6 @@ static void handle_backup_config_put(int fd, const char *body, size_t body_len)
 	}
 }
 
-/* Wrapped so the scheduler action above needs neither volumebackup.h's
- * sweep signature nor api_volume.h's hooks accessor in scope. */
-static int volumebackup_sweep_now(void)
-{
-	return volumebackup_sweep(time(NULL), api_volume_backup_hooks());
-}
-
 /*
  * Where a snapshot goes: backup.json on the configured backup disk. 0
  * with the path in target_path, or -1 when there is nowhere to write it,
@@ -17241,6 +17242,16 @@ static int body_reference_gone(const struct json_value *root, int ldap_client,
 				         "volume %s is on disk %s, which is not here or not mounted -- the "
 				         "container starts when it is back (#745)",
 				         vname, volume_find(vname)->disk);
+				return 409;
+			}
+			/* #836: a restore is replacing the volume's contents, or a
+			 * copy that must see no writer is reading them, in a helper
+			 * child. Retried like the disk above. */
+			if (vname != NULL && volumebackup_holds(vname)) {
+				snprintf(err, err_size,
+				         "volume %s is being backed up or restored -- the container starts "
+				         "when that has finished (#836)",
+				         vname);
 				return 409;
 			}
 		}
@@ -22008,6 +22019,13 @@ static void handle_container_volume_attach(int fd, const char *container_name, c
 		respond_error(fd, 404, "Not Found",
 		              "no such volume -- create it first (POST /v1/volumes); a container is "
 		              "never given a volume that does not already exist");
+		return;
+	}
+	if (volumebackup_holds(vname)) {
+		json_free(req);
+		respond_error(fd, 409, "Conflict",
+		              "this volume is being backed up or restored -- try again when that has "
+		              "finished");
 		return;
 	}
 
@@ -37545,6 +37563,7 @@ enum park_kind {
 	PARK_EVENTSCHECK,
 	PARK_MODESWITCH,
 	PARK_ROOTFS,
+	PARK_VOLBACKUP,
 	PARK_KINDS
 };
 
@@ -37587,6 +37606,8 @@ struct park {
 	/* PARK_MODESWITCH (ADR-0398): the switch the child sends; its
 	 * struct modeswitch_result goes to the memfd */
 	struct modeswitch_job *ms_job;
+	/* PARK_VOLBACKUP (#836): the backup, restore or removal the child does */
+	struct volumebackup_job *vb_job;
 	/* PARK_ROOTFS (ADR-0421): the two trees the child compares, and what
 	 * the answer names; its JSON goes to the memfd */
 	char rf_container[REGISTRY_NAME_MAX];
@@ -37624,7 +37645,9 @@ struct park {
  * record only counts what is waiting on them; it is never queued here.
  * USB mode switches (ADR-0398): one at a time, since two devices
  * re-enumerating together would make each one's return harder to read,
- * and 4 waiting.
+ * and 4 waiting. Volume backups (#836): one at a time and none waiting,
+ * since the module itself refuses a second (volumebackup_busy_volume()),
+ * and only the scheduled sweep goes from one volume to the next.
  */
 struct park_queue {
 	int running_max;
@@ -37658,6 +37681,7 @@ static struct park_queue g_park_q[PARK_KINDS] = {
 	[PARK_EVENTSCHECK] = { .running_max = 1, .wait_max = EVENTSCHECK_WAIT_MAX },
 	[PARK_MODESWITCH] = { .running_max = 1, .wait_max = MODESWITCH_WAIT_MAX },
 	[PARK_ROOTFS] = { .running_max = 1, .wait_max = ROOTFS_WAIT_MAX },
+	[PARK_VOLBACKUP] = { .running_max = 1, .wait_max = 0 },
 };
 
 static void serve_request(struct conn *cc);
@@ -37671,6 +37695,7 @@ static void verify_done(int exit_status, void *ctx);
 static void datadir_done(int exit_status, void *ctx);
 static void modeswitch_done(int exit_status, void *ctx);
 static void rootfs_changes_done(int exit_status, void *ctx);
+static int volbackup_start(struct park *p); /* #836, with the volume backups */
 static int events_check_start(struct park *p); /* ADR-0376, with the self-check */
 
 static struct park *park_new(enum park_kind kind, struct conn *cc)
@@ -37698,6 +37723,7 @@ static void park_free(struct park *p)
 	free(p->job_body);
 	free(p->ev_gen);
 	free(p->ms_job);
+	free(p->vb_job);
 	free(p);
 }
 
@@ -38290,6 +38316,9 @@ static int park_start(struct park *p)
 	case PARK_ROOTFS:
 		rc = rootfs_changes_start(p);
 		break;
+	case PARK_VOLBACKUP:
+		rc = volbackup_start(p);
+		break;
 	case PARK_EVENTSCHECK:
 		rc = events_check_start(p);
 		break;
@@ -38352,7 +38381,8 @@ static void park_unavailable(struct conn *cc, enum park_kind kind)
 		cc->cred_state = CRED_UNAVAILABLE;
 	else if (kind == PARK_LOGREAD || kind == PARK_BACKUP || kind == PARK_UPDATE ||
 	         kind == PARK_BOOTMGR || kind == PARK_VERIFY || kind == PARK_PKGDELETE ||
-	         kind == PARK_DATADIR || kind == PARK_EVENTSCHECK || kind == PARK_ROOTFS)
+	         kind == PARK_DATADIR || kind == PARK_EVENTSCHECK || kind == PARK_ROOTFS ||
+	         kind == PARK_VOLBACKUP)
 		cc->body_state = PARK_BODY_UNAVAILABLE;
 	else
 		cc->kmod_state = KMODJOB_STATE_UNAVAILABLE;
@@ -38782,6 +38812,163 @@ static enum park_body_answer rootfs_changes_ask(const char *container, const cha
 static void rootfs_changes_done(int exit_status, void *ctx)
 {
 	park_body_done(ctx, exit_status, "a rootfs changes report");
+}
+
+/*
+ * #836: a volume's backup, restore or snapshot removal. Each copies or
+ * deletes a whole tree, and the daily sweep used to do that here: on the
+ * site box it held the loop 111,771 ms for five volumes on 2026-12-23,
+ * and 66,149 ms the day before. So the module begins and finishes a job
+ * here, and a helper child does the work in between (volumebackup.h).
+ *
+ * The sweep is the daemon's own: its volumes one after another, each its
+ * own job, so a request for a restore waits for one volume and not for
+ * all of them.
+ */
+static char g_volsweep[VOLUME_MAX][VOLUME_NAME_MAX];
+static int g_volsweep_count, g_volsweep_next, g_volsweep_ok;
+static time_t g_volsweep_started;
+
+static void volsweep_continue(void);
+static void volbackup_done(int exit_status, void *ctx);
+
+static int volbackup_work(void *arg)
+{
+	struct park *p = arg;
+
+	return volumebackup_job_run(p->vb_job) == 0 ? 0 : 1;
+}
+
+static int volbackup_start(struct park *p)
+{
+	return helper_run_pid(volbackup_work, p, volbackup_done, p, "a volume backup", &p->pid);
+}
+
+static void volbackup_done(int exit_status, void *ctx)
+{
+	struct park *p = ctx;
+	enum volumebackup_error e;
+	int again = 0, sweeping = p->daemon_job;
+
+	e = volumebackup_job_finish(p->vb_job, exit_status == 0, api_volume_backup_hooks(), &again);
+	if (again) {
+		/* The new snapshot is kept; the oldest go in a second child. A
+		 * child that cannot be started leaves them for the next backup. */
+		if (volbackup_start(p) == 0)
+			return;
+		(void)volumebackup_job_finish(p->vb_job, 0, api_volume_backup_hooks(), &again);
+	}
+	if (e != VOLUMEBACKUP_OK)
+		logstore_write("cixd", "error", "volume %s: %s", p->vb_job->volume,
+		               volumebackup_last_error());
+	/* backup_last_at is in the volume's own read. */
+	events_announce(EV_listVolumes);
+	if (sweeping && e == VOLUMEBACKUP_OK)
+		g_volsweep_ok++;
+	park_body_done(p, e == VOLUMEBACKUP_OK ? 0 : 1, "a volume backup");
+	volsweep_continue();
+}
+
+enum volbackup_wait volbackup_wait(void)
+{
+	int fd = -1;
+
+	switch (park_body_take(&fd)) {
+	case PARK_ANSWER_ASK:
+		return VOLBACKUP_WAIT_NONE;
+	case PARK_ANSWER_READY:
+		return VOLBACKUP_WAIT_DONE;
+	case PARK_ANSWER_FAILED:
+		return VOLBACKUP_WAIT_FAILED;
+	case PARK_ANSWER_BUSY:
+	default:
+		return VOLBACKUP_WAIT_UNAVAILABLE;
+	}
+}
+
+/* The begun job in a record of its own, for cc or for the sweep. NULL
+ * when there is no memory for it. */
+static struct park *volbackup_park(const struct volumebackup_job *job, struct conn *cc)
+{
+	struct park *p = park_new(PARK_VOLBACKUP, cc);
+
+	if (p == NULL)
+		return NULL;
+	p->vb_job = malloc(sizeof(*p->vb_job));
+	if (p->vb_job == NULL) {
+		park_free(p);
+		return NULL;
+	}
+	*p->vb_job = *job;
+	p->daemon_job = cc == NULL;
+	return p;
+}
+
+static void volbackup_not_started(const struct volumebackup_job *job)
+{
+	struct volumebackup_job j = *job;
+
+	volumebackup_job_abort(&j, api_volume_backup_hooks());
+	logstore_write("cixd", "error", "volume %s: no helper could be started for its backup",
+	               job->volume);
+}
+
+int volbackup_submit(const struct volumebackup_job *job)
+{
+	struct park *p = volbackup_park(job, request_conn());
+
+	if (p != NULL && park_body_submit(p) == PARK_ANSWER_ASK)
+		return 0;
+	volbackup_not_started(job);
+	return -1;
+}
+
+/* Starts the sweep's next volume, unless a job is running; that job's end
+ * comes here again. The last one's end says how the sweep went. */
+static void volsweep_continue(void)
+{
+	while (g_volsweep_next < g_volsweep_count) {
+		const char *name = g_volsweep[g_volsweep_next];
+		struct volumebackup_job job;
+		struct park *p;
+
+		if (volumebackup_busy_volume() != NULL)
+			return;
+		g_volsweep_next++;
+		/* A refusal is in the volume's own status. */
+		if (volumebackup_begin_take(name, api_volume_backup_hooks(), &job) != VOLUMEBACKUP_OK)
+			continue;
+		p = volbackup_park(&job, NULL);
+		if (p != NULL && park_submit(p) == 0)
+			return;
+		if (p != NULL)
+			park_free(p);
+		volbackup_not_started(&job);
+	}
+	if (g_volsweep_count > 0 && volumebackup_busy_volume() == NULL) {
+		logstore_write("cixd", g_volsweep_ok == g_volsweep_count ? "info" : "error",
+		               "volume backup: %d of %d volume(s) backed up in %lld s", g_volsweep_ok,
+		               g_volsweep_count, (long long)(time(NULL) - g_volsweep_started));
+		g_volsweep_count = 0;
+		g_volsweep_next = 0;
+	}
+}
+
+/* The volume.backup schedule. How many volumes it started on, or -1 when
+ * the last run has not finished. */
+static int volumebackup_sweep_now(void)
+{
+	int n;
+
+	if (g_volsweep_count > 0)
+		return -1;
+	n = volumebackup_sweep_names(g_volsweep, VOLUME_MAX, api_volume_backup_hooks());
+	g_volsweep_next = 0;
+	g_volsweep_ok = 0;
+	g_volsweep_started = time(NULL);
+	g_volsweep_count = n;
+	volsweep_continue();
+	return n;
 }
 
 /* ADR-0357 (#642): the record waiting on each package job slot's
@@ -39274,6 +39461,7 @@ static const char *const g_park_kind_names[PARK_KINDS] = {
 	[PARK_VERIFY] = "package verify",   [PARK_PKGDELETE] = "uninstall",
 	[PARK_DATADIR] = "data dir report", [PARK_EVENTSCHECK] = "events check",
 	[PARK_MODESWITCH] = "modeswitch",   [PARK_ROOTFS] = "rootfs changes",
+	[PARK_VOLBACKUP] = "volume backup",
 };
 
 #define CLIENT_STALL_SECONDS 10

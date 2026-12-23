@@ -818,6 +818,23 @@ static const char *const g_scrub_calls[] = {
 	NULL,
 };
 
+/*
+ * #836: a volume's backup, restore or snapshot removal copies or deletes
+ * a whole tree. The daily sweep held the loop 111,771 ms for five volumes
+ * on 2026-12-23. volumebackup_job_run() is that work, and its one caller
+ * is volbackup_work(), the helper child requests and the schedule share.
+ */
+static const struct call_budget g_volbackup_budgets[] = {
+	{ "volumebackup.c", "volumebackup_job_run(", 1, "the definition, not a call" },
+	{ "main.c", "volumebackup_job_run(", 1,
+	  "volbackup_work(), which runs only in a helper child" },
+};
+
+static const char *const g_volbackup_calls[] = {
+	"volumebackup_job_run(",
+	NULL,
+};
+
 struct call_set {
 	const char *what;
 	const struct call_budget *budgets;
@@ -868,6 +885,11 @@ static const struct call_set g_call_sets[] = {
 	  (int)(sizeof(g_datadir_budgets) / sizeof(g_datadir_budgets[0])), g_datadir_calls,
 	  "Reporting the data directory walks every tree beneath it, and cixd has one event loop. "
 	  "Ask for it through datadir_ask() (#249), which parks the request and makes the report "
+	  "in a helper child." },
+	{ "volume backup", g_volbackup_budgets,
+	  (int)(sizeof(g_volbackup_budgets) / sizeof(g_volbackup_budgets[0])), g_volbackup_calls,
+	  "A volume's backup, restore or removal costs as long as the volume is big, and cixd has "
+	  "one event loop. Begin it, and hand the job to volbackup_submit() (#836), which runs it "
 	  "in a helper child." },
 	{ "rootfs changes report", g_rootfsdiff_budgets,
 	  (int)(sizeof(g_rootfsdiff_budgets) / sizeof(g_rootfsdiff_budgets[0])), g_rootfsdiff_calls,

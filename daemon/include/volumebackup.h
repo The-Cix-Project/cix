@@ -2,7 +2,9 @@
 #define VOLUMEBACKUP_H
 
 #include "json.h"
+#include "volume.h"
 
+#include <limits.h>
 #include <time.h>
 
 /*
@@ -62,7 +64,9 @@ enum volumebackup_error {
 	VOLUMEBACKUP_ERR_PERSIST_FAILED,
 	VOLUMEBACKUP_ERR_INVALID,
 	/* ADR-0390: an adopted volume is never snapshotted or restored. */
-	VOLUMEBACKUP_ERR_ADOPTED
+	VOLUMEBACKUP_ERR_ADOPTED,
+	/* #836: another backup, restore or removal is under way; one at a time. */
+	VOLUMEBACKUP_ERR_BUSY
 };
 
 struct volumebackup_snapshot {
@@ -93,54 +97,99 @@ const char *volumebackup_disk(void);
 enum volumebackup_error volumebackup_set(const char *disk_name, int enabled);
 void volumebackup_write_config_json(struct json_writer *w);
 
-/*
- * Takes one snapshot of volume_name now, then trims to its retention.
- * Refuses while a container mounting it is running -- copying a tree
- * out from under a live writer produces a snapshot of a half-written
- * state, which is worse than no snapshot because it looks like one.
- * is_running is injected rather than looked up so this module needs no
- * knowledge of the registry.
- */
-/*
- * Callbacks the caller supplies so this module needs no knowledge of
- * the registry or of container definitions.
- *
- * set_paused freezes (or thaws) EVERY running container mounting the
- * volume and returns how many it acted on, or -1 on failure. All of
- * them, not just one: any container with the volume mounted could be
- * writing, so freezing a subset would leave the copy exposed to the
- * rest.
- */
-struct volumebackup_hooks {
-	int (*is_running)(const char *volume_name);
-	int (*set_paused)(const char *volume_name, int freeze);
-};
-
-enum volumebackup_error volumebackup_take(const char *volume_name,
-                                          const struct volumebackup_hooks *hooks);
-
 /* Every snapshot of volume_name, newest first. Returns the count. */
 int volumebackup_list(const char *volume_name, struct volumebackup_snapshot *out, int cap);
 void volumebackup_write_list_json(struct json_writer *w, const char *volume_name);
 
 /*
- * Replaces volume_name's contents with the named snapshot. Destructive
- * and guarded the same way a migrate is: refused while a container
- * mounting it is running, since a bind mount resolves to a host path
- * at container start and swapping the data underneath a live process
- * is a silent split-brain rather than an error.
+ * Callbacks the caller supplies so this module needs no knowledge of
+ * the registry or of container definitions.
+ *
+ * is_running: does any running container mount the volume.
+ * is_writable: does any that is running and not paused.
+ * set_paused freezes EVERY running container mounting the volume, or
+ * thaws the ones its own last call froze, and returns how many it acted
+ * on, or -1 on failure. All of them, not just one: any container with
+ * the volume mounted could be writing, so freezing a subset would leave
+ * the copy exposed to the rest.
  */
-enum volumebackup_error volumebackup_restore(const char *volume_name, const char *stamp,
-                                             const struct volumebackup_hooks *hooks);
-
-enum volumebackup_error volumebackup_delete_snapshot(const char *volume_name, const char *stamp);
+struct volumebackup_hooks {
+	int (*is_running)(const char *volume_name);
+	int (*is_writable)(const char *volume_name);
+	int (*set_paused)(const char *volume_name, int freeze);
+};
 
 /*
- * The periodic sweep: snapshots every opted-in volume that is due.
- * Returns how many it took. now is injected so the caller owns the
- * clock, matching how the rest of this daemon's timers are testable.
+ * A backup, a restore or a removal costs as long as the volume is big,
+ * so its copying and deleting run in a helper child (#836). Before that
+ * the daily sweep held the event loop 111,771 ms for five volumes
+ * (2026-12-23). One job is three steps, one job at a time:
+ *
+ *   begin   in the daemon: the checks, and the pause. It changes nothing
+ *           on a refusal. After VOLUMEBACKUP_OK the job must be ended,
+ *           by finish or abort, or its containers stay paused.
+ *   run     in the child: the copy or the removal, and nothing else.
+ *   finish  in the daemon, when the child has ended: the thaw, the
+ *           snapshot's name, the record. *again asks for one more run
+ *           and finish of the same job: the oldest snapshots, removed
+ *           once the new one is kept.
  */
-int volumebackup_sweep(time_t now, const struct volumebackup_hooks *hooks);
+enum volumebackup_job_kind {
+	VOLUMEBACKUP_JOB_TAKE,
+	VOLUMEBACKUP_JOB_TRIM, /* what a finished take becomes */
+	VOLUMEBACKUP_JOB_RESTORE,
+	VOLUMEBACKUP_JOB_DELETE
+};
+
+struct volumebackup_job {
+	enum volumebackup_job_kind kind;
+	char volume[VOLUME_NAME_MAX];
+	char data[PATH_MAX]; /* the volume's own directory */
+	char dir[PATH_MAX];  /* its snapshots' directory on the backup disk */
+	char stamp[VOLUMEBACKUP_STAMP_MAX];
+	int retain;
+	int quiet;  /* a take whose copy no running container may write during */
+	int paused; /* begin froze the containers; finish or abort thaws them */
+};
+
+/*
+ * Refuses while a container mounting the volume is running, unless its
+ * policy says to pause it or to copy anyway: a tree copied out from
+ * under a live writer is a snapshot of a half-written state, which is
+ * worse than no snapshot because it looks like one.
+ */
+enum volumebackup_error volumebackup_begin_take(const char *volume_name,
+                                                const struct volumebackup_hooks *hooks,
+                                                struct volumebackup_job *job);
+/*
+ * Replaces the volume's contents with the named snapshot. Destructive,
+ * and refused while a container mounting it is running whatever its
+ * policy says, since swapping the data underneath a live process is a
+ * silent split-brain rather than an error.
+ */
+enum volumebackup_error volumebackup_begin_restore(const char *volume_name, const char *stamp,
+                                                   const struct volumebackup_hooks *hooks,
+                                                   struct volumebackup_job *job);
+enum volumebackup_error volumebackup_begin_delete(const char *volume_name, const char *stamp,
+                                                  struct volumebackup_job *job);
+int volumebackup_job_run(const struct volumebackup_job *job);
+enum volumebackup_error volumebackup_job_finish(struct volumebackup_job *job, int child_ok,
+                                                const struct volumebackup_hooks *hooks,
+                                                int *again);
+/* The child could not be started. */
+void volumebackup_job_abort(struct volumebackup_job *job, const struct volumebackup_hooks *hooks);
+
+/* The volume a job is working on, or NULL. */
+const char *volumebackup_busy_volume(void);
+/* May no container start on this volume now: a restore is replacing its
+ * contents, or a copy that must see no writer is reading them. */
+int volumebackup_holds(const char *volume_name);
+/* Why the last job that failed did. */
+const char *volumebackup_last_error(void);
+
+/* The volumes a scheduled sweep backs up, into names. Returns the count. */
+int volumebackup_sweep_names(char names[][VOLUME_NAME_MAX], int cap,
+                             const struct volumebackup_hooks *hooks);
 
 /* Outcome of the most recent attempt for one volume, for the API. */
 void volumebackup_write_status_json(struct json_writer *w, const char *volume_name);

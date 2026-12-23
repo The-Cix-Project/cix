@@ -17495,6 +17495,10 @@ paths:
         volume's retention is applied afterwards, never before -- 
         deleting the oldest to make room for one that then fails would
         lose history for nothing.
+        #836: the copy runs beside the API, which keeps answering, and
+        this request waits for it. One backup, restore or removal runs
+        at a time; a second is a 409. Until the copy ends, no container
+        may start on the volume unless its policy is to copy it live.
       operationId: takeVolumeBackup
       x-cix-invalidates: [listVolumes, getVolume, getVolumeUsage, getVolumeBackups]
       x-cix-permission: volumes:write
@@ -17522,13 +17526,20 @@ paths:
         "409":
           description: >
             No backup disk configured, the configured disk is not
-            mounted, or a container mounting this volume is running
+            mounted, or a container mounting this volume is running, or
+            another backup or restore is
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "500":
           description: The copy failed; the partial snapshot is removed rather than left to be restored later
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: The work could not be started; try again shortly
           content:
             application/json:
               schema:
@@ -17544,6 +17555,9 @@ paths:
         that yields something nobody has ever seen is worse than a
         refusal. Requires `confirm_volume_name` to match, and is refused
         while a container mounting the volume is running.
+        The request waits for it, and no container may start on the
+        volume until it ends (#836). A restore that fails half way
+        leaves the volume incomplete, and says so.
       operationId: restoreVolume
       x-cix-invalidates: [listVolumes, getVolume, getVolumeUsage, getVolumeBackups]
       x-cix-permission: volumes:write
@@ -17588,7 +17602,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: A container mounting this volume is running, or the backup disk is unavailable
+          description: A container mounting this volume is running, the backup disk is unavailable, or another backup or restore is running
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: The work could not be started; try again shortly
           content:
             application/json:
               schema:
@@ -17622,6 +17642,12 @@ paths:
                 $ref: "#/components/schemas/VolumeBackups"
         "404":
           description: No such volume or snapshot
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: The work could not be started; try again shortly
           content:
             application/json:
               schema:

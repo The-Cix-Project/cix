@@ -35,4 +35,22 @@ void handle_volume_restore(int fd, const char *name, const char *body, size_t bo
 /* See the definition for why this is an accessor and not a global. */
 const struct volumebackup_hooks *api_volume_backup_hooks(void);
 
+/*
+ * #836: how a request waits for a backup's helper child. Defined in
+ * main.c, beside the park records and helper_run().
+ *
+ * volbackup_wait() says where the request being served stands: NONE is
+ * nothing asked yet, and the only answer on which to begin a job.
+ * volbackup_submit() takes a begun job: 0 when the request now waits, or
+ * -1 when it cannot, and the job is then aborted.
+ */
+enum volbackup_wait {
+	VOLBACKUP_WAIT_NONE,
+	VOLBACKUP_WAIT_DONE,
+	VOLBACKUP_WAIT_FAILED,
+	VOLBACKUP_WAIT_UNAVAILABLE
+};
+enum volbackup_wait volbackup_wait(void);
+int volbackup_submit(const struct volumebackup_job *job);
+
 #endif /* API_VOLUME_H */

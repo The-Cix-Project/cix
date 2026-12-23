@@ -6,6 +6,15 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A volume backup no longer stops cixd from answering (#836)
+
+- **The daily volume backup copied every volume on cixd's event loop.** On a box with five volumes it held the loop for 112 s: no login, no page, no API answer, and no restart of a container that exited. The copy, a restore and the removal of old snapshots now run in a helper child, one volume at a time, and a request for one waits for it.
+- **While a restore, or a copy that must see no writer, is running, no container starts on that volume.** It is refused with a 409 and retried until the work ends. A second backup or restore meanwhile is a 409 too.
+- A snapshot is listed only once it is whole. One a container wrote to during the copy, because someone unpaused it, is not kept.
+- A restore keeps the volume's own directory, so its size limit and its no-copy-on-write flag stay. It used to replace the directory.
+- A backup that pauses containers no longer unpauses one an operator had paused, and asks about every container that mounts the volume, not only the first.
+- `test_volumebackup` is new; volume backups had no test.
+
 ### A container is never given somebody else's directory account (#835)
 
 - **`ldap_provision` could take over any existing account, an administrator's included.** Naming one as `ldap_user`, or just sharing its name, gave it a new password and staged that password into the container. An administrators' group was accepted as `ldap_group` too. So whoever could define a container could get an administrator's login, which an app password must never do (ADR-0411). **Update if anyone but your administrators can create containers.**

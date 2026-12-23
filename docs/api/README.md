@@ -217,7 +217,7 @@ Default base URL: `http://127.0.0.1/v1` (port 80, loopback-only by default; see 
 | GET | `/volumes/{volume_name}/backups` | A volume's backup policy, its snapshots, and the last attempt |
 | PUT | `/volumes/{volume_name}/backups` | Opt a volume in (or out) and set its retention |
 | POST | `/volumes/{volume_name}/backup` | Take one snapshot now |
-| POST | `/volumes/{volume_name}/restore` | **Replace** the volume's contents with a snapshot |
+| POST | `/volumes/{volume_name}/restore` | **Replace** the volume's contents with a snapshot; it and the two beside it wait for the copy, one at a time (#836) |
 | DELETE | `/volumes/{volume_name}/backups/{snapshot}` | Delete one snapshot |
 | PUT | `/volumes/{volume_name}/owner` | Who owns the volume's directory — a volume is created root-owned, which a non-root workload cannot write to (issue #102) |
 | PUT | `/volumes/{volume_name}/quota` | Set or clear a real, kernel-enforced size limit on a volume (issue #93) |
