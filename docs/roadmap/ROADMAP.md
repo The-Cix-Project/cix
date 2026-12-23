@@ -7663,3 +7663,13 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
 - Both releases switched the box in place, at 18:30 and 19:54 UTC, with every container kept. Five unused images were removed with the new request.
 - The three containers whose accounts the platform had made or taken over run on 0.3.0-29.
 - Not tried on the box: the refusals themselves.
+
+## Part 423: a volume backup no longer stops cixd (0.3.0-30, #836)
+
+**What shipped.** A volume's backup, restore and snapshot removal run in a helper child, one at a time. Before, the daily backup held the event loop for its whole length: 111,771 ms on 2026-12-23 and 66,149 ms the day before.
+
+**How it was verified.**
+- `test_volumebackup` is new, and covers each policy, a failed copy, a copy written to meanwhile, retention, and a restore that keeps the volume's own directory. `test_blocking_waits` counts the call sites.
+- Compile probe `0.3.0-50` (a04e669e) passed the full suite.
+- On the box, a backup of an 8 GB volume took 43 s. 124 health requests were answered meanwhile, the slowest in 44 ms. A second backup was refused, and the paused container came back.
+- Not tried on the box: a restore, and the scheduled run, which is next due at 19:22 UTC on 2026-12-24.
