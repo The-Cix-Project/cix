@@ -130,3 +130,7 @@ cixctl container run --name=internal-host --image=base --network=internal --rout
 ```
 
 Up to 8 routes, set once at container creation — not modifiable on an already-running container. `--ip-forward` is per-netns and defaults off; it never affects the host or any other container. That's a different, container-scoped mechanism from the host's own `net.ipv4.ip_forward` — see [`cixctl sysctl`](administration.md#host-sysctl-tuning) to tune the host's own kernel directly.
+
+## When a container restarts
+
+A container gets a new MAC address at every start and keeps its IP. cixd removes the old container's port as soon as it has exited, and the new one announces its address to everyone on each of its networks, so a router or another host sends to it at once. Connections that were open to the old container are lost: a client has to reconnect.

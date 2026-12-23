@@ -608,6 +608,21 @@ static void registry_mark_exited_with(struct registry_entry *entry, int status, 
 		entry->exit_status = status;
 		entry->term_signal = sig;
 
+		/* #827: its ports, here because every exit passes here, and
+		 * before a replacement can be created with its addresses. */
+		{
+			const char *ports[CONTAINER_MAX_NETWORKS];
+			int n;
+
+			for (n = 0; n < entry->net_count; n++)
+				ports[n] = entry->nets[n].host_end;
+			if (container_net_remove_ports(ports, entry->net_count) != 0)
+				logstore_write("cixd", "error",
+				               "container %s: a network port of it could not be removed "
+				               "after it exited: %s (#827)",
+				               entry->name, strerror(errno));
+		}
+
 		/*
 		 * ADR-0377 part 2: a block device this container held comes back
 		 * to the host, and the container may have rewritten it -- what

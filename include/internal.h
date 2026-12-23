@@ -242,6 +242,11 @@ int container_net_attach_running(const char *bridge, uint32_t container_ip_be, i
                                   const char *ifname);
 int container_net_detach_running(const char *veth_host);
 
+/* #827: removes the host ends of a container that has exited, which takes
+ * its own ends with them. One already gone is fine. How many could not be
+ * removed, errno from the last. */
+int container_net_remove_ports(const char *const *veth_hosts, int count);
+
 /*
  * Child side, called after container_net_child_configure() (if any)
  * succeeds, before PR_SET_PDEATHSIG/execve. Installs each of routes[]

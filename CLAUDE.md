@@ -434,6 +434,14 @@ Stated by the owner on 2026-09-26, in these words: *"we should never ever have a
 - **This supersedes ADR-0332 before it shipped**, and that is the lesson worth keeping: ADR-0332 gave the baseline a generation, folded it into the image-version hash, added a re-seed trigger and two gates, was implemented and went green -- and it was the wrong fix, because it versioned the fourth writer instead of removing it. **The question to ask of an unversioned thing is whether it should exist, not how to version it.** Nobody asked until the owner did.
 - **The one-list property gets tighter, not looser.** The host-side staging and `container_dev_bpf_attach()`'s allow set expand the same `CIX_BASELINE_DEVICES` macro, in one file at one moment, so a node the policy denies is not expressible. ADR-0331 exists because they diverged (#578); do not split them again.
 
+## A container's network port goes when the container does
+
+**cixd removes a container's host ends itself when it exits, before a replacement can be created with its addresses** -- #827, the owner's go on 2026-12-22. The kernel removes them only once the network namespace is free, and a TCP socket with unsent data held one for 137 s on the site box, with the address still answering and nothing listening.
+
+- **`registry_mark_exited_with()` is the one place**, since every exit passes it. Never leave a port to the kernel, and never remove one anywhere else.
+- **A container announces its addresses itself** (`announce_address()`), at create and at a live attach, once its link is running. Never go back to `arp_notify`: it sends before the bridge forwards, and was measured not to arrive.
+- **Test an address change from a third container that sends nothing.** The host forgets a bridge's addresses whenever the bridge's own MAC changes, and any traffic makes a neighbour ask again, so both hide a missing announcement.
+
 ## A container's rootfs is a snapshot of its image, on the image's filesystem
 
 **A container never copies its image. Its rootfs is a btrfs snapshot of its image version, kept beside the image store under `REBUILDABLE_DIR`, so a roll is one snapshot ioctl however many containers follow the image** -- [ADR-0341](docs/adr/0341-a-containers-rootfs-is-a-snapshot-on-its-images-filesystem.md), accepted by the owner on 2026-10-18 after asking what the ideal would be for a box with hundreds of containers.

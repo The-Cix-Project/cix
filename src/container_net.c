@@ -4,9 +4,15 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <net/ethernet.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#include <netpacket/packet.h>
 #include <sched.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -220,6 +226,106 @@ int container_net_child_loopback_up(void)
 	return 0;
 }
 
+/*
+ * #827: the host ends of a container that has exited. The kernel removes
+ * a veth when its namespace is freed, and a TCP socket with unsent data
+ * keeps the namespace for up to a couple of minutes after its process has
+ * gone: a port was measured 137 s behind its container, holding the
+ * address its replacement had already taken. Deleting the host end takes
+ * the container's end with it, whatever still holds the namespace.
+ *
+ * One already gone is the ordinary case and not an error. Returns how
+ * many could not be removed, with errno from the last.
+ */
+int container_net_remove_ports(const char *const *veth_hosts, int count)
+{
+	int fd, i, failed = 0, last = 0;
+
+	if (count <= 0)
+		return 0;
+	fd = rtnl_open();
+	if (fd < 0)
+		return count;
+	for (i = 0; i < count; i++) {
+		if (veth_hosts[i][0] == '\0' || rtnl_link_delete(fd, veth_hosts[i]) == 0 ||
+		    errno == ENODEV)
+			continue;
+		last = errno;
+		failed++;
+	}
+	rtnl_close(fd);
+	errno = last;
+	return failed;
+}
+
+/*
+ * #827: tells everyone on ifname's network that ip_be is at this
+ * interface now. A container that comes back has a new MAC, and a
+ * neighbour that is not told goes on sending to the old one until its own
+ * entry expires.
+ *
+ * The kernel can do this by itself (arp_notify), and it was measured not
+ * to arrive: it sends in the instant the interface is set up, before the
+ * bridge forwards for the port. So this waits for the link to be running,
+ * which the kernel settles for both ends of a veth together. A caller says
+ * it twice, ANNOUNCE_GAP_MS apart, as RFC 5227 has it, since nothing
+ * answers: one gap for all of a container's networks, because its create
+ * waits for it.
+ *
+ * Called in the interface's namespace, after it is up. Never a reason to
+ * fail a container: without it the neighbour's own expiry does the job.
+ */
+#define ANNOUNCE_WAIT_MS 200
+#define ANNOUNCE_GAP_MS 10
+
+struct arp_announcement {
+	unsigned char hw_type[2], proto_type[2], hw_len, proto_len, op[2];
+	unsigned char from_mac[6], from_ip[4], to_mac[6], to_ip[4];
+};
+
+static void announce_address(const char *ifname, uint32_t ip_be)
+{
+	struct arp_announcement a = { { 0, 1 }, { 8, 0 }, 6, 4, { 0, 1 }, { 0 }, { 0 }, { 0 }, { 0 } };
+	struct sockaddr_ll to;
+	struct ifreq ifr;
+	int fd, i;
+
+	fd = socket(AF_PACKET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+	if (fd < 0)
+		goto failed;
+	memset(&to, 0, sizeof(to));
+	to.sll_family = AF_PACKET;
+	to.sll_protocol = htons(ETH_P_ARP);
+	to.sll_halen = 6;
+	memset(to.sll_addr, 0xff, 6);
+	memset(&ifr, 0, sizeof(ifr));
+	snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", ifname);
+	if (ioctl(fd, SIOCGIFINDEX, &ifr) != 0)
+		goto failed;
+	to.sll_ifindex = ifr.ifr_ifindex;
+	if (ioctl(fd, SIOCGIFHWADDR, &ifr) != 0)
+		goto failed;
+	memcpy(a.from_mac, ifr.ifr_hwaddr.sa_data, 6);
+	memcpy(a.from_ip, &ip_be, 4);
+	memcpy(a.to_ip, &ip_be, 4);
+	for (i = 0; i < ANNOUNCE_WAIT_MS; i++) {
+		if (ioctl(fd, SIOCGIFFLAGS, &ifr) != 0)
+			goto failed;
+		if (ifr.ifr_flags & IFF_RUNNING)
+			break;
+		usleep(1000);
+	}
+	if (sendto(fd, &a, sizeof(a), 0, (struct sockaddr *)&to, sizeof(to)) != (ssize_t)sizeof(a))
+		goto failed;
+	close(fd);
+	return;
+failed:
+	fprintf(stderr, "%s: its address could not be announced: %s (#827)\n", ifname,
+	        strerror(errno));
+	if (fd >= 0)
+		close(fd);
+}
+
 int container_net_child_configure(const struct network_spec *nets, int net_count,
                                    int ready_pipe_read)
 {
@@ -296,6 +402,28 @@ int container_net_child_configure(const struct network_spec *nets, int net_count
 		    rtnl_link_set_up(fd, ifname) != 0) {
 			rtnl_close(fd);
 			return -1;
+		}
+	}
+
+	{
+		int round;
+
+		for (round = 0; round < 2; round++) {
+			if (round > 0 && net_count > 0)
+				usleep(ANNOUNCE_GAP_MS * 1000);
+			for (idx = 0; idx < net_count; idx++) {
+				char ifname[16];
+
+				if (nets[idx].container_ip_be == 0)
+					continue;
+				if (nets[idx].container_bridge[0] != '\0')
+					snprintf(ifname, sizeof(ifname), "%s", nets[idx].container_bridge);
+				else if (nets[idx].ifname[0] != '\0')
+					snprintf(ifname, sizeof(ifname), "%s", nets[idx].ifname);
+				else
+					snprintf(ifname, sizeof(ifname), "eth%d", idx);
+				announce_address(ifname, nets[idx].container_ip_be);
+			}
 		}
 	}
 
@@ -782,12 +910,18 @@ int container_net_attach_running(const char *bridge, uint32_t container_ip_be, i
 		hfd = rtnl_open();
 		if (hfd < 0)
 			_exit(1);
-		if (rtnl_link_rename(hfd, veth_ctr, ifname) != 0 ||
-		    rtnl_addr_add_ipv4(hfd, ifname, container_ip_be, prefix_len) != 0 ||
+		if (rtnl_link_rename(hfd, veth_ctr, ifname) != 0) {
+			rtnl_close(hfd);
+			_exit(1);
+		}
+		if (rtnl_addr_add_ipv4(hfd, ifname, container_ip_be, prefix_len) != 0 ||
 		    rtnl_link_set_up(hfd, ifname) != 0) {
 			rtnl_close(hfd);
 			_exit(1);
 		}
+		announce_address(ifname, container_ip_be);
+		usleep(ANNOUNCE_GAP_MS * 1000);
+		announce_address(ifname, container_ip_be);
 		rtnl_close(hfd);
 		_exit(0);
 	}

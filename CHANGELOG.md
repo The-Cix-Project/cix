@@ -6,6 +6,12 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A container that comes back takes its address with it at once (#827)
+
+- **cixd removes a container's network ports when it exits.** It used to leave them to the kernel, which waits until the network namespace is free, and a TCP connection with unsent data holds that for up to a couple of minutes. On the site box a rolled container's old port stayed 137 s, with the address its replacement had already taken and nothing listening, and clients on another network were refused.
+- **A container announces its address when it starts.** It has a new MAC each time, and nothing told its neighbours. The kernel's own `arp_notify` was measured not to arrive: it sends before the bridge forwards for the port. The container now says it itself, twice, once its link is running.
+- `test_port_handoff` kills a container that has unsent data to a client. On the unfixed daemon the host had two ports for one address, and the old one outlived even a delete. A second container that sends nothing must learn the new MAC; it does not when the announcement is switched off.
+
 ### A cached install no longer costs cixd two descriptors for good (#810)
 
 - **The leak behind the 2026-12-18 outage.** An install opens a build log and an output pipe, and both closed only when a build container's output ended. A cached install runs no build container, so the log and the pipe's read end stayed open until cixd was replaced. On the site box 31 cached installs took cixd from 480 descriptors to 539. A burst of installs on top of what had gathered is what used the last of its 1024 that day.
