@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A package whose releases are numbered by date can follow them (#828)
+
+- **A version such as `20261111` was not read as one,** because any number above 100,000 was refused. The first number of a version may now be as large as a date. A later one that large is a snapshot, as in `6.6-20261212`, and is still not a release.
+- **And it would not have moved:** the default release line is a version's first number, which for a date is the whole version. A version that is one number is on `line "any"` by itself.
+
 ### A recipe sync no longer puts an older deployment back (#839)
 
 - **A deployment committed from the box could be replaced by the version before it.** A sync that had started downloading before the commit stored what it had fetched, so the next `apply` would have put the older content live without a word. A sync never takes a deployment to a lower version now, and logs that it kept the newer one. Going back to earlier content is a new version, as it is for a commit.

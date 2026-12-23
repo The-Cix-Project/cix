@@ -171,6 +171,28 @@ int main(void)
 			fprintf(stderr, "  FAIL: the default line\n");
 			g_failures++;
 		}
+		/* A release numbered by its date is one number, and moves (#828). */
+		{
+			static const char *const feed[] = { "20261111", "20250101", "20261202" };
+			struct srcdepth_version big = srcdepth_version_parse("20261111-2");
+			char got[32];
+
+			if (!big.valid || big.major != 20261111 ||
+			    srcdepth_default_line("20261111-2", line, sizeof(line)) != 0 ||
+			    strcmp(line, SRCDEPTH_ANY_LINE) != 0 || !srcdepth_on_line("20261202", line) ||
+			    srcdepth_resolve(feed, 3, 0, 0, got, sizeof(got), NULL, 0) != SRCDEPTH_OK ||
+			    strcmp(got, "20261202") != 0) {
+				fprintf(stderr, "  FAIL: a release numbered by its date\n");
+				g_failures++;
+			}
+			/* A date further back is a snapshot, and no release. */
+			if (srcdepth_version_parse("6.6-20261212").valid ||
+			    srcdepth_version_parse("5.9.20260103").valid ||
+			    srcdepth_version_parse("99999999999").valid) {
+				fprintf(stderr, "  FAIL: a snapshot or an overflow read as a release\n");
+				g_failures++;
+			}
+		}
 	}
 
 	/* Version parsing. */

@@ -1920,7 +1920,7 @@ Each row reports a `stage` and a `status` — ADR-0256's one vocabulary, the sam
 - `github-tags` reads the tags of the GitHub repository that `source` names, from any url under its OWNER/REPO. It asks git's own ref listing, so a repository's tags all arrive in one request. `tag` works as above.
 - `http-index` reads a web directory: the one holding the first path element of `source` with `{version}` in it. That element is what a release is called there, so `.../portable/openssh-{version}.tar.gz` matches files and `.../python/{version}/Python-{version}.tgz` matches directories.
 
-**A package stays on its release line.** The line is the front of its version: `3.13` holds 3.13.18 and not 3.14.0. It is the first number of the newest recipe's version, or the recipe's own `line "3.13"` once cbs accepts it (cix-build-system#332); `line "any"` holds every version. `line` and `newer_line_version` in a row say where it stands and what it is not taking. `kernel.org` has channels instead.
+**A package stays on its release line.** The line is the front of its version: `3.13` holds 3.13.18 and not 3.14.0. It is the first number of the newest recipe's version, or the recipe's own `line "3.13"` once cbs accepts it (cix-build-system#332); `line "any"` holds every version, and is the default when a version is one number, such as a date (`20261111`). `line` and `newer_line_version` in a row say where it stands and what it is not taking. `kernel.org` has channels instead.
 
 `pkg.discover` refreshes every kind, then authenticates and authors releases (below). An own-forge template carries `{{REPO_TOKEN}}` in its url (cbs v0.1.104 treats `{{...}}` as opaque, cix-build-system#280); a recipe declaring no `source` is told to declare one.
 

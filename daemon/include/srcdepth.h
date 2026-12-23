@@ -97,7 +97,8 @@ int srcdepth_version_cmp(const struct srcdepth_version *a, const struct srcdepth
 /* 1 when `version` is on `line`, 0 when not. A leading "v" is ignored. */
 int srcdepth_on_line(const char *version, const char *line);
 
-/* The line of a recipe that names none: its version's first number. 0,
+/* The line of a recipe that names none: its version's first number, or
+ * SRCDEPTH_ANY_LINE when the version is one number, a date or a count. 0,
  * or -1 when the version does not start with one. */
 int srcdepth_default_line(const char *version, char *out, size_t out_size);
 

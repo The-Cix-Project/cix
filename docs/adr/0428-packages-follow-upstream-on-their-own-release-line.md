@@ -18,7 +18,7 @@ Measured on 2026-12-23:
 
 ### A package stays on its release line
 
-A package that follows upstream takes every release of the line it is on, and never crosses to another by itself. The recipe says what a line is, because projects number differently: `line "3.13"` for Python, `line "3.0"` for OpenSSL. Without one, the line is the first number of the newest recipe's version, so curl 8.21 takes 8.24 and not 9.0. `line "any"` is for a project whose first number means nothing about compatibility, such as one numbered by date.
+A package that follows upstream takes every release of the line it is on, and never crosses to another by itself. The recipe says what a line is, because projects number differently: `line "3.13"` for Python, `line "3.0"` for OpenSSL. Without one, the line is the first number of the newest recipe's version, so curl 8.21 takes 8.24 and not 9.0. A version that is one number, a date or a count, is on `line "any"` by itself, since as its own line it would never move. `line "any"` is also for any other project whose first number means nothing about compatibility.
 
 Crossing is a commit that changes `line`. The catalogue names a newer line when upstream has one, so standing still is visible.
 

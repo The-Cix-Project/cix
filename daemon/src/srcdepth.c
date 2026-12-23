@@ -4,6 +4,7 @@
  */
 #include "srcdepth.h"
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,25 +27,35 @@ const char *srcdepth_strerror(enum srcdepth_error e)
 }
 
 /*
+ * A project may number its releases by their date, 20261111 (#828), so
+ * the first number of a version may be as large as the type holds. A
+ * later one that large is a development snapshot of the release before
+ * it ("6.6-20261212", "5.9.20260103"), which is not a release to take.
+ */
+#define PART_MAX 99999
+
+/*
  * Reads one run of digits. Returns -1 for "no digits here", which is
  * how every syntax rejection below is expressed -- there is no separate
  * "is this a number" pass that could disagree with the parse.
  */
-static int read_uint(const char **p)
+static int read_uint(const char **p, int max)
 {
 	const char *s = *p;
-	long v = 0;
+	int v = 0;
 
 	if (*s < '0' || *s > '9')
 		return -1;
 	while (*s >= '0' && *s <= '9') {
-		v = v * 10 + (*s - '0');
-		if (v > 100000) /* absurd; treat as malformed rather than wrapping */
+		int d = *s - '0';
+
+		if (v > (max - d) / 10)
 			return -1;
+		v = v * 10 + d;
 		s++;
 	}
 	*p = s;
-	return (int)v;
+	return v;
 }
 
 enum srcdepth_error srcdepth_parse(const char *s, int *out_lines, int *out_releases)
@@ -59,12 +70,12 @@ enum srcdepth_error srcdepth_parse(const char *s, int *out_lines, int *out_relea
 		if (*s != '-')
 			return SRCDEPTH_ERR_SYNTAX;
 		s++;
-		lines = read_uint(&s);
+		lines = read_uint(&s, INT_MAX);
 		if (lines < 0)
 			return SRCDEPTH_ERR_SYNTAX;
 		if (*s == '.') {
 			s++;
-			releases = read_uint(&s);
+			releases = read_uint(&s, INT_MAX);
 			if (releases < 0)
 				return SRCDEPTH_ERR_SYNTAX;
 		}
@@ -96,7 +107,7 @@ static int read_level(const char **s)
 		p++;
 	else
 		return 0;
-	n = read_uint(&p);
+	n = read_uint(&p, PART_MAX);
 	if (n < 0)
 		return 0;
 	*s = p;
@@ -131,7 +142,7 @@ struct srcdepth_version srcdepth_version_parse(const char *s)
 				break;
 			s++;
 		}
-		n = read_uint(&s);
+		n = read_uint(&s, i == 0 ? INT_MAX : PART_MAX);
 		if (n < 0)
 			return v;
 		*part[i] = n;
@@ -145,7 +156,7 @@ struct srcdepth_version srcdepth_version_parse(const char *s)
 	if (*s == '-') {
 		const char *q = s + 1;
 
-		if (read_uint(&q) < 0 || *q != '\0')
+		if (read_uint(&q, PART_MAX) < 0 || *q != '\0')
 			return v;
 	} else if (*s != '\0') {
 		return v;
@@ -195,6 +206,15 @@ int srcdepth_default_line(const char *version, char *out, size_t out_size)
 	n = strspn(version, "0123456789");
 	if (n == 0 || n >= out_size)
 		return -1;
+	/* A version that is one number, a date or a count, has no part that
+	 * stays the same from one release to the next: as its own line it would
+	 * never move. */
+	if (version[n] != '.' || version[n + 1] < '0' || version[n + 1] > '9') {
+		if (sizeof(SRCDEPTH_ANY_LINE) > out_size)
+			return -1;
+		memcpy(out, SRCDEPTH_ANY_LINE, sizeof(SRCDEPTH_ANY_LINE));
+		return 0;
+	}
 	memcpy(out, version, n);
 	out[n] = '\0';
 	return 0;

@@ -22887,7 +22887,8 @@ components:
           type: [string, "null"]
           description: >
             The release line the package stays on (ADR-0428): the recipe's
-            `line`, or the first number of its newest version. Null when
+            `line`, or the first number of its newest version, or `any` when
+            that version is one number, such as a date. Null when
             pinned, and for a kind whose stream is chosen by channel.
         newer_line_version:
           type: [string, "null"]
