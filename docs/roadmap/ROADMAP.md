@@ -7610,3 +7610,14 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
 - Compile probe `0.3.0-31` (4e8ccb15) passed the full suite.
 - On 2026-12-23 a root-only roll switched the box in place to 0.3.0-21 with 42 containers taken over. No address on the two networks involved was held by two ports.
 - The case that set it off, on the box: at 01:13 to 01:14 UTC the same container and its four clients were rolled together. In the kernel log each old port went in the second its replacement came up, and no client was refused.
+
+## Part 418: releases are found and authenticated outside kernel.org and Gitea (0.3.0-22, #828)
+
+**What shipped.** Two discovery kinds, `github-tags` and `http-index`. Detached OpenPGP signatures, by RSA or Ed25519, under the exact key that signs. A package takes only releases of its own line ([ADR-0428](../adr/0428-packages-follow-upstream-on-their-own-release-line.md)).
+
+**How it was verified.**
+- `test_pgpverify` signs with keys it makes, a subkey's included, and checks 600 signatures so that numbers with a leading zero byte occur. With the padding taken out again it fails (`probe-exhaustion@1-12`).
+- `test_srcfeed`, `test_srcdepth` and `test_srcresolve` cover the listings, patch levels and lines (`@1-13`).
+- Compile probe `0.3.0-32` (0f0bd7be) passed the full suite.
+- On 2026-12-23 a root-only roll switched the box in place to 0.3.0-22 with 41 containers taken over. hibr and longwire, which follow a forge, resolve as before through the new reader.
+- Not verified yet: a real release found and authenticated by the new kinds. No recipe uses them, and cbs refuses `http-index` until cix-build-system#332.
