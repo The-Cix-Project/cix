@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed on 2026-12-23, for the owner. Rewritten the same day after an independent review, whose corrections are in it. It would replace decision 1 of [ADR-0400](0400-a-crate-is-a-declared-source.md) for the crates a lockfile pins. ADR-0400 chose declared sources over this and left it open: *"It may still come, as a CBS ticket."*
+Accepted on 2026-12-23 by the owner, for stage 1 (*"yes, go ahead with stage 1"*), after an independent review whose corrections are in it. Stage 2 is designed here and not started. It replaces decision 1 of [ADR-0400](0400-a-crate-is-a-declared-source.md) for the crates a lockfile pins. ADR-0400 chose declared sources over this and left it open: *"It may still come, as a CBS ticket."*
 
 ## Context
 
@@ -31,7 +31,7 @@ The last two still gain a short recipe that is right by construction.
 
 1. **The recipe names the lockfile, not its contents.** The grammar is cbs's to settle.
 
-2. **One reader of a lockfile, in cbs.** A cbs command takes the recipe and the verified archive and answers with the resolved list: each source's url, checksum and place. cixd fetches that list as it fetches any source. cbs lays the same list out inside the build. cixd never learns a lockfile's format, and Go or npm could be added in cbs alone.
+2. **One reader of a lockfile, in cbs.** A cbs command takes the recipe and the verified archive and answers with the resolved list: each source's url, checksum and place. cixd fetches that list as it fetches any source. cbs lays the same list out inside the build. cixd never learns a lockfile's format, and Go or npm could be added in cbs alone. Each checksum says what kind it is, because the formats differ: cargo's is the sha256 of the file, npm's a sha512, Go's a hash of the unpacked contents, and yarn's covers its own repackaged copy, which a download cannot be checked against. Stage 1 accepts sha256 and refuses any other by name.
 
 3. **What a lock may name.** Crates from crates.io only, each with a checksum. A name or version outside cargo's own character set, two crates for one directory, a lock path outside the archive, a list over the source ceiling, or anything else from another registry is refused by name. This adds no trust: the archive's checksum covers the lock, and the lock's checksums cover the crates.
 
