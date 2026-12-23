@@ -6,6 +6,12 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A package starts following its upstream without a rebuild (#828, ADR-0428)
+
+- **A sync refreshes a stored recipe whose copy in git builds the same package.** That was comments and blank lines. It is now also the `upstream` block, and `${version}` where the recipe spelled the version out.
+- **A line inside a `"""` block is never a comment.** A changed `#define` in a file a recipe writes used to read as a changed comment, so git's recipe replaced the stored one with no rebuild.
+- The comparison is `cbstext.c`, with its own test.
+
 ### Releases are found on GitHub and in web directories, and a package stays on its line (#828, ADR-0428)
 
 - **`github-tags` and `http-index`** join `kernel.org` and `gitea-tags`. A directory listing covers GNU, OpenSSH, curl, Python and the kernel.org utilities.

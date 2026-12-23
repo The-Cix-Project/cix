@@ -21,6 +21,7 @@
 #include "generated/cix_api.h" /* cix_api_name_reserved(), ADR-0418 */
 #include "cbsevents.h"
 #include "cbsrecipe.h"
+#include "cbstext.h"
 #include "forgecommit.h"
 #include "catalogue.h"
 #include "srcfeed.h"
@@ -470,18 +471,9 @@ static void pkg_job_set_state(struct pkg_entry *e, enum pkg_state s)
  */
 #define PKG_BUILD_DECLARED_MAX 64
 #define PKG_BUILD_DEPENDS_MAX (PKG_BUILD_DECLARED_MAX * (PKG_NAME_MAX + PKG_VERSION_MAX + 1))
-/*
- * ADR-0373 decision 2: what one build was built against, as
- * "name=abi" words, one per composed entry that declares an ABI, in
- * the composer's sorted order. A build whose record would not fit is
- * refused rather than recorded short: a record missing a provider
- * reads as "not built against it", which the hold would trust.
- */
-#define PKG_BUILT_AGAINST_MAX 1024
 /* ADR-0416: a pending member's build tree, in CONTAINER_ROOTFS_DIR:
  * "<prefix><slot>-<k>". A daemon start discards every one it finds. */
 #define PKG_PENDING_TREE_PREFIX "__pkgpending-"
-#define PKG_BUILT_AGAINST_KEY "built_against"
 
 struct pkg_recipe {
 	char name[PKG_NAME_MAX];
@@ -4270,7 +4262,6 @@ static int output_owner(const char *name, char *recipe, size_t recipe_size)
  * main package -- from the explain.json derived beside it. Returns how
  * many were written to names, at most max.
  */
-#define PKG_RECIPE_OUTPUTS_MAX 8
 static int recipe_outputs(const char *recipe_path, char names[][PKG_NAME_MAX], int max)
 {
 	char explain_path[PATH_MAX], err[128];
@@ -11231,181 +11222,16 @@ static enum pkg_error recipe_persist_failed(const char *what)
 
 /*
  * ADR-0324: how a CBS recipe arriving for a version already published
- * relates to the stored one. Asked of the TEXT, because the text is the
- * recipe: `cbs explain --json` does not carry a phase's operations, so
- * two recipes that install different files explain identically
- * (measured: test_pkg on 192.168.15.95, 0.2.57-434, a changed `mkdir`
- * path was called the same recipe).
- *
- * The approval #492 writes in after a build is set aside on both sides,
- * because the daemon places that line where a hand-written copy does
- * not (measured: cbs@v0.1.100-1, store against corpus, 2026-10-02);
- * its value is reported, and two approvals naming different bytes are
- * a divergence. Lines whose first non-blank byte is `#`, and blank
- * lines, change nothing that is built: a text differing only in those
- * is COMMENTS, which git -- authoritative for recipes (the owner,
- * 2026-10-02) -- may refresh without a rebuild. 112 versions on
- * 192.168.15.95 differed from git exactly so, almost all from the
- * 2026-09-26 rename sweep run over the corpus after they were
- * published. Both sides are redacted alike first: a stored recipe older
- * than {{REPO_TOKEN}} still carries the token (#405).
+ * relates to the stored one (cbstext.h). ALIKE builds the same package
+ * and reads differently: git is authoritative for recipes (the owner,
+ * 2026-10-02), so it may refresh such a copy without a rebuild. 112
+ * versions on 192.168.15.95 differed from git only in comments, and a
+ * package that starts following its upstream differs in its upstream
+ * block and in ${version} (ADR-0428). Two approvals naming different
+ * bytes are a divergence. Both sides are redacted alike first: a stored
+ * recipe older than {{REPO_TOKEN}} still carries the token (#405).
  */
-enum cbs_relation { CBS_SAME, CBS_COMMENTS, CBS_DIVERGENT };
-
-/*
- * A recipe's approval lines (ADR-0367 decision 4): the main package's
- * `"artifact_sha256"` and each output's `"artifact_sha256.<output>"`,
- * plus, since ADR-0373, the build's `"built_against"` record written
- * beside them. Each is kept under its whole metadata key. One build
- * writes one line per artifact it produced and one record, so every
- * comparison of two copies of a recipe sets all of them aside, never
- * only the main one: an output's line read as content made a copy that
- * differed only by it look divergent, and the write-back of
- * cix@0.2.57-639 refused itself so. The bound is every line one build
- * can write; a line past it would be read as content.
- */
-#define APPROVE_KEYS_MAX (PKG_RECIPE_OUTPUTS_MAX + 2)
-struct cbs_approvals {
-	int n;
-	char key[APPROVE_KEYS_MAX][PKG_NAME_MAX + 32];
-	char sha[APPROVE_KEYS_MAX][PKG_BUILT_AGAINST_MAX];
-};
-
-/* Sets *key to an approval line's whole metadata key and *hex to its value. */
-static int cbs_approval_line(const char *line, size_t len, const char **key, size_t *key_len,
-                             const char **hex, size_t *hex_len)
-{
-	static const char approval[] = "artifact_sha256";
-	const char *p = line, *end = line + len, *q;
-
-	while (p < end && (*p == ' ' || *p == '\t'))
-		p++;
-	if (p == end || *p != '"')
-		return 0;
-	*key = ++p;
-	while (p < end && *p != '"')
-		p++;
-	*key_len = (size_t)(p - *key);
-	if (!(*key_len == sizeof(approval) - 1 && memcmp(*key, approval, *key_len) == 0) &&
-	    !(*key_len > sizeof(approval) && memcmp(*key, approval, sizeof(approval) - 1) == 0 &&
-	      (*key)[sizeof(approval) - 1] == '.') &&
-	    !(*key_len == strlen(PKG_BUILT_AGAINST_KEY) &&
-	      memcmp(*key, PKG_BUILT_AGAINST_KEY, *key_len) == 0))
-		return 0;
-	if (p == end || *p != '"')
-		return 0;
-	p++;
-	while (p < end && (*p == ' ' || *p == '\t'))
-		p++;
-	if (p == end || *p != '"')
-		return 0;
-	q = memchr(p + 1, '"', (size_t)(end - p - 1));
-	if (q == NULL)
-		return 0;
-	*hex = p + 1;
-	*hex_len = (size_t)(q - p - 1);
-	return 1;
-}
-
-/* key's approval in set, or NULL. */
-static const char *cbs_approval_of(const struct cbs_approvals *set, const char *key)
-{
-	int i;
-
-	for (i = 0; i < set->n; i++)
-		if (strcmp(set->key[i], key) == 0)
-			return set->sha[i];
-	return NULL;
-}
-
-/* 1 when some key in `a` is missing from `b`. */
-static int cbs_approvals_missing(const struct cbs_approvals *a, const struct cbs_approvals *b)
-{
-	int i;
-
-	for (i = 0; i < a->n; i++)
-		if (cbs_approval_of(b, a->key[i]) == NULL)
-			return 1;
-	return 0;
-}
-
-/* 1 when a key both hold names different bytes on each side. */
-static int cbs_approvals_conflict(const struct cbs_approvals *a, const struct cbs_approvals *b)
-{
-	int i;
-
-	for (i = 0; i < a->n; i++) {
-		const char *other = cbs_approval_of(b, a->key[i]);
-
-		if (other != NULL && strcmp(other, a->sha[i]) != 0)
-			return 1;
-	}
-	return 0;
-}
-
-static int cbs_line_is_cosmetic(const char *line, size_t len)
-{
-	size_t i = 0;
-
-	while (i < len && (line[i] == ' ' || line[i] == '\t' || line[i] == '\r'))
-		i++;
-	return i == len || line[i] == '#';
-}
-
-/*
- * One pass over both texts, approval lines (and, when `loose`, comment
- * and blank lines) set aside; each side's approvals are collected into
- * its set, the first value of a key winning. 1 when what remains is
- * identical.
- */
-static int cbs_lines_equal(const char *a, const char *b, int loose, struct cbs_approvals *a_set,
-                           struct cbs_approvals *b_set)
-{
-	a_set->n = 0;
-	b_set->n = 0;
-	for (;;) {
-		const char *nl, *key, *hex;
-		size_t len, key_len, hex_len;
-		const char **side[2] = { &a, &b };
-		struct cbs_approvals *set[2] = { a_set, b_set };
-		const char *anl, *bnl;
-		size_t alen, blen;
-		int k;
-
-		for (k = 0; k < 2; k++)
-			while (**side[k] != '\0') {
-				nl = strchr(*side[k], '\n');
-				len = nl != NULL ? (size_t)(nl - *side[k]) : strlen(*side[k]);
-				if (cbs_approval_line(*side[k], len, &key, &key_len, &hex, &hex_len)) {
-					char kbuf[sizeof(set[k]->key[0])];
-					struct cbs_approvals *s = set[k];
-
-					if (key_len < sizeof(kbuf) && hex_len < sizeof(s->sha[0])) {
-						snprintf(kbuf, sizeof(kbuf), "%.*s", (int)key_len, key);
-						if (cbs_approval_of(s, kbuf) == NULL && s->n < APPROVE_KEYS_MAX) {
-							snprintf(s->key[s->n], sizeof(s->key[0]), "%s", kbuf);
-							snprintf(s->sha[s->n], sizeof(s->sha[0]), "%.*s",
-							         (int)hex_len, hex);
-							s->n++;
-						}
-					}
-				} else if (!loose || !cbs_line_is_cosmetic(*side[k], len)) {
-					break;
-				}
-				*side[k] = nl != NULL ? nl + 1 : *side[k] + len;
-			}
-		if (*a == '\0' || *b == '\0')
-			return *a == '\0' && *b == '\0';
-		anl = strchr(a, '\n');
-		bnl = strchr(b, '\n');
-		alen = anl != NULL ? (size_t)(anl - a) : strlen(a);
-		blen = bnl != NULL ? (size_t)(bnl - b) : strlen(b);
-		if (alen != blen || memcmp(a, b, alen) != 0)
-			return 0;
-		a = anl != NULL ? anl + 1 : a + alen;
-		b = bnl != NULL ? bnl + 1 : b + blen;
-	}
-}
+enum cbs_relation { CBS_SAME, CBS_ALIKE, CBS_DIVERGENT };
 
 /*
  * The relation of `incoming` to the build.cbs at recipe_path, and each
@@ -11414,6 +11240,7 @@ static int cbs_lines_equal(const char *a, const char *b, int loose, struct cbs_a
  * artifact.
  */
 static enum cbs_relation recipe_cbs_relation(const char *recipe_path, const char *incoming,
+                                             const char *version,
                                              struct cbs_approvals *stored_set,
                                              struct cbs_approvals *incoming_set)
 {
@@ -11427,10 +11254,10 @@ static enum cbs_relation recipe_cbs_relation(const char *recipe_path, const char
 	    stored == NULL)
 		return CBS_DIVERGENT;
 	redact_repo_token(stored, stored_len + 1);
-	if (cbs_lines_equal(stored, incoming, 0, stored_set, incoming_set))
+	if (cbs_texts_same(stored, incoming, stored_set, incoming_set))
 		rel = CBS_SAME;
-	else if (cbs_lines_equal(stored, incoming, 1, stored_set, incoming_set))
-		rel = CBS_COMMENTS;
+	else if (cbs_texts_build_alike(stored, incoming, version, stored_set, incoming_set))
+		rel = CBS_ALIKE;
 	if (rel != CBS_DIVERGENT && cbs_approvals_conflict(stored_set, incoming_set))
 		rel = CBS_DIVERGENT;
 	free(stored);
@@ -11460,7 +11287,7 @@ struct sync_outcome {
 
 /*
  * ADR-0324: git is authoritative for recipes, so a sync whose copy of a
- * version this host already holds differs only in comments, or carries
+ * version this host already holds builds the same package, or carries
  * an approval this host lacks, replaces the stored text with git's --
  * the staged copy and its explain, written as a new version's are --
  * and queues nothing: no operation changed, so nothing rebuilds. An
@@ -11483,7 +11310,7 @@ static enum pkg_error recipe_cbs_refresh(const char *name, const char *version,
 	if (keep && cbs_metadata_insert_point(incoming, &off) != 0) {
 		unlink(staging_path);
 		logstore_write("cixd", "warn",
-		               "pkg: recipe %s@%s differs from git only in comments, but git's copy has "
+		               "pkg: recipe %s@%s builds what git's copy does, but that copy has "
 		               "no `metadata {` line to carry this host's approval, so it was not "
 		               "refreshed (ADR-0324)",
 		               name, version);
@@ -11524,7 +11351,7 @@ static enum pkg_error recipe_cbs_refresh(const char *name, const char *version,
 	               name, version,
 	               cbs_approvals_missing(incoming_set, stored_set)
 	                   ? "git carries an approval this host did not have"
-	                   : "only comments differed");
+	                   : "it builds the same package");
 	return PKG_OK;
 }
 
@@ -11839,7 +11666,8 @@ static enum pkg_error recipe_publish(const char *name, const char *content,
 	if (stat(recipe_path, &st) == 0) {
 		struct cbs_approvals stored_set, incoming_set;
 		enum cbs_relation rel =
-		    recipe_cbs_relation(recipe_path, redacted, &stored_set, &incoming_set);
+		    recipe_cbs_relation(recipe_path, redacted, parsed.bare_version, &stored_set,
+		                        &incoming_set);
 
 		/*
 		 * ADR-0324: the same version with a different meaning is not
@@ -11863,7 +11691,7 @@ static enum pkg_error recipe_publish(const char *name, const char *content,
 		/* Only a sync refreshes: git is the authority, and a publish
 		 * on this host is not git (ADR-0324). */
 		if (sync != NULL && check == NULL && rel != CBS_DIVERGENT &&
-		    (rel == CBS_COMMENTS || cbs_approvals_missing(&incoming_set, &stored_set))) {
+		    (rel == CBS_ALIKE || cbs_approvals_missing(&incoming_set, &stored_set))) {
 			enum pkg_error rerr =
 			    recipe_cbs_refresh(name, parsed.version, recipe_path, staging_path,
 			                       explain_json, redacted, &stored_set, &incoming_set);
@@ -21675,7 +21503,7 @@ int pkg_approval_writeback_work(void *unused)
 				 * drop it, and the sync's refresh brings it here
 				 * first.
 				 */
-				if (cbs_lines_equal(git, store, 0, &git_set, &store_set) &&
+				if (cbs_texts_same(git, store, &git_set, &store_set) &&
 				    !cbs_approvals_conflict(&git_set, &store_set)) {
 					if (cbs_approvals_missing(&store_set, &git_set) &&
 					    !cbs_approvals_missing(&git_set, &store_set)) {

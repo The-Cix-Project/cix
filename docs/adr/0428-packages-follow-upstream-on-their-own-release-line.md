@@ -40,6 +40,10 @@ SHA-1 signatures are refused whatever the key.
 - `http-index`: the releases are the names in a directory listing that match the last path element of `source`.
 - `github-tags`: a repository's tags, read from git's own ref listing rather than the REST API, which allows 60 requests an hour.
 
+### Opting in rebuilds nothing
+
+The `upstream` block says where releases come from, not how this one is built. So adding it to a recipe already published is a refresh of that recipe's text (ADR-0324), not a new revision, and so is writing `${version}` where the recipe spelled the version out, which it must before it can roll. A revision would have rebuilt the package and restarted every container of every image that holds it, once per package, for the same bytes.
+
 ## Alternatives rejected
 
 - **Updating the exposed packages by hand first.** The owner declined it, and it leaves the cause.
