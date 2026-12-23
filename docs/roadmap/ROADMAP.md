@@ -7640,3 +7640,13 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
 - No container was rolled back, and no version was marked bad.
 
 **What is left.** The unsigned upstreams wait for the owner's approval. Images that pin their packages do not take these versions, and Python and OpenSSL need a `line` in their recipes first.
+
+## Part 421: the output links, and the outage they caused (0.3.0-26 and -27, #831, #833)
+
+**What shipped.** 0.3.0-26 gave every container `/dev/fd`, `/dev/stdin`, `/dev/stdout` and `/dev/stderr`. 0.3.0-27 made the last two usable by whoever is in the container.
+
+**What went wrong.** On 2026-12-23 at 15:31 UTC the site's file server crash-looped, 7 minutes after 0.3.0-26 went live. Its web server logs to `/dev/stderr` once it has stopped being root. That name now led to cixd's output pipe, which only cixd's uid could open. It was down for about 25 minutes, until its log setting was changed. The roll carried a new libxml2, so the rollback blamed that package. A second container had the same setting, and the hourly discovery was paused so that nothing rolled it.
+
+`test_rootfsdiff` had checked that the links were made, and nothing had opened one.
+
+**How the fix was verified.** `test_container_stdio` opens both names as root and as uid 1000, with and without a user namespace, and finds the lines in the container's log. With the pipe's mode put back it fails (`probe-exhaustion@1-19`). Compile probe `0.3.0-41` (1e227677) passed the full suite. That commit is on the branch `release-0.3.0-27`, which is 0.3.0-26 and this fix alone, so that the fix did not wait for the image removal (#832) beside it on master.
