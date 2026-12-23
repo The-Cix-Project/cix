@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### Any user in a container can write to its /dev/stdout and /dev/stderr (#833)
+
+- **0.3.0-26 gave containers those names, and most programs could not open them.** They lead to the pipe cixd captures output with, which belonged to cixd alone. A web server that had stopped being root was refused its log and crash-looped. The pipe is now writable by whoever is in the container.
+- `test_container_stdio` opens both by name as root and as an ordinary user, with and without a user namespace.
+
 ### Every container has /dev/fd, /dev/stdin, /dev/stdout and /dev/stderr (#831)
 
 - **The four links the OCI runtime specification asks for are made at every start**, beside `/dev/ptmx`. Without them bash failed on `<(...)`, and a program run as root that wrote to `/dev/stderr` made a plain file there, so its messages were lost without a word.

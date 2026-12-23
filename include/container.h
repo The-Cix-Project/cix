@@ -715,6 +715,17 @@ struct container_handle {
 int container_default_limits(void);
 
 /*
+ * The pipe a container's output goes through, both ends close-on-exec:
+ * pipe2(), and the mode that lets any user in the container open its own
+ * /dev/stdout or /dev/stderr to write (CIX_BASELINE_LINKS). A pipe belongs
+ * to whoever made it, cixd, and opening one by name asks its mode. So a
+ * program that has stopped being root was refused, and in a container with
+ * its own user namespace so was root, which cixd's uid is not mapped for.
+ * nas went down on that within minutes of 0.3.0-26 (#833).
+ */
+int container_output_pipe(int fds[2]);
+
+/*
  * Creates the cgroup v2 leaf described by lim, applying memory.max,
  * pids.max, cpu.max and cpuset.cpus. On success *out_fd is an O_PATH
  * descriptor on the leaf directory, suitable for clone_args.cgroup.
