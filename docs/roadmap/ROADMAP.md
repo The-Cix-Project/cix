@@ -7635,7 +7635,7 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
 **How it was verified, on the site box on 2026-12-23.**
 - Compile probes `0.3.0-34` (5d031f13) and `0.3.0-35` (b7affdff) passed the full suite, and both releases switched in place with every container kept.
 - 28 packages were switched on, none of them rebuilt by it: `refreshed` in the sync report, and no revision written.
-- `pkg.discover` then found, authenticated, wrote and published the newer release of 24 of them, by kernel.org's signed checksum lists and by detached signatures from kernel.org, GNU, OpenBSD, curl and GitHub. Among them OpenSSH 10.4p1 to 10.6p2, curl 8.21.0 to 8.24.0, git 2.55.0 to 2.98.0, coreutils 9.11 to 9.12 and binutils 2.42 to 2.47.
+- `pkg.discover` then found, authenticated, wrote and published the newer release of 25 of them, by kernel.org's signed checksum lists and by detached signatures from kernel.org, GNU, OpenBSD, curl and GitHub. Among them OpenSSH 10.4p1 to 10.6p2, curl 8.21.0 to 8.24.0, git 2.55.0 to 2.98.0, coreutils 9.11 to 9.12 and binutils 2.42 to 2.47.
 - Five first builds failed: git, iproute2, m4, libtool and automake. Each was our recipe naming something of the old release or missing a dependency, and is fixed so the next release does not trip on it. No image moved while they failed.
 - No container was rolled back, and no version was marked bad.
 
