@@ -568,6 +568,17 @@ static int canonicalise(const char *text, size_t len, unsigned char **out, size_
 		}
 		p = (eol < end) ? eol + 1 : end;
 	}
+	/* Text that ends in a line end has one more line, an empty one, and it
+	 * is signed like any other: Node's lists end that way. The loop above
+	 * stops at the end of the bytes, so it never sees it. */
+	if (len > 0 && text[len - 1] == '\n') {
+		if (n + 2 > cap) {
+			free(buf);
+			return -1;
+		}
+		buf[n++] = '\r';
+		buf[n++] = '\n';
+	}
 	*out = buf;
 	*out_len = n;
 	return 0;

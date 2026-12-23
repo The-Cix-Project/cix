@@ -5,7 +5,8 @@
  * A real clearsigned list made with an Ed25519 key: Node 24.24.0's
  * SHASUMS256.txt.asc as nodejs.org serves it, and the key that signed it,
  * from the release keys in Node's README (2026-12-23). OpenSSL's own command
- * line verifies it (probe-ed25519-check@1-2). cixd refused it (cix#828).
+ * line verifies it (probe-ed25519-check@1-2). cixd refused it, because the
+ * signed text ends in an empty line and that line was dropped (cix#828).
  */
 static const char NODE_DOC[] =
 	"-----BEGIN PGP SIGNED MESSAGE-----\n"

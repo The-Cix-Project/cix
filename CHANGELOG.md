@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A signed checksum list that ends in an empty line verifies (#828)
+
+- **Such a list was refused as badly signed.** The empty line is part of what was signed, and cixd left it out. It could only refuse a good list, never accept a bad one. Node's lists end that way.
+- A refusal now says whether the document is the one the signature was made over, which tells a changed document from a wrong key.
+
 ### An outdated copy of a tool no longer keeps an image (#832)
 
 - **Removing an image, or a package, was refused over an output only it held, even at a version no build uses.** A build takes the newest version of a tool that is installed whole, so an older version's output is nobody's once a newer one is whole elsewhere. It goes now. The only install of the newest version is refused as before.
