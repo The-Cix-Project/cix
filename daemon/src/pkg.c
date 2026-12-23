@@ -20719,8 +20719,11 @@ static int revision_drops_old_version(const char *text, size_t len, const char *
 	}
 	memcpy(buf, text, len);
 	buf[len] = '\0';
-	blank_value(buf, url);
+	/* The changelog first: it may quote the url, a signature's being the
+	 * archive's with ".sig" after it, and blanking the url would leave a
+	 * changelog that no longer matches itself (cix#828). */
 	blank_value(buf, changelog);
+	blank_value(buf, url);
 
 	while (start < len) {
 		size_t end = start, code_end, i;

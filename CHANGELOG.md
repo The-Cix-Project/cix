@@ -6,6 +6,10 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A release checked by its signature can be written (#828)
+
+- **The next recipe of such a package was refused as still naming the old release.** The line it named was the changelog cixd had just written, which names the old release on purpose and is passed over by comparing it whole. A signature's address begins with the archive's, and blanking the archive's address first broke that comparison. xz 5.8.5 was found and verified on the box, and stopped there.
+
 ### Switching a package on refreshes its recipe, and the kernel's release list survives a restart (#828, #829)
 
 - **0.3.0-23 still refused `${version}` for a version spelled out**, because publishing knows a recipe only by its full version, `1.0-1`, and the comparison was handed an empty one. The comparison's own test passed it the right value. `test_pkg` now makes the change in a forge's copy and syncs it.

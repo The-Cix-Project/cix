@@ -10243,10 +10243,13 @@ skip_resume:
 			 * with the new changelog under its own key; a refusal is that
 			 * bug returning.
 			 */
+			/* The verification quotes the main url, as a signature's does
+			 * (cix#828): the changelog it goes into names the old release,
+			 * and must still be known for cixd's own words. */
 			snprintf(rbody, sizeof(rbody),
 			         "{\"name\":\"commitpkg\",\"version\":\"1.3\",\"url\":\"%s\",\"sha256\":\"%s\","
-			         "\"verification\":\"the test fixture's own tarball\"}",
-			         test_http_src(tarball), sha);
+			         "\"verification\":\"detached signature: %s.sig\"}",
+			         test_http_src(tarball), sha, test_http_src(tarball));
 			memset(&r, 0, sizeof(r));
 			if (cix_client_request(&client, "POST", "/v1/pkg/recipes/revise", rbody, &r) != 0) {
 				fprintf(stderr, "FAIL: ADR-0323 POST recipe-revise 1.3 got no answer\n");
