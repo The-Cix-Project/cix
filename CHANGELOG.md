@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### Switching a package on refreshes its recipe, and the kernel's release list survives a restart (#828, #829)
+
+- **0.3.0-23 still refused `${version}` for a version spelled out**, because publishing knows a recipe only by its full version, `1.0-1`, and the comparison was handed an empty one. The comparison's own test passed it the right value. `test_pkg` now makes the change in a forge's copy and syncs it.
+- **The kernel's list of releases is kept on disk.** It was in memory only, so after every switch the kernel read `discover failed`, never fetched, until the next hourly run.
+
 ### A package starts following its upstream without a rebuild (#828, ADR-0428)
 
 - **A sync refreshes a stored recipe whose copy in git builds the same package.** That was comments and blank lines. It is now also the `upstream` block, and `${version}` where the recipe spelled the version out.

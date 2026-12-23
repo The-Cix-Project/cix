@@ -87,15 +87,68 @@ static int save_state(void)
 	return persist_atomic_write(g_state_path, buf, (size_t)n);
 }
 
+/*
+ * The release list lives beside the policy, so a restart or a switch
+ * keeps it (#829). It is refetched every hour, but until then its absence
+ * read as "never fetched on this host", which was not true.
+ */
+static int releases_path(char *out, size_t out_size)
+{
+	int n;
+
+	if (g_state_path[0] == '\0')
+		return -1;
+	n = snprintf(out, out_size, "%s.releases", g_state_path);
+	return n < 0 || (size_t)n >= out_size ? -1 : 0;
+}
+
+static int save_releases(void)
+{
+	char path[sizeof(g_state_path) + 16];
+	struct json_writer w;
+	int i, rc;
+
+	if (releases_path(path, sizeof(path)) != 0)
+		return -1;
+	jw_init(&w);
+	jw_obj_open(&w);
+	jw_key(&w, "fetched_at");
+	jw_int(&w, g_fetched_at);
+	jw_key(&w, "releases");
+	jw_arr_open(&w);
+	for (i = 0; i < g_release_count; i++) {
+		jw_obj_open(&w);
+		jw_key(&w, "moniker");
+		jw_str(&w, g_releases[i].moniker);
+		jw_key(&w, "version");
+		jw_str(&w, g_releases[i].version);
+		jw_key(&w, "source");
+		jw_str(&w, g_releases[i].source);
+		jw_obj_close(&w);
+	}
+	jw_arr_close(&w);
+	jw_obj_close(&w);
+	rc = persist_atomic_write(path, w.buf, w.len);
+	jw_free(&w);
+	return rc;
+}
+
+static int read_releases(const char *path, long now);
+
 int kernelpolicy_init(const char *path)
 {
 	char *buf = NULL;
 	size_t len = 0;
 	struct json_value *root;
 	const struct json_value *channel;
+	char releases[sizeof(g_state_path) + 16];
 
 	snprintf(g_state_path, sizeof(g_state_path), "%s", path);
 	g_channel = KERNEL_CHANNEL_PINNED;
+	g_release_count = 0;
+	g_fetched_at = 0;
+	if (releases_path(releases, sizeof(releases)) == 0)
+		(void)read_releases(releases, 0);
 	if (persist_read_file(path, &buf, &len) != 0)
 		return -1;
 	if (buf == NULL)
@@ -132,7 +185,9 @@ long kernelpolicy_fetched_at(void)
 	return g_fetched_at;
 }
 
-int kernelpolicy_ingest_releases(const char *path, long now)
+/* Reads a releases.json into the list, dated `now`, or by its own
+ * "fetched_at" when now is 0. 0, or -1 with the list unchanged. */
+static int read_releases(const char *path, long now)
 {
 	char *buf = NULL;
 	size_t len = 0;
@@ -140,6 +195,7 @@ int kernelpolicy_ingest_releases(const char *path, long now)
 	const struct json_value *releases;
 	struct release_entry parsed[KERNEL_MAX_RELEASES];
 	int count = 0;
+	long fetched_at;
 	size_t i;
 
 	if (persist_read_file(path, &buf, &len) != 0 || buf == NULL)
@@ -148,6 +204,7 @@ int kernelpolicy_ingest_releases(const char *path, long now)
 	free(buf);
 	if (root == NULL)
 		return -1;
+	fetched_at = (long)json_as_number(json_object_get(root, "fetched_at"));
 	releases = json_object_get(root, "releases");
 	if (releases == NULL || releases->type != JSON_ARRAY) {
 		json_free(root);
@@ -195,7 +252,16 @@ int kernelpolicy_ingest_releases(const char *path, long now)
 		return -1;
 	memcpy(g_releases, parsed, sizeof(g_releases));
 	g_release_count = count;
-	g_fetched_at = now;
+	g_fetched_at = now != 0 ? now : fetched_at;
+	return 0;
+}
+
+int kernelpolicy_ingest_releases(const char *path, long now)
+{
+	if (read_releases(path, now) != 0)
+		return -1;
+	/* What was read is good either way; unsaved, it lasts until a restart. */
+	(void)save_releases();
 	return 0;
 }
 

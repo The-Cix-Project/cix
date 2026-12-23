@@ -7621,3 +7621,9 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
 - Compile probe `0.3.0-32` (0f0bd7be) passed the full suite.
 - On 2026-12-23 a root-only roll switched the box in place to 0.3.0-22 with 41 containers taken over. hibr and longwire, which follow a forge, resolve as before through the new reader.
 - Not verified yet: a real release found and authenticated by the new kinds. No recipe uses them, and cbs refuses `http-index` until cix-build-system#332.
+
+## Part 419: 0.3.0-23, and what the first opt-in found (#828)
+
+**What shipped.** A sync that refreshes a recipe whose copy in git builds the same package: comments, the `upstream` block, and `${version}` for a version spelled out. Compile probe `0.3.0-33` (72b1fcbc) passed the full suite, and on 2026-12-23 the box switched in place with 41 containers taken over.
+
+**What it got wrong.** The first real opt-in, xz, was refused as different content. The comparison was given an empty version at publish, so `${version}` matched nothing. Nothing was harmed: the stored recipe was kept. Its unit test could not see this, since it supplied the version. The fix is 0.3.0-24, with the case in `test_pkg` through a real sync.

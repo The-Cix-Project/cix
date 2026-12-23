@@ -11665,9 +11665,13 @@ static enum pkg_error recipe_publish(const char *name, const char *content,
 	snprintf(recipe_path, sizeof(recipe_path), "%s/%s", version_dir, PKG_RECIPE_CBS_FILE);
 	if (stat(recipe_path, &st) == 0) {
 		struct cbs_approvals stored_set, incoming_set;
-		enum cbs_relation rel =
-		    recipe_cbs_relation(recipe_path, redacted, parsed.bare_version, &stored_set,
-		                        &incoming_set);
+		char upstream_version[PKG_VERSION_MAX];
+		enum cbs_relation rel;
+
+		/* `parsed` holds only the full version here, "1.0-1". */
+		srcresolve_upstream_of(parsed.version, upstream_version, sizeof(upstream_version));
+		rel = recipe_cbs_relation(recipe_path, redacted, upstream_version, &stored_set,
+		                          &incoming_set);
 
 		/*
 		 * ADR-0324: the same version with a different meaning is not

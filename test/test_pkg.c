@@ -11006,13 +11006,15 @@ skip_resume:
 				stage_ok = 0;
 			for (j = 0; stage_ok && j < 2; j++) {
 				FILE *fp;
-				char install[160];
+				char install[256];
 
 				/* `shared` installs a directory named after its source,
 				 * so the two copies are different recipes. */
 				snprintf(install, sizeof(install),
-				         "        mkdir \"${dest}/usr/share/%s-from-%s\" parents\n", pkgs[j],
-				         repos[i][0]);
+				         "        mkdir \"${dest}/usr/share/%s-from-%s\" parents\n"
+				         "        mkdir \"${dest}/usr/share/%s-1.0\" parents\n",
+				         pkgs[j],
+				         repos[i][0], pkgs[j]);
 				cpdl_recipe_text_decl(recipe, sizeof(recipe), pkgs[j], "1.0", test_http_src(tarball),
 				                      sha, NULL,
 				                      "            tool \"bash\"\n"
@@ -11148,11 +11150,14 @@ skip_resume:
 
 			/*
 			 * Git is authoritative for recipes: srcb's copy gains one
-			 * comment line in git. That changes nothing built, so the
+			 * comment line in git, an upstream block, and ${version} where
+			 * it spelled 1.0 out (ADR-0428). That changes nothing built, so the
 			 * stored text becomes git's, nothing rebuilds, and it is
 			 * counted refreshed -- never divergent.
 			 */
-			if (run_cmd("sed -i '1i # a comment git added after publishing' "
+			if (run_cmd("sed -i -e '1i # a comment git added after publishing' "
+			            "-e 's/shared-1\\.0\"/shared-${version}\"/' "
+			            "-e '/^    sources {$/i\\    upstream \"gitea-tags\" {\\n        verify origin\\n    }' "
 			            "'%s/tree/%s/recipes/package/shared@1.0-1.cbs'",
 			            forge_dir, repos[1][1]) != 0 ||
 			    run_cmd("tar -cf '%s/api/v1/repos/%s/archive/main.tar.gz' -C '%s/tree/%.2s' '%s'",
@@ -11169,7 +11174,7 @@ skip_resume:
 			    /* the top-level total comes first in the body */
 			    strstr(r.body, "\"divergent\":") == NULL ||
 			    strncmp(strstr(r.body, "\"divergent\":"), "\"divergent\":0,", 14) != 0) {
-				fprintf(stderr, "FAIL: ADR-0324 a comment-only change in git must be counted "
+				fprintf(stderr, "FAIL: ADR-0324 a change that builds the same must be counted "
 				                "refreshed, not divergent: %s\n",
 				        r.body != NULL ? r.body : "(no body)");
 				ok = 0;
@@ -11178,6 +11183,7 @@ skip_resume:
 			memset(&r, 0, sizeof(r));
 			if (cix_client_request(&client, "GET", "/v1/pkg/recipes/shared", NULL, &r) != 0 ||
 			    r.body == NULL || strstr(r.body, "a comment git added after publishing") == NULL ||
+			    strstr(r.body, "shared-${version}") == NULL ||
 			    strstr(r.body, "shared-from-srcb") == NULL) {
 				fprintf(stderr, "FAIL: ADR-0324 the stored recipe must now be git's text: %s\n",
 				        r.body != NULL ? r.body : "(no body)");

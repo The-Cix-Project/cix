@@ -155,6 +155,10 @@ int main(void)
 	CHECK(kernelpolicy_set_channel(KERNEL_CHANNEL_MAINLINE) == 0, "set_channel failed");
 	CHECK(kernelpolicy_init(state_path) == 0, "reload failed");
 	CHECK(kernelpolicy_channel() == KERNEL_CHANNEL_MAINLINE, "the channel did not survive a reload");
+	/* ... and so does the list it chooses from (#829). */
+	kernelpolicy_resolve(KERNEL_CHANNEL_STABLE, "6.18", &res);
+	CHECK(kernelpolicy_fetched_at() == 1234 && strcmp(res.version, "7.1.10") == 0,
+	      "the release list did not survive a reload");
 
 	/* 12. Name round-tripping, since these are kernel.org's own words
 	 * and inventing a spelling here would be inventing a channel. */
@@ -170,6 +174,12 @@ int main(void)
 	}
 
 	unlink(state_path);
+	{
+		char kept[sizeof(state_path) + 16];
+
+		snprintf(kept, sizeof(kept), "%s.releases", state_path);
+		unlink(kept);
+	}
 	unlink(releases_path);
 	rmdir(state);
 	rmdir(releases);
