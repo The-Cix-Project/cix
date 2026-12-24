@@ -416,7 +416,7 @@ Stated by the owner on 2026-09-26, in these words: *"we should never ever have a
   - a pinned entry holds only its own version (ADR-0320), never what it reaches.
   
   Never upgrade a dependency by hand to keep an image current.
-- **Every stage reports into `cixctl pkg source-catalogue`.** A roll that stops says where and why. One hourly `pkg.discover` schedule; .95 has a saved schedule file, so it is created there explicitly.
+- **Every stage reports into `cixctl pkg source catalogue`.** A roll that stops says where and why. One hourly `pkg.discover` schedule; .95 has a saved schedule file, so it is created there explicitly.
 
 ## Many sources and repositories; the public catalogue is the owner's
 

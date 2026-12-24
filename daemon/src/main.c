@@ -7972,7 +7972,7 @@ static void discover_done(int exit_status, void *ctx)
 	if (exit_status != 0)
 		snprintf(outcome, sizeof(outcome), "%s",
 		         "discovery finished; some packages could not be refreshed -- "
-		         "pkg source-catalogue says which");
+		         "pkg source catalogue says which");
 	else
 		snprintf(outcome, sizeof(outcome), "discovery finished; %s",
 		         authored ? "new revisions are being written and published"

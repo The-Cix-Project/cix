@@ -423,6 +423,13 @@ int main(void)
 		if (strcmp(e.line, "3") != 0 || strcmp(e.newer_line_version, "4.0") != 0)
 			fail("the default line is \"%s\" and the newer release \"%s\"", e.line,
 			     e.newer_line_version);
+		/* A later fetch that failed: the row is still resolved, and says so. */
+		srcfeed_store_error("py", "the listing could not be fetched", 1790003600L);
+		srcresolve_one("py", "http-index", "3.13", NOW, 1, &e);
+		if (e.status != PIPELINE_OK || strstr(e.refresh_error, "could not be fetched") == NULL ||
+		    e.fetched_at != 1790000000L)
+			fail("after a failed refresh the row reads status %d, error \"%s\"", (int)e.status,
+			     e.refresh_error);
 	}
 
 	unlink(g_pol_path);

@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A release list that cannot be read says so
+
+- **Discovery reported that a list could not be refreshed, and nothing said which or why** when the package was up to date with the older list. Its catalogue row now carries `refresh_error`, `cixctl pkg source catalogue` prints it, and the log names the package and the reason.
+- A list is asked for up to three times before it counts as failed. One project's server dropped about every second hourly request.
+
 ### Deleting, moving or re-owning a volume no longer stops the box answering (#837)
 
 - **Each used to be done by the control plane itself,** which answered nothing until it had walked the whole volume. The work now runs in a helper child, as backups do since #836. A deleted volume is set aside at once and removed afterwards.

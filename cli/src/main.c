@@ -16634,6 +16634,9 @@ static void fmt_source_catalogue(const struct json_value *root)
 		        line != NULL ? line : channel != NULL ? channel : "-",
 		        resolved != NULL ? resolved : "-",
 		        newest != NULL ? newest : "-");
+		if (json_str_field(e, "refresh_error") != NULL)
+			printf("  its release list could not be refreshed: %s\n",
+			       json_str_field(e, "refresh_error"));
 		if (newer != NULL)
 			printf("  %s is out on a later line; crossing is a change to the recipe\n",
 			       newer);

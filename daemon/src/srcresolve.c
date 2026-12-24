@@ -128,6 +128,7 @@ void srcresolve_one(const char *name, const char *kind, const char *line,
 		return;
 	}
 	out->fetched_at = srcupstream_fetched_at(k, name);
+	srcupstream_problem(k, name, out->refresh_error, sizeof(out->refresh_error));
 
 	if (srcpolicy_effective_for_kind(name, kind, &pol, err, sizeof(err)) != 0) {
 		snprintf(out->channel, sizeof(out->channel), "%s", pol.channel);
@@ -368,6 +369,11 @@ static void write_entry(struct json_writer *w, const struct srcresolve_entry *e)
 		jw_null(w);
 	else
 		jw_num(w, (double)e->fetched_at);
+	jw_key(w, "refresh_error");
+	if (e->refresh_error[0] == '\0')
+		jw_null(w);
+	else
+		jw_str(w, e->refresh_error);
 	jw_key(w, "reason");
 	jw_str(w, e->reason);
 	jw_obj_close(w);

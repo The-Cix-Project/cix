@@ -22945,6 +22945,12 @@ components:
             Unix time this kind's release data was last fetched; null if
             it never has been. A row resolved from old data is still a
             true row -- this is what lets a reader see how old.
+        refresh_error:
+          type: [string, "null"]
+          description: >
+            Why the last fetch of its release data failed, or null when it
+            succeeded. The row is then resolved from what an earlier fetch
+            found, so its status can still be ok.
         reason:
           type: string
           description: >

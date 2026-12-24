@@ -83,6 +83,7 @@ struct srcresolve_entry {
 	char newer_line_version[SRCRESOLVE_VERSION_MAX]; /* the newest release of a later line, or "" */
 	char newest_recipe_version[SRCRESOLVE_VERSION_MAX]; /* "" if no recipe */
 	long fetched_at;                               /* of the kind's data; 0 = never */
+	char refresh_error[SRCRESOLVE_REASON_MAX]; /* why the last fetch of it failed, or "" */
 	enum pipeline_stage stage;
 	enum pipeline_status status;
 	char reason[SRCRESOLVE_REASON_MAX];

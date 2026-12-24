@@ -4521,6 +4521,10 @@ static int refresh_one_feed(const char *name, const struct pkg_recipe *recipe, l
 	opts.path = tmp;
 	opts.connect_timeout = 10;
 	opts.max_time = 120;
+	/* One dropped connection is not worth an hour without the list: a
+	 * server that drops one now and then answers the next. */
+	opts.retry_count = 2;
+	opts.retry_all_errors = 1;
 	if (curlfetch_perform(&opts, NULL, err, sizeof(err)) != 0) {
 		char why[PKG_ERROR_MAX + 64];
 
@@ -4967,6 +4971,20 @@ int pkg_discover_author_next(void)
 	return 0;
 }
 
+/* Which listings a run could not refresh, and why: the count alone sent
+ * the reader looking through every row. A listing's error is there only
+ * while its last fetch failed (srcfeed_store_error()). */
+static void log_refresh_errors(void)
+{
+	static char names[1024][PKG_IMAGE_NAME_MAX];
+	char why[PKG_ERROR_MAX + 64];
+	int n = pkg_recipe_list_names(names, 1024), i;
+
+	for (i = 0; i < n; i++)
+		if (srcfeed_error(names[i], why, sizeof(why)) == 0 && why[0] != '\0')
+			logstore_write("cixd", "warn", "pkg discover: %s: %s", names[i], why);
+}
+
 void pkg_upstream_refresh_done(int exit_status, void *unused)
 {
 	(void)unused;
@@ -4984,6 +5002,8 @@ void pkg_upstream_refresh_done(int exit_status, void *unused)
 		               exit_status);
 	else
 		logstore_write("cixd", "error", "pkg: the discovery helper did not finish");
+	if (exit_status > 0)
+		log_refresh_errors();
 }
 
 /* Called when the helper could not be started, so done() never runs. */
