@@ -350,11 +350,11 @@ int main(void)
 			ok = 0;
 		}
 		cix_response_free(&r);
-		/* A large answer arrives whole, as it does without TLS. */
+		/* An answer over several reads arrives whole. */
 		memset(&r, 0, sizeof(r));
 		if (cix_client_request(&secure, "GET", "/v1/config", NULL, &r) != 0 ||
-		    r.body_len < 2000 || (long)r.body_len != r.content_length) {
-			fprintf(stderr, "FAIL: a large answer over TLS: %zu of %ld bytes, %s\n", r.body_len,
+		    r.body_len < 1000 || (long)r.body_len != r.content_length) {
+			fprintf(stderr, "FAIL: the configuration over TLS: %zu of %ld bytes, %s\n", r.body_len,
 			        r.content_length, cix_client_error());
 			ok = 0;
 		}

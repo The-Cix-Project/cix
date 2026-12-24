@@ -226,6 +226,7 @@ static const char *const g_flag_exempt[] = {
 	             * all of them would drown every completion */
 	"--help",  /* global the same way (#438): cixctl --help prints the command groups
 	             * before any command is read */
+	"--plain", /* global the same way (ADR-0432): which transport, before any command */
 	"--host=", /* global the same way: the daemon's address, parsed in main()
 	             * before the command word and nowhere after it. logout's node
 	             * used to offer it, as if `logout --host=` were valid */
