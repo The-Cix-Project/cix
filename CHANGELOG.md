@@ -6,6 +6,12 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### Applying a deployment again brings its container fully up to date (#842)
+
+- **A container that does not follow its image kept its old image version through every re-apply,** and the answer said nothing. A security update could look applied and not be. An apply now takes the image's current version, unless the deployment names one. The answer gives `image_version`, and `image_version_held` with the reason when that is not the newest.
+- **Every field of a deployment can be changed by applying it.** `restart`, `restart_delay_seconds`, `depends_on`, `follow_rolling` and `follow_rolling_jitter_seconds` used to be a 409 that asked for the container to be removed first.
+- When only the image version changed, the restart is watched and goes back if the new version does not run, like any roll.
+
 ### A package whose releases are numbered by date can follow them (#828)
 
 - **A version such as `20261111` was not read as one,** because any number above 100,000 was refused. The first number of a version may now be as large as a date. A later one that large is a snapshot, as in `6.6-20261212`, and is still not a release.

@@ -284,6 +284,27 @@ int containerdef_promote_pending(const char *name, const char *restart_policy,
 
 int containerdef_set_body(const char *name, const char *body, size_t body_len);
 
+/*
+ * What a create parses out of a body, for a definition that already
+ * exists (#842). A re-apply used to be refused when one of these changed,
+ * because only a create read them: turning follow_rolling on meant
+ * removing the container. The create's own checks parse them now, and
+ * this stores them with the body they came from. The container's state,
+ * stopped or backed off, is left as it is.
+ */
+struct containerdef_index {
+	char restart_policy[16];
+	int restart_delay_seconds;
+	char depends_on[CONTAINERDEF_MAX_DEPENDS][REGISTRY_NAME_MAX];
+	int depends_on_count;
+	int follow_rolling;
+	int has_follow_rolling_jitter;
+	int follow_rolling_jitter_seconds;
+};
+
+int containerdef_redefine(const char *name, const char *body, size_t body_len,
+                          const struct containerdef_index *ix);
+
 /* Removes name's definition, if any. A no-op (returns 0) if none exists. */
 int containerdef_remove(const char *name);
 

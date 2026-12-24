@@ -20801,20 +20801,21 @@ static int create_container_from_body(const char *body, size_t body_len,
 
 /*
  * #775: 0 when the create would accept body, else the status it would
- * answer with its reason in err_msg. Writes nothing.
+ * answer with its reason in err_msg. Writes nothing. With 0, *ix is what
+ * the create would have parsed out of the body for the definition's index
+ * (#842), so there is still one parser of those fields.
  */
-static int container_body_check(const char *body, size_t body_len, char *err_msg,
-                                size_t err_msg_size)
+static int container_body_check(const char *body, size_t body_len, struct containerdef_index *ix,
+                                char *err_msg, size_t err_msg_size)
 {
 	struct registry_entry *entry = NULL;
-	char restart_policy[16];
-	int restart_delay_seconds, depends_on_count, follow_rolling, has_jitter, jitter;
-	char depends_on[CONTAINERDEF_MAX_DEPENDS][REGISTRY_NAME_MAX];
 
-	return create_or_check_container(body, body_len, &entry, restart_policy,
-	                                 &restart_delay_seconds, depends_on, &depends_on_count,
-	                                 &follow_rolling, &has_jitter, &jitter, err_msg, err_msg_size,
-	                                 1);
+	memset(ix, 0, sizeof(*ix));
+	return create_or_check_container(body, body_len, &entry, ix->restart_policy,
+	                                 &ix->restart_delay_seconds, ix->depends_on,
+	                                 &ix->depends_on_count, &ix->follow_rolling,
+	                                 &ix->has_follow_rolling_jitter,
+	                                 &ix->follow_rolling_jitter_seconds, err_msg, err_msg_size, 1);
 }
 
 /*
@@ -25053,6 +25054,68 @@ static void deployment_mark_pending(int fd, const char *name, const char *image,
 
 static void arm_rolling_restart_timer(const char *name, int delay_seconds);
 
+static int image_version_blocked(const char *image, const char *version, char *why,
+                                 size_t why_size); /* ADR-0323, with the rolls */
+
+/*
+ * #842: the image version a re-applied deployment runs, when it names
+ * none and keeps its image: the image's current one, as a create pins it.
+ * It used to be the old one whatever the image had become, with an
+ * ordinary answer, so a security update to a container that does not
+ * follow its image looked applied and was not.
+ *
+ * The old one stays, and *why says so for the answer and the log, when
+ * the rolling pass would not move to the current one either: package work
+ * for the image is under way (ADR-0374), it carries a package marked bad
+ * (ADR-0323), or nothing in it runs. "" in why when out is current.
+ */
+static void reapply_image_version(const char *image, const char *old, char *out, size_t out_size,
+                                  char *why, size_t why_size)
+{
+	char bad[PKGBAD_NAME_MAX + PKGBAD_VERSION_MAX + 32];
+	char current[IMAGE_VERSION_MAX];
+
+	why[0] = '\0';
+	snprintf(out, out_size, "%s", old);
+	if (image_current_version(image, current, sizeof(current)) != IMAGE_OK ||
+	    strcmp(current, old) == 0)
+		return;
+	if (!deployment_image_can_run(image))
+		snprintf(why, why_size, "image %s has no newer version a container can run", image);
+	else if (!pkg_image_settled(image))
+		snprintf(why, why_size,
+		         "package work for image %s is still under way -- a container that follows its "
+		         "image moves by itself when that has finished; any other, when applied again",
+		         image);
+	else if (image_version_blocked(image, current, bad, sizeof(bad)))
+		snprintf(why, why_size, "the newest version of image %s carries %s, marked bad", image,
+		         bad);
+	else
+		snprintf(out, out_size, "%s", current);
+}
+
+/* 1 when a and b, two definition bodies, differ in nothing but the image
+ * version. */
+static int bodies_equal_but_version(const struct json_value *a, const struct json_value *b)
+{
+	const struct json_value *objs[2] = { a, b };
+	size_t i, o;
+
+	for (o = 0; o < 2; o++) {
+		const struct json_value *x = objs[o], *y = objs[1 - o];
+
+		for (i = 0; i < x->u.object.count; i++) {
+			const char *key = x->u.object.keys[i];
+			const struct json_value *other = json_object_get(y, key);
+
+			if (strcmp(key, "image_version") != 0 &&
+			    (other == NULL || jsondiff_equal(x->u.object.values[i], other) != 1))
+				return 0;
+		}
+	}
+	return 1;
+}
+
 /*
  * ADR-0392 (#724): applying a deployment whose container exists replaces
  * it in place. The new definition is the render plus what the daemon pins
@@ -25086,6 +25149,11 @@ static void deployment_replace(int fd, const char *name, struct container_def *d
 	const char *state;
 	int status;
 	size_t i;
+	struct containerdef_index ix;
+	char pin_from[IMAGE_VERSION_MAX] = "", pin_to[IMAGE_VERSION_MAX] = "", pin_held[256];
+	int checked = 0;
+
+	pin_held[0] = '\0';
 
 	if (nroot == NULL || nroot->type != JSON_OBJECT || oroot == NULL) {
 		json_free(nroot);
@@ -25126,9 +25194,14 @@ static void deployment_replace(int fd, const char *name, struct container_def *d
 		char current[IMAGE_VERSION_MAX];
 
 		if (nimg == NULL || (oimg != NULL && strcmp(nimg, oimg) == 0)) {
-			if (json_object_get(oroot, "image_version") != NULL) {
+			const char *old = json_as_string(json_object_get(oroot, "image_version"));
+
+			if (old != NULL && nimg != NULL) {
+				snprintf(pin_from, sizeof(pin_from), "%s", old);
+				reapply_image_version(nimg, old, pin_to, sizeof(pin_to), pin_held,
+				                      sizeof(pin_held));
 				jw_key(&w, "image_version");
-				jw_value(&w, json_object_get(oroot, "image_version"));
+				jw_str(&w, pin_to);
 			}
 		} else if (deployment_image_can_run(nimg) &&
 		           image_current_version(nimg, current, sizeof(current)) == IMAGE_OK) {
@@ -25157,14 +25230,6 @@ static void deployment_replace(int fd, const char *name, struct container_def *d
 	json_free(nroot);
 	proot = json_parse(w.buf, w.len);
 
-	/*
-	 * These fields are parsed once, by the create that persists the
-	 * definition, into its cached index (containerdef_add()), and a
-	 * restart replays the body without re-persisting it. A body change
-	 * here would leave the index describing the old one, so a change to
-	 * any of them goes through remove and apply instead, which since this
-	 * ADR needs no secret typed again.
-	 */
 	/* ADR-0399: a label the create would refuse is refused here, before
 	 * anything is stored, rather than leaving the container down at its
 	 * next start. */
@@ -25181,31 +25246,6 @@ static void deployment_replace(int fd, const char *name, struct container_def *d
 		                                      "; rootfs is \"ephemeral\" or \"persistent\" "
 		                                      "(ADR-0421) -- nothing was changed");
 		return;
-	}
-
-	if (proot != NULL) {
-		static const char *const indexed[] = { "restart", "restart_delay_seconds", "depends_on",
-		                                        "follow_rolling", "follow_rolling_jitter_seconds" };
-		size_t k;
-
-		for (k = 0; k < sizeof(indexed) / sizeof(indexed[0]); k++) {
-			const struct json_value *a = json_object_get(proot, indexed[k]);
-			const struct json_value *b = json_object_get(oroot, indexed[k]);
-			char msg[384];
-
-			if ((a == NULL && b == NULL) || (a != NULL && b != NULL && jsondiff_equal(a, b) == 1))
-				continue;
-			snprintf(msg, sizeof(msg),
-			         "this re-apply changes %s, which is only read when a container is "
-			         "created -- remove it (cixctl container rm %s) and apply the deployment "
-			         "again; its secrets are kept, so none need typing; nothing was changed",
-			         indexed[k], name);
-			json_free(proot);
-			json_free(oroot);
-			jw_free(&w);
-			respond_error(fd, 409, "Conflict", msg);
-			return;
-		}
 	}
 
 	/*
@@ -25225,7 +25265,7 @@ static void deployment_replace(int fd, const char *name, struct container_def *d
 	if (proot != NULL && jsondiff_equal(proot, oroot) != 1 &&
 	    !bodies_equal_but_live(proot, oroot)) {
 		char why[512], msg[640];
-		int st = container_body_check(w.buf, w.len, why, sizeof(why));
+		int st = container_body_check(w.buf, w.len, &ix, why, sizeof(why));
 
 		if (st != 0) {
 			snprintf(msg, sizeof(msg),
@@ -25241,6 +25281,7 @@ static void deployment_replace(int fd, const char *name, struct container_def *d
 			              msg);
 			return;
 		}
+		checked = 1;
 	}
 
 	if (proot != NULL && jsondiff_equal(proot, oroot) == 1) {
@@ -25263,7 +25304,7 @@ static void deployment_replace(int fd, const char *name, struct container_def *d
 		               "deployment %s re-applied: only its category or roll group changed, "
 		               "stored with no restart (ADR-0399)",
 		               name);
-	} else if (containerdef_set_body(name, w.buf, w.len) != 0) {
+	} else if (!checked || containerdef_redefine(name, w.buf, w.len, &ix) != 0) {
 		json_free(proot);
 		json_free(oroot);
 		jw_free(&w);
@@ -25280,6 +25321,13 @@ static void deployment_replace(int fd, const char *name, struct container_def *d
 	} else {
 		state = "restarting";
 		status = 202;
+		/* A new image version and nothing else is a roll like any other, so
+		 * it is watched, and goes back if it does not run (ADR-0323). With
+		 * other changes beside it, a failure would say nothing about the
+		 * image's packages, and none is marked for it. */
+		if (pin_from[0] != '\0' && strcmp(pin_from, pin_to) != 0 &&
+		    bodies_equal_but_version(proot, oroot))
+			containerdef_set_roll(name, pin_from, pin_to);
 		arm_rolling_restart_timer(name, 0);
 		logstore_write("cixd", "info",
 		               "deployment %s re-applied: definition changed, restarting it through the "
@@ -25290,12 +25338,27 @@ static void deployment_replace(int fd, const char *name, struct container_def *d
 	json_free(oroot);
 	jw_free(&w);
 
+	if (pin_held[0] != '\0')
+		logstore_write("cixd", "warn", "deployment %s re-applied, and stays on image version %.12s: %s",
+		               name, pin_to, pin_held);
+
 	jw_init(&out);
 	jw_obj_open(&out);
 	jw_key(&out, "name");
 	jw_str(&out, name);
 	jw_key(&out, "state");
 	jw_str(&out, state);
+	if (pin_to[0] != '\0') {
+		/* What it runs from its next start, and why that is not the newest
+		 * when it is not. */
+		jw_key(&out, "image_version");
+		jw_str(&out, pin_to);
+		jw_key(&out, "image_version_held");
+		if (pin_held[0] != '\0')
+			jw_str(&out, pin_held);
+		else
+			jw_null(&out);
+	}
 	jw_obj_close(&out);
 	http_set_blocking(fd);
 	http_write_response(fd, status, status == 202 ? "Accepted" : "OK", "application/json",
@@ -27171,8 +27234,6 @@ static void arm_rolling_restart_timer(const char *name, int delay_seconds);
 static void arm_roll_watch_timer(const char *name, int delay_seconds);
 static void handle_roll_watch_timer_event(struct conn *cc);
 static void roll_back(struct container_def *def, const char *reason);
-static int image_version_blocked(const char *image, const char *version, char *why,
-                                 size_t why_size);
 static void start_roll_watch(const char *name);
 static int rolling_jitter_seconds(int window);
 

@@ -10267,8 +10267,9 @@ paths:
           description: >
             ADR-0392 (#724). The container already exists, and the
             deployment was re-applied in place. unchanged: the render, with
-            the image version and isolation mode the container was created
-            with, equals its stored definition, so nothing happened.
+            the image version this apply chose and the isolation mode the
+            container was created with, equals its stored definition, so
+            nothing happened.
             updated: the container is stopped, and the new definition
             applies at its next start.
           content:
@@ -10282,6 +10283,21 @@ paths:
                   state:
                     type: string
                     enum: [unchanged, updated]
+                  image_version:
+                    type: string
+                    description: >
+                      The image version the container runs from its next
+                      start (#842). When the deployment names none, an
+                      apply takes the image's current one, as a create
+                      does. Absent when the deployment names one itself or
+                      changes the image.
+                  image_version_held:
+                    type: [string, "null"]
+                    description: >
+                      Why that is not the image's newest version: package
+                      work for the image is still under way, the newest
+                      carries a package marked bad, or nothing in it runs.
+                      Null when it is the newest.
         "202":
           description: >
             One of two cases, told apart by state. awaiting-image
@@ -10304,6 +10320,21 @@ paths:
                   state:
                     type: string
                     enum: ["awaiting-image", "restarting"]
+                  image_version:
+                    type: string
+                    description: >
+                      The image version the container runs from its next
+                      start (#842). When the deployment names none, an
+                      apply takes the image's current one, as a create
+                      does. Absent when the deployment names one itself or
+                      changes the image.
+                  image_version_held:
+                    type: [string, "null"]
+                    description: >
+                      Why that is not the image's newest version: package
+                      work for the image is still under way, the newest
+                      carries a package marked bad, or nothing in it runs.
+                      Null when it is the newest.
                   awaiting_image:
                     type: string
                     description: The image being waited on and queued for a build (awaiting-image only).

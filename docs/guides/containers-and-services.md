@@ -500,9 +500,10 @@ cixctl deployment rm syslog-1
 - **`apply` creates, or updates in place**
   ([ADR-0392](../adr/0392-a-deployment-is-re-applied-in-place-and-keeps-its-secrets.md)).
   On a container that exists it answers unchanged, restarts it through
-  the rolling restart, or updates it while stopped. A change to
-  `restart`, `restart_delay_seconds`, `depends_on`, `follow_rolling` or
-  `follow_rolling_jitter_seconds` is a 409 that needs remove and apply.
+  the rolling restart, or updates it while stopped. Every field may
+  change this way. It also moves the container to its image's current
+  version, unless the deployment names an `image_version`; the answer
+  says which version it runs, and why when that is not the newest.
 - **Secrets.** A `{{SECRET:KEY}}` token anywhere in the text is replaced
   at apply time from `--secret=KEY=VALUE`, correctly escaped:
 

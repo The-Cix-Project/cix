@@ -354,8 +354,8 @@ int main(void)
 
 	/* --- scenario 5b (ADR-0392, #724): re-applying a deployment whose
 	 * container exists needs no secret typed again, changes nothing when
-	 * nothing changed, and refuses a change to a field only a create
-	 * reads. After `container rm`, an apply with no secrets uses the kept
+	 * nothing changed, and takes a change to a field only a create used to
+	 * read (#842). After `container rm`, an apply with no secrets uses the kept
 	 * ones. vpn-1/vpn-2 needed both secrets retyped for one argument. --- */
 	memset(&r, 0, sizeof(r));
 	CHECK(cix_client_request(&client, "POST", "/v1/deployments/crtest/apply", "{}", &r) == 0 &&
@@ -381,8 +381,19 @@ int main(void)
 		memset(&r, 0, sizeof(r));
 		CHECK(cix_client_request(&client, "POST", "/v1/deployments/crtest/apply", "{}", &r) ==
 		              0 &&
-		          r.status == 409 && r.body != NULL && strstr(r.body, "restart") != NULL,
-		      "#724: a re-apply changing restart is refused with 409, naming it");
+		          (r.status == 200 || r.status == 202),
+		      "#842: a re-apply changing the restart policy is taken in place");
+		cix_response_free(&r);
+		/* The policy is what the daemon acts on now, not only what the
+		 * body says: a later start reads it from the definition. */
+		memset(&r, 0, sizeof(r));
+		CHECK(cix_client_request(&client, "GET", "/v1/containers/crtest", NULL, &r) == 0 &&
+		          r.json != NULL && json_str_field(r.json, "restart") != NULL &&
+		          strcmp(json_str_field(r.json, "restart"), "on-failure") == 0,
+		      "#842: and the container reports the new restart policy");
+		if (r.json == NULL || json_str_field(r.json, "restart") == NULL)
+			fprintf(stderr, "  GET crtest said: status=%d body=%.300s\n", r.status,
+			        r.body != NULL ? r.body : "(null)");
 		cix_response_free(&r);
 	}
 
@@ -707,6 +718,69 @@ int main(void)
 						usleep(500000);
 				}
 				CHECK(moved, "#794: labeltest runs on alt, at alt's current version");
+
+				/*
+				 * #842: the same deployment again, after its image got a
+				 * new version. The container does not follow its image, and
+				 * the re-apply takes the new version, which used to be kept
+				 * back without a word. follow_rolling is turned on by a
+				 * re-apply too, where it used to need a remove.
+				 */
+				if (moved) {
+					static const char follow[] =
+					    "{\"name\":\"labeltest\",\"content\":\"{\\\"name\\\":\\\"labeltest\\\","
+					    "\\\"image\\\":\\\"alt\\\",\\\"services\\\":[{\\\"name\\\":\\\"main\\\","
+					    "\\\"on_exit\\\":\\\"fail-container\\\",\\\"cmd\\\":[\\\"/bin/true\\\","
+					    "\\\"600\\\",\\\"0\\\"],\\\"ready\\\":{\\\"command\\\":[\\\"/bin/true\\\","
+					    "\\\"0\\\",\\\"0\\\"],\\\"timeout_seconds\\\":300}}],\\\"restart\\\":"
+					    "\\\"on-failure\\\",\\\"follow_rolling\\\":true,"
+					    "\\\"category\\\":\\\"net/edge\\\",\\\"roll_group\\\":\\\"pair\\\"}\"}";
+					char newer[128] = "", rootfs2[PATH_MAX];
+					int on_newer = 0;
+
+					/* A second version that runs the same: what is under test is
+					 * which one the re-apply names. */
+					snprintf(newer, sizeof(newer), "%s", alt_version);
+					newer[0] = newer[0] == 'a' ? 'b' : 'a';
+					snprintf(rootfs2, sizeof(rootfs2), "%s/%s/rootfs", alt_dir, newer);
+					CHECK(test_image_fixture_build(rootfs2, "build/daemon_child", "true") == 0 &&
+					          test_image_fixture_write_manifest(alt_dir, newer) == 0,
+					      "#842: a new version of alt");
+					memset(&r, 0, sizeof(r));
+					CHECK(cix_client_request(&client, "POST", "/v1/deployments", follow, &r) ==
+					              0 &&
+					          r.status == 204,
+					      "#842: store labeltest following its image");
+					cix_response_free(&r);
+					memset(&r, 0, sizeof(r));
+					CHECK(cix_client_request(&client, "POST",
+					                         "/v1/deployments/labeltest/apply", "{}", &r) == 0 &&
+					          r.status == 202 && r.json != NULL &&
+					          json_str_field(r.json, "image_version") != NULL &&
+					          strcmp(json_str_field(r.json, "image_version"), newer) == 0,
+					      "#842: the re-apply names alt's new version (202)");
+					if (r.status != 202)
+						fprintf(stderr, "  re-apply said: status=%d body=%s\n", r.status,
+						        r.body != NULL ? r.body : "(null)");
+					cix_response_free(&r);
+					for (k = 0; k < 180 && !on_newer; k++) {
+						memset(&r, 0, sizeof(r));
+						if (cix_client_request(&client, "GET", "/v1/containers/labeltest", NULL,
+						                       &r) == 0 &&
+						    r.json != NULL && json_str_field(r.json, "image_version") != NULL &&
+						    strcmp(json_str_field(r.json, "image_version"), newer) == 0 &&
+						    json_str_field(r.json, "status") != NULL &&
+						    strcmp(json_str_field(r.json, "status"), "running") == 0 &&
+						    json_object_get(r.json, "follow_rolling") != NULL &&
+						    json_object_get(r.json, "follow_rolling")->type == JSON_BOOL &&
+						    json_object_get(r.json, "follow_rolling")->u.boolean)
+							on_newer = 1;
+						cix_response_free(&r);
+						if (!on_newer)
+							usleep(500000);
+					}
+					CHECK(on_newer, "#842: labeltest runs on it, and follows its image");
+				}
 			}
 
 			memset(&r, 0, sizeof(r));

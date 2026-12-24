@@ -112,6 +112,30 @@ static int save_state(void)
 	return rc;
 }
 
+/*
+ * The fields a create parses out of a definition's body once, kept beside
+ * it. Every path that takes new values for them sets them here: a create,
+ * a waiting deployment that was created, a re-apply.
+ */
+static void set_index(struct container_def *d, const char *restart_policy,
+                      int restart_delay_seconds, const char depends_on[][REGISTRY_NAME_MAX],
+                      int depends_on_count, int follow_rolling, int has_follow_rolling_jitter,
+                      int follow_rolling_jitter_seconds)
+{
+	int i;
+
+	d->depends_on_count = depends_on_count;
+	for (i = 0; i < depends_on_count; i++) {
+		memset(d->depends_on[i], 0, sizeof(d->depends_on[i]));
+		strncpy(d->depends_on[i], depends_on[i], sizeof(d->depends_on[i]) - 1);
+	}
+	snprintf(d->restart_policy, sizeof(d->restart_policy), "%s", restart_policy);
+	d->restart_delay_seconds = restart_delay_seconds;
+	d->follow_rolling = follow_rolling;
+	d->has_follow_rolling_jitter = has_follow_rolling_jitter;
+	d->follow_rolling_jitter_seconds = follow_rolling_jitter_seconds;
+}
+
 int containerdef_add(const char *name, const char *body, size_t body_len,
                       const char depends_on[][REGISTRY_NAME_MAX], int depends_on_count,
                       const char *restart_policy, int restart_delay_seconds, int follow_rolling,
@@ -146,14 +170,8 @@ int containerdef_add(const char *name, const char *body, size_t body_len,
 	d->body[body_len] = '\0';
 	d->body_len = body_len;
 
-	d->depends_on_count = depends_on_count;
-	for (i = 0; i < depends_on_count; i++) {
-		memset(d->depends_on[i], 0, sizeof(d->depends_on[i]));
-		strncpy(d->depends_on[i], depends_on[i], sizeof(d->depends_on[i]) - 1);
-	}
-
-	snprintf(d->restart_policy, sizeof(d->restart_policy), "%s", restart_policy);
-	d->restart_delay_seconds = restart_delay_seconds;
+	set_index(d, restart_policy, restart_delay_seconds, depends_on, depends_on_count, follow_rolling,
+	          has_follow_rolling_jitter, follow_rolling_jitter_seconds);
 	d->stopped = 0;              /* a fresh create/redefine is definitionally not stopped */
 	d->consecutive_failures = 0; /* ...and not backed off either */
 	/* ADR-0270: ...and not waiting for an image either. This function is
@@ -163,9 +181,6 @@ int containerdef_add(const char *name, const char *body, size_t body_len,
 	 * the branch where no create happened at all. */
 	d->awaiting_image[0] = '\0';
 	d->restart_refused[0] = '\0';
-	d->follow_rolling = follow_rolling;
-	d->has_follow_rolling_jitter = has_follow_rolling_jitter;
-	d->follow_rolling_jitter_seconds = follow_rolling_jitter_seconds;
 
 	d->in_use = 1;
 
@@ -304,23 +319,14 @@ int containerdef_promote_pending(const char *name, const char *restart_policy,
                                   int follow_rolling_jitter_seconds)
 {
 	struct container_def *d = containerdef_find(name);
-	int i;
 
 	if (d == NULL)
 		return -1;
 	if (depends_on_count < 0 || depends_on_count > CONTAINERDEF_MAX_DEPENDS)
 		return -1;
 
-	d->depends_on_count = depends_on_count;
-	for (i = 0; i < depends_on_count; i++) {
-		memset(d->depends_on[i], 0, sizeof(d->depends_on[i]));
-		strncpy(d->depends_on[i], depends_on[i], sizeof(d->depends_on[i]) - 1);
-	}
-	snprintf(d->restart_policy, sizeof(d->restart_policy), "%s", restart_policy);
-	d->restart_delay_seconds = restart_delay_seconds;
-	d->follow_rolling = follow_rolling;
-	d->has_follow_rolling_jitter = has_follow_rolling_jitter;
-	d->follow_rolling_jitter_seconds = follow_rolling_jitter_seconds;
+	set_index(d, restart_policy, restart_delay_seconds, depends_on, depends_on_count, follow_rolling,
+	          has_follow_rolling_jitter, follow_rolling_jitter_seconds);
 	d->awaiting_image[0] = '\0';
 	d->restart_refused[0] = '\0';
 	d->stopped = 0;
@@ -347,6 +353,19 @@ int containerdef_set_body(const char *name, const char *body, size_t body_len)
 	d->body_len = body_len;
 
 	return save_state();
+}
+
+int containerdef_redefine(const char *name, const char *body, size_t body_len,
+                          const struct containerdef_index *ix)
+{
+	struct container_def *d = containerdef_find(name);
+
+	if (d == NULL || ix->depends_on_count < 0 || ix->depends_on_count > CONTAINERDEF_MAX_DEPENDS)
+		return -1;
+	set_index(d, ix->restart_policy, ix->restart_delay_seconds, ix->depends_on,
+	          ix->depends_on_count, ix->follow_rolling, ix->has_follow_rolling_jitter,
+	          ix->follow_rolling_jitter_seconds);
+	return containerdef_set_body(name, body, body_len);
 }
 
 int containerdef_remove(const char *name)
