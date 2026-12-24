@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### Two pauses of one to two seconds are gone
+
+- **Reading the package list took 1.2 s of the event loop after each hourly discovery run,** and 0.2 s otherwise. The newest version of each recipe was remembered for 256 names, there are more than that, and every read of them all emptied the table. It now holds every name.
+- **A container that prints without pause no longer keeps the loop to itself.** Its output is read a bounded amount at a time.
+
 ### The intermediate CA renews itself (#844)
 
 - **It ends five years after it was made, and every certificate it signed would have stopped being accepted with it.** It is now renewed in the last third of its life, by the root, with the same key and name. The containers that present it restart onto it, one member of a roll group at a time.

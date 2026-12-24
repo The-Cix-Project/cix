@@ -7499,10 +7499,16 @@ static int image_version_fork(const char *image,
  * which is why the dependency is written down here rather than left
  * implicit.
  *
- * Bounded and self-evicting: one slot per package name, oldest use
- * replaced when full. A miss costs exactly what every call used to.
+ * One slot per name, found by its hash. It holds every name there is, a
+ * recipe's and its outputs', and must: discovery and the catalogue read
+ * them all, so a table smaller than that is emptied by each such read,
+ * and the next read of the package list pays for the whole of it. It had
+ * 256 slots, least recently used going first; at some 340 packages that
+ * was a miss every time, 1.2 s of loop time (the site box, 2026-12-24).
+ * Names also come from requests, so a table three quarters full starts
+ * again rather than fill up.
  */
-#define RECIPE_CACHE_SLOTS 256
+#define RECIPE_CACHE_SLOTS 4096 /* a power of two */
 
 struct recipe_cache_entry {
 	char name[PKG_NAME_MAX];
@@ -7518,12 +7524,39 @@ struct recipe_cache_entry {
 	time_t dir_mtime;
 	off_t dir_size;
 	char version[PKG_VERSION_MAX];
-	unsigned long used;
 	int in_use;
 };
 
 static struct recipe_cache_entry g_recipe_cache[RECIPE_CACHE_SLOTS];
-static unsigned long g_recipe_cache_clock;
+static int g_recipe_cache_count;
+
+/* The slot that holds `name`, or the empty one it would go in. */
+static struct recipe_cache_entry *recipe_cache_slot(const char *name)
+{
+	unsigned int h = 2166136261u; /* FNV-1a */
+	const unsigned char *p;
+
+	if (g_recipe_cache_count >= RECIPE_CACHE_SLOTS / 4 * 3) {
+		memset(g_recipe_cache, 0, sizeof(g_recipe_cache));
+		g_recipe_cache_count = 0;
+	}
+	for (p = (const unsigned char *)name; *p != 0; p++)
+		h = (h ^ *p) * 16777619u;
+	for (h &= RECIPE_CACHE_SLOTS - 1;; h = (h + 1) & (RECIPE_CACHE_SLOTS - 1)) {
+		struct recipe_cache_entry *e = &g_recipe_cache[h];
+
+		if (!e->in_use || strcmp(e->name, name) == 0)
+			return e;
+	}
+}
+
+static void recipe_cache_take(struct recipe_cache_entry *e, const char *name)
+{
+	if (!e->in_use)
+		g_recipe_cache_count++;
+	snprintf(e->name, sizeof(e->name), "%s", name);
+	e->in_use = 1;
+}
 
 /*
  * Fills out_version with the pkg_version= of the recipe that would be
@@ -7536,23 +7569,10 @@ static int recipe_latest_version(const char *name, char *out_version, size_t out
 	char name_dir[PATH_MAX], recipe_path[PATH_MAX], owner[PKG_NAME_MAX];
 	struct pkg_recipe recipe;
 	struct stat dst;
-	struct recipe_cache_entry *slot = NULL, *oldest = NULL;
-	int i;
+	struct recipe_cache_entry *slot = recipe_cache_slot(name);
 
-	for (i = 0; i < RECIPE_CACHE_SLOTS; i++) {
-		struct recipe_cache_entry *e = &g_recipe_cache[i];
-
-		if (e->in_use && strcmp(e->name, name) == 0) {
-			slot = e;
-			break;
-		}
-		if (!e->in_use) {
-			if (oldest == NULL || oldest->in_use)
-				oldest = e;
-		} else if (oldest == NULL || (oldest->in_use && e->used < oldest->used)) {
-			oldest = e;
-		}
-	}
+	if (!slot->in_use)
+		slot = NULL;
 
 	/*
 	 * A name no recipe builds is remembered too, with an empty owner and
@@ -7579,16 +7599,14 @@ static int recipe_latest_version(const char *name, char *out_version, size_t out
 			if (!output_owner(name, owner, sizeof(owner))) {
 				struct stat rst;
 
-				if (slot == NULL)
-					slot = oldest;
-				if (slot != NULL && stat(g_recipes_dir, &rst) == 0) {
-					snprintf(slot->name, sizeof(slot->name), "%s", name);
+				/* Asked again: the walk may have filled the table's slots. */
+				slot = recipe_cache_slot(name);
+				if (stat(g_recipes_dir, &rst) == 0) {
+					recipe_cache_take(slot, name);
 					slot->owner[0] = '\0';
 					slot->dir_mtime = rst.st_mtime;
 					slot->dir_size = rst.st_size;
 					slot->version[0] = '\0';
-					slot->used = ++g_recipe_cache_clock;
-					slot->in_use = 1;
 				}
 				return -1;
 			}
@@ -7603,7 +7621,6 @@ static int recipe_latest_version(const char *name, char *out_version, size_t out
 	 * same-second publish would produce. */
 	if (slot != NULL && strcmp(slot->owner, owner) == 0 && slot->dir_mtime == dst.st_mtime &&
 	    slot->dir_size == dst.st_size) {
-		slot->used = ++g_recipe_cache_clock;
 		snprintf(out_version, out_size, "%s", slot->version);
 		return 0;
 	}
@@ -7614,17 +7631,12 @@ static int recipe_latest_version(const char *name, char *out_version, size_t out
 		return -1;
 	snprintf(out_version, out_size, "%s", recipe.version);
 
-	if (slot == NULL)
-		slot = oldest;
-	if (slot != NULL) {
-		snprintf(slot->name, sizeof(slot->name), "%s", name);
-		snprintf(slot->owner, sizeof(slot->owner), "%s", owner);
-		slot->dir_mtime = dst.st_mtime;
-		slot->dir_size = dst.st_size;
-		snprintf(slot->version, sizeof(slot->version), "%s", recipe.version);
-		slot->used = ++g_recipe_cache_clock;
-		slot->in_use = 1;
-	}
+	slot = recipe_cache_slot(name);
+	recipe_cache_take(slot, name);
+	snprintf(slot->owner, sizeof(slot->owner), "%s", owner);
+	slot->dir_mtime = dst.st_mtime;
+	slot->dir_size = dst.st_size;
+	snprintf(slot->version, sizeof(slot->version), "%s", recipe.version);
 	return 0;
 }
 
@@ -7633,25 +7645,19 @@ static int recipe_latest_version(const char *name, char *out_version, size_t out
  * one `name` is an output of (ADR-0367), or `name` itself when no recipe
  * builds it. recipe_latest_version() resolves the owner and caches it
  * with the store's mtime, so a name the drain has just looked up costs
- * a scan of the cache, and output_owner()'s walk runs only on a miss.
+ * one look in the cache, and output_owner()'s walk runs only on a miss.
  */
 static void recipe_family(const char *name, char *out, size_t out_size)
 {
+	const struct recipe_cache_entry *e;
 	char version[PKG_VERSION_MAX];
-	int i;
 
 	snprintf(out, out_size, "%s", name);
 	if (recipe_latest_version(name, version, sizeof(version)) != 0)
 		return;
-	for (i = 0; i < RECIPE_CACHE_SLOTS; i++) {
-		const struct recipe_cache_entry *e = &g_recipe_cache[i];
-
-		if (e->in_use && strcmp(e->name, name) == 0) {
-			if (e->owner[0] != '\0')
-				snprintf(out, out_size, "%s", e->owner);
-			return;
-		}
-	}
+	e = recipe_cache_slot(name);
+	if (e->in_use && e->owner[0] != '\0')
+		snprintf(out, out_size, "%s", e->owner);
 }
 
 /*

@@ -10834,13 +10834,22 @@ static void forward_container_output_to_logstore(struct conn *cc, const char *da
 	}
 }
 
+/*
+ * Reads of 4 KiB one container's output gets before the loop's other
+ * work. The pipe is watched level-triggered, so what is left is reported
+ * again at once. Without a bound, a container that printed faster than
+ * its lines are stored held the loop for as long as it kept on: 2280 ms
+ * was the longest on the site box on 2026-12-24.
+ */
+#define OUTPUT_READS_PER_TURN 16
+
 static void handle_container_output_event(struct conn *cc)
 {
 	char new_data[4096];
 	ssize_t n;
-	int eof = 0;
+	int eof = 0, turn;
 
-	for (;;) {
+	for (turn = 0; turn < OUTPUT_READS_PER_TURN; turn++) {
 		n = read(cc->fd, new_data, sizeof(new_data));
 		if (n > 0) {
 			if (container_output_conn_live(cc))
