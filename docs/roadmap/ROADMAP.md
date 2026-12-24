@@ -7734,3 +7734,13 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
 - The cause was measured first, on the site box at 0.3.0-39: `GET /v1/pkg` took 0.17 s, and 1.29 s directly after a discovery run.
 - Compile probe `0.3.0-82` (c5e13b4c) passed the full suite, and the release switched the box in place on 2026-12-24. There, the same read directly after a discovery run took 0.17 s.
 - The scheduled volume backup of that evening, the first since #836: 7 volumes in 83 s and no slow pass.
+
+## Part 430: a pair updates one after the other, and an apply can be asked first (0.3.0-41)
+
+**What shipped.** In a roll group a member's image roll waits until the one before it is confirmed, with nothing to declare but the group (ADR-0433). `deployment apply NAME --check` says what an apply would do, and changes nothing.
+
+**How it was verified.**
+- `test_rolling_restart`: a pair with a group and no order, whose new version crashes, loses only its first member to it; the second is held, then withdrawn, with the same process throughout. The order itself is checked for declared, undeclared and equal values.
+- `test_deployment`: a check of an unchanged deployment says so; one of a changed image says it would restart and names the fields, and the apply after it still has all of it to do.
+- Compile probe `0.3.0-86` (9ecaa5a2) passed the full suite, and the release switched the site box in place on 2026-12-24. There, a check of three running containers left each with the same process.
+- Not yet seen: a real roll of a pair on the site box under the new rule.
