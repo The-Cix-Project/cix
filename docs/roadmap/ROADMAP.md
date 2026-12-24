@@ -7694,3 +7694,16 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
 - `test_srcdepth` reads and orders dates, and refuses a date in any later place of a version, which is a development snapshot.
 - Compile probes `0.3.0-59` (9f1d2020) and `0.3.0-62` (3cfd7ccd) passed the full suite. 0.3.0-32 switched the box in place at 22:46 UTC on 2026-12-23 with every container kept.
 - The last two unused images were removed with their packages, seven in all that day.
+
+## Part 426: re-applying brings a container up to date, the clock, and certificates (0.3.0-34 to -36, #841, #842, #843)
+
+**What shipped.** 0.3.0-34: applying a deployment again takes its image's current version, and may change every field. 0.3.0-35: the first time sync comes five seconds after a start, a failed one is repeated every minute, and the kernel is told to keep the hardware clock. 0.3.0-36: certificates renew themselves in the last third of their life, and what runs on one restarts onto the new one (ADR-0431).
+
+**How it was verified.**
+- `test_deployment` changes a restart policy and turns `follow_rolling` on by re-applying, and sees the container run on the image version made in between.
+- `test_ntp` leaves a failed sync alone and sees it tried again by itself.
+- `test_cert_renewal` takes the date to be 300 days on, once: two certificates are renewed with their keys kept, both containers restart onto them once, and a `restart: "no"` container keeps running.
+- Compile probes `0.3.0-64` (15a67963), `0.3.0-66` (19b721d5) and `0.3.0-68` (c6ea1cd5) passed the full suite, and each release switched the box in place on 2026-12-24.
+- The host rolled to kernel 7.3.11 at 03:22 UTC that day. Every container came back; the clock was 118 s slow, which is what #843 came from. After the switch to 0.3.0-35 it was set within five seconds.
+
+**Not yet seen.** That the hardware clock is right after a reboot: the first sync's logged offset at the next one says.
