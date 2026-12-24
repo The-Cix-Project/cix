@@ -101,6 +101,8 @@ void volumebackup_write_config_json(struct json_writer *w);
 int volumebackup_list(const char *volume_name, struct volumebackup_snapshot *out, int cap);
 void volumebackup_write_list_json(struct json_writer *w, const char *volume_name);
 
+struct volumebackup_job; /* below */
+
 /*
  * Callbacks the caller supplies so this module needs no knowledge of
  * the registry or of container definitions.
@@ -200,8 +202,9 @@ void volumebackup_job_abort(struct volumebackup_job *job, const struct volumebac
 
 /* The volume a job is working on, or NULL. */
 const char *volumebackup_busy_volume(void);
-/* May no container start on this volume now: it is being moved, a restore is replacing its
- * contents, or a copy that must see no writer is reading them. */
+/* May no container start on this volume now: it is being moved, a restore
+ * is replacing its contents, or a copy that must see no writer is reading
+ * them. */
 int volumebackup_holds(const char *volume_name);
 /* Why the last job that failed did. */
 const char *volumebackup_last_error(void);
