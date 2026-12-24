@@ -428,7 +428,7 @@ int main(void)
 		srcresolve_one("py", "http-index", "3.13", NOW, 1, &e);
 		if (e.status != PIPELINE_OK || strstr(e.refresh_error, "could not be fetched") == NULL ||
 		    e.fetched_at != 1790000000L)
-			fail("after a failed refresh the row reads status %d, error \"%s\"", (int)e.status,
+			fail("after a failed refresh the row reads \"%s\", error \"%s\"", e.reason,
 			     e.refresh_error);
 	}
 
