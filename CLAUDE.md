@@ -716,6 +716,7 @@ Stated by the owner on 2026-09-26, in these words: *"we should never ever have a
 **To anything but loopback, `cixctl` connects over TLS on 443 and verifies who signed the certificate and whom it names** -- [ADR-0432](docs/adr/0432-cixctl-speaks-tls-to-another-machine.md), #830.
 
 - **Never add a flag that skips a check, and never fall back to plain HTTP.** `--plain` asks for plain HTTP and says so.
+- **cixd keeps serving plain HTTP**, as a setting (`daemon-config`'s `http_enabled`). The owner, 2026-12-24: *"we need to keep it, and it's cool configurable on cix"*. Never remove it or turn it off on a site by yourself.
 - **One transport**: `struct cix_conn` (`client/include/httpclient.h`) carries requests and consoles; `client/src/tlsclient.c` is the only TLS client code. Never read or write the socket around it: under TLS `poll()` does not see data that is already held.
 - **The host's certificate carries its FQDN and its API address**, kept so by `host_pki_cert_sync()`.
 - **From this sandbox** the box is reached by name with no `--port`; the CA is already added with `cixctl trust add`.

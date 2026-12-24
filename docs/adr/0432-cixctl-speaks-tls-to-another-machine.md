@@ -26,7 +26,7 @@ The host's certificate named only its DNS name. `cixctl` took only an IPv4 addre
 - **Remember the certificate at first contact, as ssh does.** The first contact is then the one nobody checks, and the box has a CA whose certificate can be checked. The dashboard gives that certificate out, and a machine that already trusts it needs no step at all.
 - **An `--insecure` flag.** It would end up in every script. `--plain` is at least honest about what it gives.
 - **Fall back to plain HTTP when TLS fails.** Whoever sits on the network could make it fail.
-- **Take plain HTTP away from cixd too.** Peers and probes on the site use it. Whether the API should be served unencrypted on the network at all is the owner's decision.
+- **Take plain HTTP away from cixd too.** Decided against by the owner on 2026-12-24 (*"we need to keep it, and it's cool configurable on cix"*). cixd keeps serving it, and an operator turns it off with `daemon-config set --http-enabled=false`.
 
 ## Consequences
 
