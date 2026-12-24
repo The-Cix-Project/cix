@@ -689,6 +689,7 @@ static const struct cli_node n_kmod_family_subs[] = {
 };
 
 static const char *const n_deployment_apply_flags[] = {
+	"--check",
 	"--secret=",
 	NULL
 };

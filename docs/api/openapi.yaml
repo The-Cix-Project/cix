@@ -10256,6 +10256,17 @@ paths:
                     apply needs only the ones that change (ADR-0392). A token
                     neither given nor kept refuses the apply (400), never
                     silently blanked.
+                check:
+                  title: Only check
+                  type: boolean
+                  default: false
+                  description: >
+                    Only say what the apply would do: nothing is stored, kept
+                    or restarted. The answer is 200 with `check: true`, the
+                    state the apply would answer with (or `created` when there
+                    is no such container), and `changes`, the names of the
+                    definition's fields that would change. A definition the
+                    apply would refuse is refused here the same way.
       responses:
         "201":
           description: Container created
@@ -10282,7 +10293,21 @@ paths:
                     type: string
                   state:
                     type: string
-                    enum: [unchanged, updated]
+                    enum: [unchanged, updated, restarting, created]
+                    description: >
+                      restarting and created only from a check: an apply
+                      answers those with 202 and 201.
+                  check:
+                    type: boolean
+                    description: Present, and true, when this only says what an apply would do.
+                  changes:
+                    type: array
+                    items:
+                      type: string
+                    description: >
+                      From a check: the top-level fields of the definition that
+                      would change, `image_version` among them when the image
+                      has a newer version. Names only.
                   image_version:
                     type: string
                     description: >

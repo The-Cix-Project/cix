@@ -6,6 +6,10 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### Ask first what applying a deployment would do
+
+- **`cixctl deployment apply NAME --check`** (`"check": true` in the API) answers what the apply would do and changes nothing: `unchanged`, `updated` with no restart, `restarting`, or `created`, and the names of the fields that would change. A definition the apply would refuse is refused the same way.
+
 ### Two pauses of one to two seconds are gone
 
 - **Reading the package list took 1.2 s of the event loop after each hourly discovery run,** and 0.2 s otherwise. The newest version of each recipe was remembered for 256 names, there are more than that, and every read of them all emptied the table. It now holds every name.

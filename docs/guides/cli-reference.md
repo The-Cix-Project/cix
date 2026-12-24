@@ -375,7 +375,7 @@ A deployment is a stored container definition: what to run and where. Deployment
 | `deployment commit NAME --file=PATH --version=V [--source=NAME] [--wait]` | Commit it to the source that owns it as `recipes/deployment/NAME@V.json`, then store it ([ADR-0396](../adr/0396-a-sites-deployments-live-in-the-sites-own-repository.md)). The version must be above the one the box holds; `--wait` follows the commit as `pkg recipe commit --wait` does |
 | `deployment show NAME` | Its raw, unsubstituted content |
 | `deployment ls` / `deployment rm NAME` | List / remove. Removing one does not affect containers already created from it |
-| `deployment apply NAME [--secret=KEY=VALUE ...]` | Render it, substituting `{{SECRET:KEY}}` tokens and `{{LDAP:*}}` tokens from `ldap config`, and create the container through the same path as `POST /containers` |
+| `deployment apply NAME [--check] [--secret=KEY=VALUE ...]` | Render it, substituting `{{SECRET:KEY}}` tokens and `{{LDAP:*}}` tokens from `ldap config`, and create the container through the same path as `POST /containers`. A container that exists is updated in place. `--check` changes nothing and says what the apply would do: `unchanged`, `updated` (no restart), `restarting` or `created`, and which fields change |
 
 ## Volumes
 

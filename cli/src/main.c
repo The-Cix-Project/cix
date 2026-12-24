@@ -5101,7 +5101,7 @@ static int cmd_container(const struct cix_client *c, int json_mode, int argc, ch
 	        "       cixctl deployment add --name=NAME --file=PATH\n"
 	        "       cixctl deployment commit NAME --file=PATH --version=V [--source=NAME] [--wait]\n"
 	        "       cixctl deployment show|rm NAME / deployment ls\n"
-	        "       cixctl deployment apply NAME [--secret=KEY=VALUE ...]\n"
+	        "       cixctl deployment apply NAME [--check] [--secret=KEY=VALUE ...]\n"
 	        "       cixctl container network attach NAME --network=NETWORK [--ip=A.B.C.D]\n"
 	        "       cixctl container network detach NAME NETWORK\n"
 	        "       cixctl container device attach NAME ID / device detach NAME ID\n");
@@ -11386,6 +11386,7 @@ static int cmd_deployment(const struct cix_client *c, int json_mode, int argc, c
 static int cmd_deployment_apply(const struct cix_client *c, int json_mode, int argc,
                                        char **argv)
 {
+	int check = 0; /* only say what it would do */
 	struct cix_response r;
 	char path[256];
 	const char *name = NULL;
@@ -11411,6 +11412,8 @@ static int cmd_deployment_apply(const struct cix_client *c, int json_mode, int a
 			jw_key(&w, argv[i] + 9);
 			jw_str(&w, eq + 1);
 			*eq = '=';
+		} else if (strcmp(argv[i], "--check") == 0) {
+			check = 1;
 		} else if (name == NULL) {
 			name = argv[i];
 		} else {
@@ -11420,12 +11423,16 @@ static int cmd_deployment_apply(const struct cix_client *c, int json_mode, int a
 		}
 	}
 	jw_obj_close(&w);
+	if (check) {
+		jw_key(&w, "check");
+		jw_bool(&w, 1);
+	}
 	jw_obj_close(&w);
 	w.buf[w.len] = '\0';
 
 	if (name == NULL) {
 		fprintf(stderr,
-		        "usage: cixctl deployment apply NAME [--secret=KEY=VALUE ...]\n");
+		        "usage: cixctl deployment apply NAME [--check] [--secret=KEY=VALUE ...]\n");
 		jw_free(&w);
 		return 2;
 	}
@@ -11454,6 +11461,20 @@ static int cmd_deployment_apply(const struct cix_client *c, int json_mode, int a
 		                         ? json_str_field(r.json, "name")
 		                         : name,
 		       json_str_field(r.json, "state"));
+		{
+			const struct json_value *ch = json_object_get(r.json, "changes");
+			size_t k;
+
+			if (ch != NULL && ch->type == JSON_ARRAY) {
+				printf("  checked only, nothing was changed; it would change:");
+				for (k = 0; k < ch->u.array.count; k++)
+					printf(" %s", json_as_string(ch->u.array.items[k]));
+				printf("%s\n", ch->u.array.count == 0 ? " nothing" : "");
+			}
+		}
+		if (json_str_field(r.json, "image_version_held") != NULL)
+			printf("  stays on its image version: %s\n",
+			       json_str_field(r.json, "image_version_held"));
 		cix_response_free(&r);
 		return 0;
 	}

@@ -365,6 +365,13 @@ int main(void)
 		fprintf(stderr, "  re-apply said: status=%d body=%s\n", r.status,
 		        r.body != NULL ? r.body : "(null)");
 	cix_response_free(&r);
+	memset(&r, 0, sizeof(r));
+	CHECK(cix_client_request(&client, "POST", "/v1/deployments/crtest/apply", "{\"check\":true}",
+	                         &r) == 0 &&
+	          r.status == 200 && r.body != NULL && strstr(r.body, "\"unchanged\"") != NULL &&
+	          strstr(r.body, "\"changes\":[]") != NULL,
+	      "a check of an unchanged deployment says so, with no changes");
+	cix_response_free(&r);
 	{
 		static const char changed[] =
 		    "{\"name\":\"crtest\",\"content\":\"{\\\"name\\\":\\\"crtest\\\",\\\"image\\\":"
@@ -787,6 +794,21 @@ int main(void)
 			CHECK(cix_client_request(&client, "POST", "/v1/deployments", goodready, &r) == 0 &&
 			          r.status == 204,
 			      "#775: store the same deployment with timeout 300");
+			cix_response_free(&r);
+			/* Asked first what that would do: a restart, and for which
+			 * fields. Nothing is stored, so the apply after it still has
+			 * all of it to do. */
+			memset(&r, 0, sizeof(r));
+			CHECK(cix_client_request(&client, "POST", "/v1/deployments/labeltest/apply",
+			                         "{\"check\":true}", &r) == 0 &&
+			          r.status == 200 && r.body != NULL &&
+			          strstr(r.body, "\"restarting\"") != NULL &&
+			          strstr(r.body, "\"check\":true") != NULL &&
+			          strstr(r.body, "\"image\"") != NULL,
+			      "a check says the apply would restart it, and names the changed fields");
+			if (r.status != 200)
+				fprintf(stderr, "  check said: status=%d body=%s\n", r.status,
+				        r.body != NULL ? r.body : "(null)");
 			cix_response_free(&r);
 			memset(&r, 0, sizeof(r));
 			CHECK(cix_client_request(&client, "POST", "/v1/deployments/labeltest/apply", "{}",

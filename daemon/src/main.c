@@ -25153,6 +25153,25 @@ static int bodies_equal_but_version(const struct json_value *a, const struct jso
 	return 1;
 }
 
+/* The name of every top-level field in which two definitions differ. */
+static void write_changed_keys(struct json_writer *w, const struct json_value *a,
+                               const struct json_value *b)
+{
+	size_t i;
+
+	if (a == NULL || b == NULL || a->type != JSON_OBJECT || b->type != JSON_OBJECT)
+		return;
+	for (i = 0; i < a->u.object.count; i++) {
+		const struct json_value *other = json_object_get(b, a->u.object.keys[i]);
+
+		if (other == NULL || jsondiff_equal(a->u.object.values[i], other) != 1)
+			jw_str(w, a->u.object.keys[i]);
+	}
+	for (i = 0; i < b->u.object.count; i++)
+		if (json_object_get(a, b->u.object.keys[i]) == NULL)
+			jw_str(w, b->u.object.keys[i]);
+}
+
 /*
  * ADR-0392 (#724): applying a deployment whose container exists replaces
  * it in place. The new definition is the render plus what the daemon pins
@@ -25176,7 +25195,7 @@ static int bodies_equal_but_version(const struct json_value *a, const struct jso
  * restart_refused (ADR-0346).
  */
 static void deployment_replace(int fd, const char *name, struct container_def *def,
-                               const char *rendered)
+                               const char *rendered, int check)
 {
 	struct json_value *nroot = json_parse(rendered, strlen(rendered));
 	struct json_value *oroot = json_parse(def->body, def->body_len);
@@ -25321,6 +25340,46 @@ static void deployment_replace(int fd, const char *name, struct container_def *d
 		checked = 1;
 	}
 
+	/*
+	 * Only asked what this would do: the answer the apply would give, and
+	 * which fields make it so. Names only, since a value may come from a
+	 * secret. Everything above reads and checks; the first write is below.
+	 */
+	if (check) {
+		int same = proot != NULL && jsondiff_equal(proot, oroot) == 1;
+		int no_restart = same || (proot != NULL && bodies_equal_but_live(proot, oroot)) ||
+		                 def->stopped || registry_find(name) == NULL;
+
+		jw_init(&out);
+		jw_obj_open(&out);
+		jw_key(&out, "name");
+		jw_str(&out, name);
+		jw_key(&out, "state");
+		jw_str(&out, same ? "unchanged" : no_restart ? "updated" : "restarting");
+		jw_key(&out, "check");
+		jw_bool(&out, 1);
+		jw_key(&out, "changes");
+		jw_arr_open(&out);
+		write_changed_keys(&out, proot, oroot);
+		jw_arr_close(&out);
+		if (pin_to[0] != '\0') {
+			jw_key(&out, "image_version");
+			jw_str(&out, pin_to);
+			jw_key(&out, "image_version_held");
+			if (pin_held[0] != '\0')
+				jw_str(&out, pin_held);
+			else
+				jw_null(&out);
+		}
+		jw_obj_close(&out);
+		json_free(proot);
+		json_free(oroot);
+		jw_free(&w);
+		respond_json(fd, 200, "OK", &out);
+		jw_free(&out);
+		return;
+	}
+
 	if (proot != NULL && jsondiff_equal(proot, oroot) == 1) {
 		state = "unchanged";
 		status = 200;
@@ -25413,6 +25472,7 @@ static void handle_deployment_apply(int fd, const char *name, const char *body,
 	struct container_def *def;
 	char *rendered;
 	enum pkg_error perr;
+	int check = 0;
 
 	if (body != NULL && body_len > 0) {
 		root = json_parse(body, body_len);
@@ -25421,6 +25481,11 @@ static void handle_deployment_apply(int fd, const char *name, const char *body,
 			return;
 		}
 		given = json_object_get(root, "secrets");
+		{
+			const struct json_value *jc = json_object_get(root, "check");
+
+			check = jc != NULL && jc->type == JSON_BOOL && jc->u.boolean;
+		}
 	}
 
 	/* ADR-0392: the secrets given, then the ones this deployment was
@@ -25453,8 +25518,9 @@ static void handle_deployment_apply(int fd, const char *name, const char *body,
 			return;
 		}
 	}
-	/* Kept from here on: the render needed nothing it was not given. */
-	if (given != NULL && depsecret_keep(name, given) != 0)
+	/* Kept from here on: the render needed nothing it was not given. A
+	 * check keeps nothing. */
+	if (!check && given != NULL && depsecret_keep(name, given) != 0)
 		logstore_write("cixd", "error",
 		               "deployment %s: the secrets it was given could not be kept (%s); a "
 		               "later apply will ask for them again",
@@ -25464,8 +25530,41 @@ static void handle_deployment_apply(int fd, const char *name, const char *body,
 	/* ADR-0392: a container that exists is replaced in place. */
 	def = containerdef_find(name);
 	if (def != NULL && def->awaiting_image[0] == '\0') {
-		deployment_replace(fd, name, def, rendered);
+		deployment_replace(fd, name, def, rendered, check);
 		free(rendered);
+		return;
+	}
+
+	/* Nothing to replace: what a check can say is whether the create would
+	 * accept it as things are now. */
+	if (check) {
+		struct containerdef_index ix;
+		struct json_writer out;
+		char why[512];
+		int st = container_body_check(rendered, strlen(rendered), &ix, why, sizeof(why));
+
+		free(rendered);
+		if (st != 0) {
+			respond_error(fd, st, st == 409 ? "Conflict"
+			                      : st == 400 ? "Bad Request"
+			                                  : "Internal Server Error",
+			              why);
+			return;
+		}
+		jw_init(&out);
+		jw_obj_open(&out);
+		jw_key(&out, "name");
+		jw_str(&out, name);
+		jw_key(&out, "state");
+		jw_str(&out, "created");
+		jw_key(&out, "check");
+		jw_bool(&out, 1);
+		jw_key(&out, "changes");
+		jw_arr_open(&out);
+		jw_arr_close(&out);
+		jw_obj_close(&out);
+		respond_json(fd, 200, "OK", &out);
+		jw_free(&out);
 		return;
 	}
 
