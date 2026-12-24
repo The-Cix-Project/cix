@@ -149,7 +149,7 @@ The dashboard's **Services > DHCP** page has the same tabs (Servers, Relays, Ran
 
 ## NTP
 
-The host clock is synced by the daemon itself over SNTP, hourly and on demand ([ADR-0110](../adr/0110-ntp-host-clock-sync.md)), from the configured upstream addresses only. A registered NTP container serves the network and is never a source for the host it runs on, since its own clock is the host's ([ADR-0391](../adr/0391-the-hosts-clock-comes-from-outside-the-box.md)).
+The host clock is synced by the daemon itself over SNTP a few seconds after every start, every minute until that works, then hourly, and on demand ([ADR-0110](../adr/0110-ntp-host-clock-sync.md)), from the configured upstream addresses only. A registered NTP container serves the network and is never a source for the host it runs on, since its own clock is the host's ([ADR-0391](../adr/0391-the-hosts-clock-comes-from-outside-the-box.md)). The hardware clock is kept up to date from it, so a reboot starts from the right time.
 
 ```sh
 cixctl ntp set --upstream=192.0.2.123,198.51.100.123   # up to 3, tried in order

@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### The clock is right soon after a start (#843)
+
+- **After a start, the first time sync used to come an hour later.** It now comes after five seconds, and is repeated every minute until it works, then hourly. A failed hourly sync is repeated after a minute too.
+- **The hardware clock is kept up to date.** Nothing wrote it, so a reboot began with a clock that had drifted: one host came back 118 seconds slow.
+
 ### Applying a deployment again brings its container fully up to date (#842)
 
 - **A container that does not follow its image kept its old image version through every re-apply,** and the answer said nothing. A security update could look applied and not be. An apply now takes the image's current version, unless the deployment names one. The answer gives `image_version`, and `image_version_held` with the reason when that is not the newest.

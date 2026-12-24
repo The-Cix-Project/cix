@@ -117,10 +117,10 @@ struct test_ntp_packet {
  * ntp_sync_handle_reply() actually validates against. Runs as a
  * forked child (this whole test already needs root for the daemon's
  * own namespace/cgroup work, so binding the privileged port 123 needs
- * no extra setup). Exits after one exchange or a 3s timeout, whichever
+ * no extra setup). Exits after one exchange or wait_seconds, whichever
  * comes first -- never lingers past this test.
  */
-static pid_t start_ntp_responder(void)
+static pid_t start_ntp_responder(int wait_seconds)
 {
 	pid_t pid = fork();
 	int sock;
@@ -141,7 +141,7 @@ static pid_t start_ntp_responder(void)
 	if (bind(sock, (struct sockaddr *)&addr, sizeof(addr)) != 0)
 		_exit(1);
 
-	tv.tv_sec = 3;
+	tv.tv_sec = wait_seconds;
 	tv.tv_usec = 0;
 	setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
@@ -480,7 +480,7 @@ int main(void)
 	 * and processed a valid reply quickly, not that it timed out.
 	 */
 	{
-		pid_t responder_pid = start_ntp_responder();
+		pid_t responder_pid = start_ntp_responder(3);
 		long t_start, t_resolved = -1;
 		int i;
 		char state[32] = { 0 };
@@ -593,6 +593,46 @@ int main(void)
 			fprintf(stderr, "FAIL: #716 a silent server did not end as failed with a reason "
 			                "naming it within 4 s\n");
 			ok = 0;
+		}
+	}
+
+	/* #843: a clock that is not set is tried again by itself within a
+	 * minute, and nobody asks for it here: the silent server above failed
+	 * the last attempt, and the next one finds a server that answers. A
+	 * host that has just booted is in this state. Whether setting the
+	 * clock is allowed depends on the environment, so either outcome that
+	 * names the answering server is the attempt having been made. */
+	{
+		pid_t responder_pid;
+		int tried = 0;
+		int i;
+
+		memset(&r, 0, sizeof(r));
+		cix_client_request(&client, "PUT", "/v1/system/ntp", "{\"upstream\":[\"127.0.0.1\"]}", &r);
+		cix_response_free(&r);
+		responder_pid = start_ntp_responder(90);
+		for (i = 0; i < 160 && !tried; i++) {
+			memset(&r, 0, sizeof(r));
+			if (cix_client_request(&client, "GET", "/v1/system/ntp/status", NULL, &r) == 0 &&
+			    r.status == 200) {
+				const char *from = json_str_field(r.json, "synced_from");
+				const char *reason = json_str_field(r.json, "reason");
+
+				if ((str_eq(json_str_field(r.json, "state"), "ok") && str_eq(from, "127.0.0.1")) ||
+				    (reason != NULL && strstr(reason, "127.0.0.1 answered") != NULL))
+					tried = 1;
+			}
+			cix_response_free(&r);
+			if (!tried)
+				usleep(500000);
+		}
+		if (!tried) {
+			fprintf(stderr, "FAIL: #843 a failed time sync was not tried again within 80 s\n");
+			ok = 0;
+		}
+		if (responder_pid > 0) {
+			kill(responder_pid, SIGKILL);
+			waitpid(responder_pid, NULL, 0);
 		}
 	}
 

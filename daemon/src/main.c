@@ -7013,7 +7013,14 @@ static void handle_ping_get(int fd)
  * result in "move to the next candidate, re-arm the SAME timer" rather
  * than always tearing down (see arm_ntp_timeout_timer() below).
  */
-#define NTP_SYNC_INTERVAL_SEC (60 * 60) /* re-sync hourly once a sync mechanism exists at all */
+/*
+ * #843: the first attempt comes soon after a start, since a boot begins
+ * with whatever the hardware clock says, and an attempt that did not set
+ * the clock is repeated every minute. Once it is set, hourly.
+ */
+#define NTP_SYNC_FIRST_SEC 5
+#define NTP_SYNC_RETRY_SEC 60
+#define NTP_SYNC_INTERVAL_SEC (60 * 60)
 
 static struct conn *g_ntp_sync_conn;
 static struct conn *g_ntp_timer_conn;
@@ -7035,6 +7042,24 @@ static int g_boot_confirm_attempts;
 static struct conn g_build_stall_conn;  /* permanent -- registered once at startup */
 static struct conn g_session_expiry_conn = { .fd = -1 }; /* permanent; ADR-0339 */
 
+/* When the next automatic attempt is. Armed again when an attempt ends
+ * (ntp_job_teardown()), so a failed one is repeated in a minute, and when
+ * the timer fires, for the attempts that never start. */
+static void arm_ntp_periodic_timer(int seconds)
+{
+	struct itimerspec its;
+
+	memset(&its, 0, sizeof(its));
+	its.it_value.tv_sec = seconds;
+	if (timerfd_settime(g_ntp_periodic_conn.fd, 0, &its, NULL) != 0)
+		perror("timerfd_settime (ntp periodic re-arm)");
+}
+
+static int ntp_next_attempt_seconds(void)
+{
+	return ntp_clock_synced() ? NTP_SYNC_INTERVAL_SEC : NTP_SYNC_RETRY_SEC;
+}
+
 static void ntp_job_teardown(void)
 {
 	if (g_ntp_sync_conn != NULL) {
@@ -7051,6 +7076,7 @@ static void ntp_job_teardown(void)
 		queue_conn_free(g_ntp_timer_conn);
 		g_ntp_timer_conn = NULL;
 	}
+	arm_ntp_periodic_timer(ntp_next_attempt_seconds());
 }
 
 /* Re-arms g_ntp_timer_conn's own timerfd for the next candidate --
@@ -7174,22 +7200,6 @@ static enum ntp_start_error start_ntp_sync_job(void)
 	return NTP_START_OK;
 }
 
-/* Permanent, re-arming itself every NTP_SYNC_INTERVAL_SEC -- the
- * "schedule the next one-shot fire on completion" idiom this daemon
- * already uses everywhere else (e.g. the console-respawn timer),
- * rather than a genuinely recurring timerfd (it_interval) -- this
- * codebase has no precedent for the latter yet, and re-arming keeps
- * this consistent with every other timer here. */
-static void arm_ntp_periodic_timer(void)
-{
-	struct itimerspec its;
-
-	memset(&its, 0, sizeof(its));
-	its.it_value.tv_sec = NTP_SYNC_INTERVAL_SEC;
-	if (timerfd_settime(g_ntp_periodic_conn.fd, 0, &its, NULL) != 0)
-		perror("timerfd_settime (ntp periodic re-arm)");
-}
-
 static void handle_ntp_periodic_timer_event(struct conn *cc)
 {
 	uint64_t expirations;
@@ -7197,7 +7207,7 @@ static void handle_ntp_periodic_timer_event(struct conn *cc)
 	if (read(cc->fd, &expirations, sizeof(expirations)) < 0)
 		perror("read (ntp periodic timerfd)");
 	start_ntp_sync_job();
-	arm_ntp_periodic_timer();
+	arm_ntp_periodic_timer(ntp_next_attempt_seconds());
 }
 
 /* Best-effort, same "never block daemon startup" posture as start_
@@ -8445,7 +8455,7 @@ static void start_ntp_periodic_timer(void)
 		g_ntp_periodic_conn.fd = -1;
 		return;
 	}
-	arm_ntp_periodic_timer();
+	arm_ntp_periodic_timer(NTP_SYNC_FIRST_SEC);
 }
 
 /* POST /v1/system/ntp/sync: triggers one sync attempt on demand,

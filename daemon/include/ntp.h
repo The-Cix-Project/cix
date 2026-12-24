@@ -135,6 +135,9 @@ enum ntp_start_error {
  */
 enum ntp_start_error ntp_sync_start(int *out_sockfd);
 
+/* 1 when the last finished attempt set the clock (#843). */
+int ntp_clock_synced(void);
+
 /*
  * Called by main.c when sockfd becomes readable. Reads one packet and
  * validates it's really a matching reply to the candidate currently

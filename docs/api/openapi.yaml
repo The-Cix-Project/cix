@@ -6538,11 +6538,11 @@ paths:
       summary: Replace the upstream NTP server address list (ADR-0110)
       description: >
         Same list convention GET/PUT /system/resolv already has for
-        DNS nameservers -- an empty array clears it entirely (the host
-        then relies solely on any registered /ntp/servers container,
-        if any). Tried after any registered server, in the order
-        added, at every sync attempt (the hourly automatic one, or an
-        on-demand POST /system/ntp/sync).
+        DNS nameservers -- an empty array clears it entirely, and the
+        host then has no time source (ADR-0391). Asked in the order
+        added, at every sync attempt: the automatic ones, a few seconds
+        after a start, every minute until one sets the clock and hourly
+        after that (#843), or an on-demand POST /system/ntp/sync.
       operationId: putSystemNtp
       x-cix-invalidates: [getSystemNtp, getSystemNtpStatus]
       x-cix-permission: services:write

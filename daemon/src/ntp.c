@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/timex.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -499,6 +500,36 @@ static int advance_to_next_candidate(int sockfd)
 	return 0;
 }
 
+/*
+ * #843: tells the kernel its clock is right, which is what makes it write
+ * the hardware clock (kernel/time/ntp.c, sync_hw_clock(): every 11 minutes
+ * while the clock counts as synchronised). clock_settime() marks it
+ * unsynchronised again, so this follows every successful set. The kernel
+ * withdraws the mark by itself hours after the last sync.
+ *
+ * Without it nothing ever wrote the hardware clock: a site box came back
+ * from a reboot on 2026-12-24 with its clock 118 s slow. Reported, not
+ * fatal: the clock itself has been set.
+ */
+static void clock_mark_synchronised(void)
+{
+	static int reported;
+	struct timex tx;
+
+	memset(&tx, 0, sizeof(tx));
+	tx.modes = ADJ_STATUS | ADJ_MAXERROR | ADJ_ESTERROR;
+	if (adjtimex(&tx) < 0 && !reported) {
+		reported = 1;
+		logstore_write("ntp", "warn", "the hardware clock is not kept up to date: adjtimex: %s",
+		               strerror(errno));
+	}
+}
+
+int ntp_clock_synced(void)
+{
+	return g_last_result == NTP_SYNC_OK;
+}
+
 int ntp_sync_handle_reply(int sockfd)
 {
 	struct ntp_wire_packet pkt;
@@ -555,6 +586,7 @@ int ntp_sync_handle_reply(int sockfd)
 		return 1;
 	}
 
+	clock_mark_synchronised();
 	if (g_last_result != NTP_SYNC_OK)
 		logstore_write("ntp", "info", "time synced from %s (offset %.3f s)",
 		               g_job.candidates[g_job.candidate_index], offset);
