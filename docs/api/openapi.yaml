@@ -26101,6 +26101,10 @@ components:
           type: string
         not_after:
           type: string
+          description: >
+            When it ends. The daemon renews it in the last third of its
+            life, keeping its key, names and length, and restarts the
+            containers that run on it (ADR-0431).
         sans:
           type: array
           items:

@@ -709,6 +709,15 @@ Stated by the owner on 2026-09-26, in these words: *"we should never ever have a
 - **Never chown a staged key from inside a container.** The daemon stages a container's identity before it starts (ADR-0389); a group read is the whole grant.
 - **`stage_container_file()` sets the declared mode every time** (`fchmod()` after the chown). Never rely on `open()`'s mode, which applies only to a new file and through the umask.
 
+## Certificates renew themselves
+
+**Every hour cixd renews each leaf certificate in the last third of its life, with its key, names, owner and length kept, and restarts what was started with an older certificate than its cert has now** -- [ADR-0431](docs/adr/0431-certificates-renew-themselves.md), #841.
+
+- **It compares serials; it does not act on the renewal.** So a certificate replaced any other way is put in force the same way. Never add a second path that delivers a new certificate into a running container.
+- **The restart is the rolling restart**, armed once per start (`tls_restart_armed`), and never for a `restart: "no"` container.
+- **A renewal keeps the key.** A cert no container owns is a durable identity (ADR-0280).
+- **The CA and the intermediate are not renewed** (#844).
+
 ## A database volume is created without copy-on-write
 
 **`nocow: true` on `POST /v1/volumes` sets btrfs's no-copy-on-write flag on the new, empty root, reads it back, and records it** -- [ADR-0405](docs/adr/0405-a-volume-can-be-created-without-copy-on-write.md), the owner's yes of 2026-11-30, for the site's PostgreSQL pair.

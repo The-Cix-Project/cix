@@ -100,6 +100,13 @@ static void put_container(struct json_writer *w, const struct handover_container
 		jw_key(w, "init_version");
 		jw_int(w, c->init_version);
 	}
+	/* ADR-0431, optional: which certificate it was started with. */
+	if (c->tls_cert[0] != '\0' && c->tls_serial[0] != '\0') {
+		jw_key(w, "tls_cert");
+		jw_str(w, c->tls_cert);
+		jw_key(w, "tls_serial");
+		jw_str(w, c->tls_serial);
+	}
 	jw_key(w, "ready");
 	jw_bool(w, c->ready);
 
@@ -399,6 +406,17 @@ static void get_container(const struct json_value *o, struct handover_container 
 		const struct json_value *iv = json_object_get(o, "init_version");
 
 		c->init_version = iv != NULL && iv->type == JSON_NUMBER ? (int)json_as_number(iv) : 0;
+	}
+	{
+		/* Optional (ADR-0431): absent means not known, and such a
+		 * container keeps its certificate until its next start. */
+		const char *cert = json_as_string(json_object_get(o, "tls_cert"));
+		const char *serial = json_as_string(json_object_get(o, "tls_serial"));
+
+		if (cert != NULL && serial != NULL) {
+			snprintf(c->tls_cert, sizeof(c->tls_cert), "%s", cert);
+			snprintf(c->tls_serial, sizeof(c->tls_serial), "%s", serial);
+		}
 	}
 	c->ready = (int)get_int(o, "ready", missing);
 

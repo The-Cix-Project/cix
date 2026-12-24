@@ -95,6 +95,10 @@ The delivered files are identical to `--pki-issue`'s, so a service config writte
 
 This install also always keeps its own `"host"` leaf current, auto-reissued whenever site identity or the CA chain changes — nothing to request separately.
 
+### Renewal
+
+Certificates renew themselves in the last third of their life, with the same key and names, and the containers that use them restart onto the new one, one member of a roll group at a time ([ADR-0431](../adr/0431-certificates-renew-themselves.md)). There is nothing to schedule. The CA and the intermediate are not renewed.
+
 ## Carrying the CA across a reinstall
 
 PKI state lives at `/config/state/pki`, on the `cix-config` partition. That means the CA survives a reboot, an A/B update and a rolling rebuild — but **`cix-install` formats that partition** unless it finds a CA there (below), and the host is shell-less, so there is no host-level copy to fall back on.

@@ -1447,6 +1447,7 @@ enum conn_kind {
 	 * failure ADR-0180 exists to prevent.
 	 */
 	CONN_SERVERHEALTH_TIMER, /* permanent, re-arms itself -- fires one probe sweep per interval */
+	CONN_CERT_RENEWAL_TIMER, /* permanent, re-arms itself -- ADR-0431, every hour */
 	CONN_PKG_EVENTS_TIMER,   /* #388: one-shot, re-armed while a CPDL build is in flight */
 	CONN_SERVERHEALTH_PROBE, /* one in-flight TCP probe's own socket */
 	CONN_RESTART_TIMER,
@@ -1543,6 +1544,7 @@ static const char *const g_conn_kind_names[CONN_KIND_COUNT] = {
 	[CONN_NTP_SYNC] = "ntp-sync",
 	[CONN_NTP_SYNC_TIMER] = "ntp-sync-timer",
 	[CONN_SERVERHEALTH_TIMER] = "serverhealth-timer",
+	[CONN_CERT_RENEWAL_TIMER] = "cert-renewal-timer",
 	[CONN_PKG_EVENTS_TIMER] = "pkg-events-timer",
 	[CONN_SERVERHEALTH_PROBE] = "serverhealth-probe",
 	[CONN_RESTART_TIMER] = "restart-timer",
@@ -20602,6 +20604,17 @@ static int create_or_check_container(const char *body, size_t body_len,
 	 * the attach path and both clients act on, not a missing value. */
 	if (rerr == REGISTRY_OK && entry != NULL)
 		registry_set_consoles(name, consoles, console_count);
+	/* ADR-0431: which certificate this start was given, so a newer one
+	 * is noticed. */
+	if (rerr == REGISTRY_OK && entry != NULL && (pki_issue || pki_cert_buf[0] != '\0')) {
+		const char *cert_name = pki_cert_buf[0] != '\0' ? pki_cert_buf : name;
+		const char *serial = pki_cert_serial(cert_name);
+
+		if (serial != NULL) {
+			snprintf(entry->tls_cert, sizeof(entry->tls_cert), "%s", cert_name);
+			snprintf(entry->tls_serial, sizeof(entry->tls_serial), "%s", serial);
+		}
+	}
 	/*
 	 * Captured immediately, before json_free() below -- container_create()
 	 * (via registry_create()) always preserves errno across every one of
@@ -43674,6 +43687,7 @@ static void handle_rolling_restart_timer_event(struct conn *cc)
 			 * withdrawn and the running container is left alone.
 			 */
 			if (roll_withdraw_if_blocked(def, live->image_version)) {
+				live->tls_restart_armed = 0; /* ADR-0431: asked again within the hour */
 				free(cc);
 				return;
 			}
@@ -43771,6 +43785,163 @@ static int rolling_jitter_seconds(int window)
 
 	v = ((uint32_t)raw[0] << 24) | ((uint32_t)raw[1] << 16) | ((uint32_t)raw[2] << 8) | raw[3];
 	return (int)(v % (uint32_t)(window + 1));
+}
+
+/*
+ * ADR-0431: certificates renew themselves. Every hour, each certificate in
+ * the last third of its life gets a new one for the same key, and whatever
+ * was started with an older certificate than its cert has now is put on
+ * the new one: a container by the same restart a roll uses, held apart by
+ * its roll group, and this daemon's own HTTPS by loading it.
+ *
+ * The first look is five minutes after a start, when the clock has been
+ * set (#843) and the containers are up.
+ */
+#define CERT_RENEWAL_FIRST_SECONDS 300
+#define CERT_RENEWAL_SECONDS 3600
+#define CERT_RESTART_JITTER_SECONDS 60
+
+static struct conn g_cert_renewal_conn = { .fd = -1 };
+/* --test-cert-renewal=N: the first look comes after N seconds and takes
+ * the date to be 300 days on. The ones after it come every N seconds and
+ * take it as it is. */
+static int g_test_cert_renewal;
+/* The certs the last look could not renew, " a b", so a cert that keeps
+ * failing is said once and not every hour. */
+static char g_cert_renewal_failed[1024];
+static char g_cert_renewal_failing[1024];
+
+static void cert_renewal_done(const char *name, enum pki_error perr)
+{
+	char word[DNS_NAME_MAX + 3];
+	size_t used;
+
+	if (perr == PKI_OK) {
+		logstore_write("pki", "info", "%s: its certificate was near its end and has been "
+		                              "renewed (ADR-0431)",
+		               name);
+		return;
+	}
+	snprintf(word, sizeof(word), " %s ", name);
+	if (strstr(g_cert_renewal_failed, word) == NULL)
+		logstore_write("pki", "error",
+		               "%s: its certificate is near its end and could not be renewed (err=%d); "
+		               "tried again every hour (ADR-0431)",
+		               name, (int)perr);
+	used = strlen(g_cert_renewal_failing);
+	snprintf(g_cert_renewal_failing + used, sizeof(g_cert_renewal_failing) - used, "%s", word);
+}
+
+/* This daemon's HTTPS, onto the host certificate there is now. A session
+ * already open keeps the old context until it ends: SSL_new() holds a
+ * reference. */
+static void tls_ctx_reload(void)
+{
+	SSL_CTX *ctx;
+
+	if (g_tls_ctx == NULL)
+		return;
+	ctx = create_tls_ctx();
+	if (ctx == NULL) {
+		logstore_write("pki", "error", "the host's renewed certificate could not be loaded; "
+		                               "HTTPS keeps the old one (ADR-0431)");
+		return;
+	}
+	SSL_CTX_free(g_tls_ctx);
+	g_tls_ctx = ctx;
+}
+
+static void cert_renewal_look(long long now)
+{
+	static char host_serial[PKI_SERIAL_MAX];
+	char order[CONTAINERDEF_MAX][REGISTRY_NAME_MAX];
+	const char *serial;
+	int count, i;
+
+	g_cert_renewal_failing[0] = '\0';
+	if (pki_renew_due(now, cert_renewal_done) > 0) {
+		events_announce(EV_listPkiCerts);
+		events_announce(EV_getPkiCert);
+	}
+	snprintf(g_cert_renewal_failed, sizeof(g_cert_renewal_failed), "%s", g_cert_renewal_failing);
+
+	serial = pki_cert_serial("host");
+	if (serial != NULL && strcmp(serial, host_serial) != 0) {
+		tls_ctx_reload();
+		snprintf(host_serial, sizeof(host_serial), "%s", serial);
+	}
+
+	count = containerdef_resolve_order(order);
+	for (i = 0; i < count; i++) {
+		struct registry_entry *live = registry_find(order[i]);
+		const struct container_def *def = containerdef_find(order[i]);
+
+		if (live == NULL || !live->running || live->tls_serial[0] == '\0' ||
+		    live->tls_restart_armed)
+			continue;
+		/* One that is never restarted by the daemon takes it at its next
+		 * start, and one with a roll on its way takes it with that. */
+		if (def == NULL || strcmp(def->restart_policy, "no") == 0 || def->roll_to[0] != '\0')
+			continue;
+		serial = pki_cert_serial(live->tls_cert);
+		if (serial == NULL || strcmp(serial, live->tls_serial) == 0)
+			continue;
+		/* Once: a second timer would restart it again afterwards. */
+		live->tls_restart_armed = 1;
+		logstore_write_container(order[i], "info",
+		                         "restarting onto its new certificate (ADR-0431)");
+		arm_rolling_restart_timer(order[i], rolling_jitter_seconds(CERT_RESTART_JITTER_SECONDS));
+	}
+}
+
+static void arm_cert_renewal_timer(int seconds)
+{
+	struct itimerspec its;
+
+	memset(&its, 0, sizeof(its));
+	its.it_value.tv_sec = seconds;
+	if (timerfd_settime(g_cert_renewal_conn.fd, 0, &its, NULL) != 0)
+		perror("timerfd_settime (certificate renewal)");
+}
+
+static void handle_cert_renewal_timer_event(struct conn *cc)
+{
+	static int looked;
+	uint64_t expirations;
+	long long now = (long long)time(NULL);
+
+	if (read(cc->fd, &expirations, sizeof(expirations)) < 0)
+		perror("read (certificate renewal timerfd)");
+	stallwatch_activity("certificate renewal");
+	if (g_test_cert_renewal > 0 && !looked)
+		now += 300LL * 86400;
+	looked = 1;
+	cert_renewal_look(now);
+	arm_cert_renewal_timer(g_test_cert_renewal > 0 ? g_test_cert_renewal : CERT_RENEWAL_SECONDS);
+}
+
+static void start_cert_renewal_timer(void)
+{
+	struct cix_epoll_event ev;
+	int fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+
+	if (fd < 0) {
+		perror("timerfd_create (certificate renewal)");
+		return;
+	}
+	g_cert_renewal_conn.kind = CONN_CERT_RENEWAL_TIMER;
+	g_cert_renewal_conn.fd = fd;
+	memset(&ev, 0, sizeof(ev));
+	ev.events = EPOLLIN;
+	ev.data.ptr = &g_cert_renewal_conn;
+	if (cix_epoll_ctl(g_epfd, EPOLL_CTL_ADD, fd, &ev) != 0) {
+		perror("epoll_ctl ADD certificate renewal timer");
+		close(fd);
+		g_cert_renewal_conn.fd = -1;
+		return;
+	}
+	arm_cert_renewal_timer(g_test_cert_renewal > 0 ? g_test_cert_renewal
+	                                               : CERT_RENEWAL_FIRST_SECONDS);
 }
 
 /*
@@ -45962,6 +46133,8 @@ static int handover_build_record(struct handover_record *rec)
 		c->procfuse_expected = e->procfuse_expected;
 		c->init_up = e->init_up;
 		c->init_version = e->init_version;
+		snprintf(c->tls_cert, sizeof(c->tls_cert), "%s", e->tls_cert);
+		snprintf(c->tls_serial, sizeof(c->tls_serial), "%s", e->tls_serial);
 		c->ready = e->ready;
 		c->net_count = e->net_count;
 		for (k = 0; k < e->net_count; k++)
@@ -46044,6 +46217,7 @@ static int handover_drops_arg(const char *a)
 	static const char *const triggers[] = {
 		"--test-handover-after=",
 		"--test-switch-after=",
+		"--test-cert-renewal=",
 		"--test-update-image=",
 		"--test-update-kernel=",
 	};
@@ -46781,6 +46955,8 @@ static int cixd_main(int argc, char **argv)
 			g_test_handover_after = atoi(argv[i] + 22);
 		else if (strncmp(argv[i], "--test-switch-after=", 20) == 0)
 			g_test_switch_after = atoi(argv[i] + 20);
+		else if (strncmp(argv[i], "--test-cert-renewal=", 20) == 0)
+			g_test_cert_renewal = atoi(argv[i] + 20);
 		else if (strncmp(argv[i], "--slot=", 7) == 0)
 			slot = argv[i] + 7;
 		else if (strcmp(argv[i], "--simulate-unhealthy-boot") == 0)
@@ -47849,6 +48025,7 @@ static int cixd_main(int argc, char **argv)
 	start_scheduler_timer();    /* ADR-0257 -- no-op until a schedule exists */
 	start_events_timer();       /* ADR-0339 -- the event stream's heartbeat and listener */
 	start_serverhealth_timer(); /* issue #81 -- probes every registered server on an interval */
+	start_cert_renewal_timer(); /* ADR-0431 */
 	start_pkg_events_timer();   /* #388 -- armed by a build starting, never while idle */
 	fflush(stdout);
 
@@ -48179,6 +48356,8 @@ static int cixd_main(int argc, char **argv)
 				handle_kernel_releases_fetch_event(cc);
 			else if (cc->kind == CONN_PKG_SYNC_FETCH)
 				handle_pkg_sync_fetch_event(cc);
+			else if (cc->kind == CONN_CERT_RENEWAL_TIMER)
+				handle_cert_renewal_timer_event(cc);
 			else if (cc->kind == CONN_SERVERHEALTH_TIMER) {
 				uint64_t ticks;
 

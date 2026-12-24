@@ -127,6 +127,8 @@ struct handover_container {
 	int procfuse_expected;
 	int init_up;
 	int init_version; /* ADR-0384: optional in the record; 0 when absent */
+	char tls_cert[REGISTRY_TLS_CERT_MAX];        /* ADR-0431, both optional: "" when absent */
+	char tls_serial[REGISTRY_TLS_SERIAL_MAX];
 	int ready;
 	struct registry_network_attachment nets[CONTAINER_MAX_NETWORKS];
 	int net_count;

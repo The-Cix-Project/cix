@@ -31,6 +31,8 @@ struct registry_console {
 	int argc;
 };
 #define REGISTRY_NAME_MAX 64
+#define REGISTRY_TLS_CERT_MAX 254 /* a DNS name (dns.h) */
+#define REGISTRY_TLS_SERIAL_MAX 64 /* pki.h's PKI_SERIAL_MAX */
 
 /*
  * ADR-0180: asynchronous teardown intents -- see struct
@@ -481,6 +483,11 @@ struct registry_entry {
 	int init_report_fd;  /* cix-init -> cixd reports; -1 once closed */
 	int init_up;         /* cix-init has read its table (CIXINIT_EV_UP seen) */
 	int init_version;    /* what that EV_UP reported, 0 unknown (ADR-0384) */
+	/* ADR-0431: the certificate it was started with, "" for none or not
+	 * known, and whether the restart onto a newer one is on its way. */
+	char tls_cert[REGISTRY_TLS_CERT_MAX];
+	char tls_serial[REGISTRY_TLS_SERIAL_MAX];
+	int tls_restart_armed;
 	/*
 	 * Derived, never declared: every service with a probe has passed
 	 * it and every oneshot has exited 0 (ADR-0260). What depends_on

@@ -88,6 +88,8 @@ static void fill(struct handover_record *rec, pid_t pid, int ctl, int rep, int s
 	a->procfuse_expected = 10;
 	a->init_up = 1;
 	a->init_version = 4; /* ADR-0384, optional */
+	snprintf(a->tls_cert, sizeof(a->tls_cert), "alive"); /* ADR-0431, optional */
+	snprintf(a->tls_serial, sizeof(a->tls_serial), "0A1B");
 	a->ready = 1;
 	a->net_count = 1;
 	snprintf(a->nets[0].name, sizeof(a->nets[0].name), "statsnet");
@@ -179,6 +181,9 @@ static void round_trip(const char *dir)
 	          a->procfuse_expected == 10 && a->init_up && a->ready,
 	      "alive's flags");
 	CHECK(a->init_version == 4, "init_version %d (ADR-0384)", a->init_version);
+	CHECK(strcmp(a->tls_cert, "alive") == 0 && strcmp(a->tls_serial, "0A1B") == 0,
+	      "the certificate it was started with (ADR-0431)");
+	CHECK(g->tls_cert[0] == '\0' && g->tls_serial[0] == '\0', "and none reads empty");
 	CHECK(g->init_version == 0, "a container that never reported one reads 0, got %d",
 	      g->init_version);
 	CHECK(a->net_count == 1 && strcmp(a->nets[0].name, "statsnet") == 0 &&

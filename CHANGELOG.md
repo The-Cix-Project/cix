@@ -6,6 +6,12 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### Certificates renew themselves (#841)
+
+- **Nothing renewed a certificate, and each one lasts a year.** Every hour the daemon now renews each certificate in the last third of its life, with the same key and names ([ADR-0431](docs/adr/0431-certificates-renew-themselves.md)).
+- **What runs on it follows by itself.** Its containers restart onto the new certificate, one member of a roll group at a time, and the host's HTTPS loads its own.
+- A certificate replaced by hand, or by a CA reset, is put in force the same way within the hour.
+
 ### The clock is right soon after a start (#843)
 
 - **After a start, the first time sync used to come an hour later.** It now comes after five seconds, and is repeated every minute until it works, then hourly. A failed hourly sync is repeated after a minute too.

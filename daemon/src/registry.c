@@ -234,6 +234,9 @@ void registry_restore_runtime(struct registry_entry *e, const struct handover_co
 	}
 	e->init_up = c->init_up;
 	e->init_version = c->init_version;
+	snprintf(e->tls_cert, sizeof(e->tls_cert), "%s", c->tls_cert);
+	snprintf(e->tls_serial, sizeof(e->tls_serial), "%s", c->tls_serial);
+	e->tls_restart_armed = 0; /* its timer did not outlive the exec */
 	e->ready = c->ready;
 	e->paused = c->paused;
 	e->procfuse_expected = c->procfuse_expected; /* the binds are in its mounts already */
@@ -363,6 +366,9 @@ static void registry_fill(struct registry_entry *e, const char *name, const char
 	e->init_report_fd = -1;
 	e->init_up = 0;
 	e->init_version = 0;
+	e->tls_cert[0] = '\0';
+	e->tls_serial[0] = '\0';
+	e->tls_restart_armed = 0;
 	e->ready = 0;
 	memset(e->env, 0, sizeof(e->env));
 	for (i = 0; i < CONTAINER_MAX_ENV && spec->envp[i] != NULL; i++) {

@@ -147,6 +147,20 @@ enum pki_error pki_cert_create(const char *name, const char *const *sans, int sa
 enum pki_error pki_cert_reissue(const char *name, const char *const *sans, int san_count, int days,
                                  const char *owner_container, struct json_writer *w);
 
+/*
+ * ADR-0431: certificates renew themselves. pki_renewal_due() is 1 in the
+ * last third of a certificate's life (unix seconds). pki_renew_due() makes
+ * a new certificate, for the same key, names, owner and length, for every
+ * cert that is due at `now`, and calls done() for each one it renewed or
+ * could not. It returns how many it renewed. The CA's own certificates are
+ * not leaves and are not renewed here.
+ */
+int pki_renewal_due(long long not_before, long long not_after, long long now);
+int pki_renew_due(long long now, void (*done)(const char *name, enum pki_error perr));
+
+/* The serial of the certificate that cert has now, or NULL. */
+const char *pki_cert_serial(const char *name);
+
 enum pki_error pki_cert_delete(const char *name);
 
 /* 1 if a cert named `name` exists and its owner_container is exactly

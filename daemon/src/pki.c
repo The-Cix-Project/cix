@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 struct pki_cert_record {
@@ -416,19 +417,48 @@ enum pki_error pki_intermediate_get(struct json_writer *w)
 	return write_ca_json(w, g_intermediate_cert_path);
 }
 
+/* What cert_issue() does with a cert by that name: a new one, a new key
+ * and certificate in its place (#778), or a new certificate for the key it
+ * has (ADR-0431). */
+enum issue_mode {
+	ISSUE_NEW = 0,
+	ISSUE_REPLACE,
+	ISSUE_RENEW
+};
+
+/* The private key of a renewal is the one the cert has. A copy, since the
+ * pair is replaced by renaming new files over the live ones. */
+static int key_file_copy(const char *from, const char *to, char *err, size_t err_size)
+{
+	char *pem = NULL;
+	size_t len = 0;
+	int rc;
+
+	if (persist_read_file(from, &pem, &len) != 0 || pem == NULL) {
+		snprintf(err, err_size, "could not read its key: %s", strerror(errno));
+		return -1;
+	}
+	rc = pkicrypto_key_file_write(to, pem, len, err, err_size);
+	memset(pem, 0, len);
+	free(pem);
+	return rc;
+}
+
 /*
- * Issues a leaf. replace == 0: a new cert, refused when the name exists.
- * replace == 1 (#778): reissue the existing cert in place -- the new key
+ * Issues a leaf. ISSUE_NEW: a new cert, refused when the name exists.
+ * ISSUE_REPLACE (#778): reissue the existing cert in place -- the new key
  * and cert are made beside the old ones and renamed over them only once
  * both exist and their metadata reads back, so a failure at any step
  * leaves the old cert, key and record as they were -- except when the
  * certificate rename fails AND the old key cannot be put back, where the
- * cert is removed rather than left as a mismatched pair.
+ * cert is removed rather than left as a mismatched pair. ISSUE_RENEW is
+ * the same with the key the cert already has.
  */
 static enum pki_error cert_issue(const char *name, const char *const *sans, int san_count,
                                  int days, const char *owner_container, struct json_writer *w,
-                                 int replace)
+                                 enum issue_mode mode)
 {
+	int replace = mode != ISSUE_NEW;
 	char key_path[PATH_MAX], crt_path[PATH_MAX];
 	char final_key_path[PATH_MAX], final_crt_path[PATH_MAX];
 	struct pki_cert_record *existing;
@@ -539,7 +569,8 @@ static enum pki_error cert_issue(const char *name, const char *const *sans, int 
 	}
 
 	/* 1. leaf keypair */
-	if (pki_key_create(key_path, errbuf, sizeof(errbuf)) != 0) {
+	if ((mode == ISSUE_RENEW ? key_file_copy(final_key_path, key_path, errbuf, sizeof(errbuf)) :
+	                           pki_key_create(key_path, errbuf, sizeof(errbuf))) != 0) {
 		fprintf(stderr, "pki: key generation (leaf %s) failed: %s\n", name, errbuf);
 		unlink(key_path);
 		return PKI_ERR_OPENSSL_FAILED;
@@ -683,13 +714,100 @@ static enum pki_error cert_issue(const char *name, const char *const *sans, int 
 enum pki_error pki_cert_create(const char *name, const char *const *sans, int san_count, int days,
                                 const char *owner_container, struct json_writer *w)
 {
-	return cert_issue(name, sans, san_count, days, owner_container, w, 0);
+	return cert_issue(name, sans, san_count, days, owner_container, w, ISSUE_NEW);
 }
 
 enum pki_error pki_cert_reissue(const char *name, const char *const *sans, int san_count, int days,
                                  const char *owner_container, struct json_writer *w)
 {
-	return cert_issue(name, sans, san_count, days, owner_container, w, 1);
+	return cert_issue(name, sans, san_count, days, owner_container, w, ISSUE_REPLACE);
+}
+
+/* "Nov 21 20:17:37 2027 GMT", as pkicrypto_cert_fields() gives a date. */
+static int cert_date_parse(const char *text, long long *out)
+{
+	struct tm tm;
+	const char *end;
+
+	memset(&tm, 0, sizeof(tm));
+	end = strptime(text, "%b %d %H:%M:%S %Y", &tm);
+	if (end == NULL || strcmp(end, " GMT") != 0)
+		return -1;
+	*out = (long long)timegm(&tm);
+	return 0;
+}
+
+int pki_renewal_due(long long not_before, long long not_after, long long now)
+{
+	if (not_after <= not_before || now < not_before)
+		return 0;
+	return not_after - now < (not_after - not_before) / 3;
+}
+
+const char *pki_cert_serial(const char *name)
+{
+	const struct pki_cert_record *rec = cert_find(name);
+
+	return rec != NULL ? rec->serial : NULL;
+}
+
+/* A new certificate for the cert in slot, with its key, names, owner and
+ * length. */
+static enum pki_error cert_renew(int slot, long long lifetime)
+{
+	struct pki_cert_record old = g_certs[slot]; /* cert_issue() rewrites the slot */
+	const char *sans[PKI_MAX_SANS];
+	struct json_writer scratch;
+	enum pki_error perr;
+	int days = (int)((lifetime + 43200) / 86400);
+	int i;
+
+	for (i = 0; i < old.san_count; i++)
+		sans[i] = old.sans[i];
+	jw_init(&scratch);
+	perr = cert_issue(old.name, sans, old.san_count, days > 0 ? days : 1,
+	                  old.owner_container[0] != '\0' ? old.owner_container : NULL, &scratch,
+	                  ISSUE_RENEW);
+	/* It holds the private key. */
+	if (scratch.buf != NULL)
+		memset(scratch.buf, 0, scratch.len);
+	jw_free(&scratch);
+	return perr;
+}
+
+int pki_renew_due(long long now, void (*done)(const char *name, enum pki_error perr))
+{
+	int renewed = 0;
+	int i;
+
+	if (!pki_ca_bootstrapped())
+		return 0;
+	for (i = 0; i < PKI_MAX_CERTS; i++) {
+		struct pkicrypto_cert_fields fields;
+		char crt_path[PATH_MAX], name[DNS_NAME_MAX], errbuf[256];
+		long long from, to;
+		enum pki_error perr;
+
+		if (g_certs[i].name[0] == '\0')
+			continue;
+		snprintf(name, sizeof(name), "%s", g_certs[i].name);
+		if (snprintf(crt_path, sizeof(crt_path), "%s/%s.crt", g_certs_dir, name) >=
+		    (int)sizeof(crt_path))
+			continue;
+		if (pkicrypto_cert_fields(crt_path, &fields, errbuf, sizeof(errbuf)) != 0 ||
+		    cert_date_parse(fields.not_before, &from) != 0 ||
+		    cert_date_parse(fields.not_after, &to) != 0) {
+			done(name, PKI_ERR_OPENSSL_FAILED);
+			continue;
+		}
+		if (!pki_renewal_due(from, to, now))
+			continue;
+		perr = cert_renew(i, to - from);
+		if (perr == PKI_OK)
+			renewed++;
+		done(name, perr);
+	}
+	return renewed;
 }
 
 enum pki_error pki_cert_read_pem(const char *name, char **out_key_pem, char **out_chain_pem)
