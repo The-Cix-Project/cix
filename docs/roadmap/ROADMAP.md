@@ -7725,3 +7725,12 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
 - `test_cert_renewal` now has an intermediate a year long: at the look 300 days on it is renewed with the leaves, the restarted container's `tls.crt` carries the new one, and nothing restarts twice.
 - `test_srcresolve`: after a failed refresh a row is still resolved from the older list, and says that the refresh failed.
 - Compile probe `0.3.0-80` (3ffc36e8) passed the full suite, and the release switched the site box in place on 2026-12-24.
+
+## Part 429: two pauses of the event loop (0.3.0-40)
+
+**What shipped.** The cache of each recipe's newest version holds every name, where it held 256. A container's output is read in turns.
+
+**How it was verified.**
+- The cause was measured first, on the site box at 0.3.0-39: `GET /v1/pkg` took 0.17 s, and 1.29 s directly after a discovery run.
+- Compile probe `0.3.0-82` (c5e13b4c) passed the full suite, and the release switched the box in place on 2026-12-24. There, the same read directly after a discovery run took 0.17 s.
+- The scheduled volume backup of that evening, the first since #836: 7 volumes in 83 s and no slow pass.
