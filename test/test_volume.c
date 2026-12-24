@@ -876,10 +876,25 @@ int main(void)
 	cix_response_free(&r);
 	wait_gone(&client, "cread");
 
+	char vol1_path[PATH_MAX] = "";
+
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&client, "GET", "/v1/volumes/vol1", NULL, &r) == 0 &&
+	    json_str_field(r.json, "host_path") != NULL)
+		snprintf(vol1_path, sizeof(vol1_path), "%s", json_str_field(r.json, "host_path"));
+	cix_response_free(&r);
 	memset(&r, 0, sizeof(r));
 	check(cix_client_request(&client, "DELETE", "/v1/volumes/vol1", NULL, &r) == 0 &&
 	          r.status == 204,
 	      "volume deletes once nothing references it");
+	/* #837: its tree is set aside before the answer, and deleted by a
+	 * helper child after it. */
+	{
+		struct stat gone;
+
+		check(vol1_path[0] != '\0' && lstat(vol1_path, &gone) != 0,
+		      "and its directory is gone from its place at once");
+	}
 	cix_response_free(&r);
 
 	memset(&r, 0, sizeof(r));

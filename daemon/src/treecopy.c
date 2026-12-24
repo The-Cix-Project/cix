@@ -323,3 +323,40 @@ int treecopy_recursive_except(const char *src_root, const char *dst_root,
 	}
 	return treecopy_walk(src_root, dst_root, "", skip_top);
 }
+
+int treecopy_chown(const char *path, uid_t uid, gid_t gid)
+{
+	DIR *d;
+	struct dirent *de;
+	int rc = 0;
+
+	if (lchown(path, uid, gid) != 0)
+		rc = -1;
+
+	d = opendir(path);
+	if (d == NULL)
+		return rc; /* a plain file, or unreadable -- nothing to walk */
+	while ((de = readdir(d)) != NULL) {
+		char child[PATH_MAX];
+		struct stat st;
+
+		if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0)
+			continue;
+		if (snprintf(child, sizeof(child), "%s/%s", path, de->d_name) >= (int)sizeof(child)) {
+			rc = -1;
+			continue;
+		}
+		if (lstat(child, &st) != 0) {
+			rc = -1;
+			continue;
+		}
+		if (S_ISDIR(st.st_mode)) {
+			if (treecopy_chown(child, uid, gid) != 0)
+				rc = -1;
+		} else if (lchown(child, uid, gid) != 0) {
+			rc = -1;
+		}
+	}
+	closedir(d);
+	return rc;
+}

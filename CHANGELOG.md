@@ -6,6 +6,12 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### Deleting, moving or re-owning a volume no longer stops the box answering (#837)
+
+- **Each used to be done by the control plane itself,** which answered nothing until it had walked the whole volume. The work now runs in a helper child, as backups do since #836. A deleted volume is set aside at once and removed afterwards.
+- **A moved volume keeps what it was.** It arrived as a plain directory owned by root: a workload that is not root could not write to it, its size limit could not be applied, and a `nocow` volume lost that setting.
+- A move onto a disk that already holds something under the volume's name is refused, instead of mixing the two. A move is refused for any running container that uses the volume; only the first one found was looked at.
+
 ### A login console opens every time (#845)
 
 - **Every other attach to a login prompt closed at once.** `login` hangs up its terminal and opens it again before it prompts, and cixd took the moment between for the end of the session. A session now ends when its process does, or its client.

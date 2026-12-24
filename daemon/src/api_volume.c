@@ -109,6 +109,11 @@ static void respond_volume_error(int fd, enum volume_error e)
 		              "whole disk would put inside this one -- adopt is for a disk with an "
 		              "existing filesystem of your own (ADR-0390)");
 		return;
+	case VOLUME_ERR_DEST_EXISTS:
+		respond_error(fd, 409, "Conflict",
+		              "that disk already has something where this volume would go, and it is not "
+		              "this volume's data, so nothing was moved");
+		return;
 	case VOLUME_ERR_NOCOW_UNSUPPORTED:
 		respond_error(fd, 409, "Conflict",
 		              "this volume's filesystem has no copy-on-write to turn off (nocow is a "
@@ -239,7 +244,7 @@ void handle_volume_create(int fd, const char *body, size_t body_len)
 		if (ju != NULL) {
 			verr = volume_set_owner(name, uid, gid);
 			if (verr == VOLUME_OK)
-				verr = volume_apply_owner(v, 0);
+				verr = volume_apply_owner(v);
 			if (verr != VOLUME_OK) {
 				json_free(root);
 				/* The directory exists and is root-owned: report the
@@ -454,6 +459,50 @@ static int volume_apply_quota(const char *volume_name, const char *dir, long lon
 	return 0;
 }
 
+static void respond_volumebackup_error(int fd, enum volumebackup_error e);
+
+/*
+ * #836, #837: a backup, a restore, a removal, a move or a change of owner,
+ * for the request being served. `done` answers it once the work is over.
+ * begin's checks run here; the copying runs in a helper child while the
+ * request waits (volbackup_submit()), and the request is then served
+ * again from the start, where volbackup_wait() says it is done. So a
+ * handler asks that first, and begins only when nothing was asked yet.
+ * 1 when the request has its answer, or is waiting for one.
+ */
+static int volbackup_answered(int fd, const char *name, void (*done)(int fd, const char *name))
+{
+	switch (volbackup_wait()) {
+	case VOLBACKUP_WAIT_NONE:
+		return 0;
+	case VOLBACKUP_WAIT_DONE:
+		done(fd, name);
+		return 1;
+	case VOLBACKUP_WAIT_FAILED:
+		respond_error(fd, 500, "Internal Server Error", volumebackup_last_error()[0] != '\0'
+		                  ? volumebackup_last_error()
+		                  : "the work did not finish");
+		return 1;
+	case VOLBACKUP_WAIT_UNAVAILABLE:
+	default:
+		respond_error(fd, 503, "Service Unavailable",
+		              "the work could not be started -- try again shortly");
+		return 1;
+	}
+}
+
+static void volbackup_begun(int fd, enum volumebackup_error verr,
+                            const struct volumebackup_job *job)
+{
+	if (verr != VOLUMEBACKUP_OK) {
+		respond_volumebackup_error(fd, verr);
+		return;
+	}
+	if (volbackup_submit(job) != 0)
+		respond_error(fd, 503, "Service Unavailable",
+		              "the work could not be started -- try again shortly");
+}
+
 /* 1, and answered, when a backup or restore is working on this volume, so
  * what would move, remove or re-own its data waits. */
 static int refuse_while_busy(int fd, const char *name)
@@ -463,8 +512,8 @@ static int refuse_while_busy(int fd, const char *name)
 	if (busy == NULL || strcmp(busy, name) != 0)
 		return 0;
 	respond_error(fd, 409, "Conflict",
-	              "a backup or restore of this volume is running -- try again when it has "
-	              "finished");
+	              "a backup, restore, move or change of owner of this volume is running -- try "
+	              "again when it has finished");
 	return 1;
 }
 
@@ -484,9 +533,12 @@ void handle_volume_migrate(int fd, const char *name, const char *body, size_t bo
 {
 	struct json_value *root;
 	const char *target;
-	char user[REGISTRY_NAME_MAX];
+	struct volume_move move;
+	struct volumebackup_job job;
 	enum volume_error verr;
 
+	if (volbackup_answered(fd, name, handle_volume_get))
+		return;
 	if (volume_find(name) == NULL) {
 		respond_error(fd, 404, "Not Found", "no such volume");
 		return;
@@ -504,54 +556,68 @@ void handle_volume_migrate(int fd, const char *name, const char *body, size_t bo
 		target = ""; /* omitted means the default OS-disk placement */
 
 	/*
-	 * Only a genuinely RUNNING container blocks this. registry_find()
-	 * alone is not the test -- since ADR-0181 the registry also holds
-	 * exited containers, so using it would refuse a migrate because
-	 * something that ran once and stopped still has an entry. An exited
-	 * or stopped container picks up the new location on its next start,
-	 * exactly like any other definition change; only a live process has
-	 * a bind mount already resolved to the old path.
+	 * Only a genuinely RUNNING container blocks this: an exited or
+	 * stopped one picks up the new location at its next start, like any
+	 * other definition change. A live one has a bind mount already
+	 * resolved to the old path. None may start on it meanwhile either
+	 * (the job's hold).
 	 */
-	{
-		struct registry_entry *e = NULL;
-
-		if (volume_referenced_by_container(name, user, sizeof(user)))
-			e = registry_find(user);
-		if (e != NULL && e->running) {
-			json_free(root);
-			respond_volume_error(fd, VOLUME_ERR_IN_USE_RUNNING);
-			return;
-		}
+	if (volume_has_running_container(name)) {
+		json_free(root);
+		respond_volume_error(fd, VOLUME_ERR_IN_USE_RUNNING);
+		return;
 	}
-
-	verr = volume_migrate(name, target);
+	if (volumebackup_busy_volume() != NULL) {
+		json_free(root);
+		respond_volumebackup_error(fd, VOLUMEBACKUP_ERR_BUSY);
+		return;
+	}
+	verr = volume_move_begin(name, target, &move);
 	json_free(root);
 	if (verr != VOLUME_OK) {
 		respond_volume_error(fd, verr);
 		return;
 	}
-	{
-		/*
-		 * Issue #93: a project-quota tag lives on the directory, so a
-		 * volume that moved to another filesystem arrives untagged and
-		 * unlimited. Re-applied here, or the migrate would silently
-		 * drop a limit the operator still believes is in force -- which
-		 * is worse than never having set one.
-		 */
-		struct volume *moved = volume_find(name);
-		char path[PATH_MAX];
-		char qerr[256];
+	(void)volumebackup_begin_work(name, VOLUMEBACKUP_JOB_MOVE, 1, &job); /* not busy: asked above */
+	job.move = move;
+	volbackup_begun(fd, VOLUMEBACKUP_OK, &job);
+}
 
-		if (moved != NULL && moved->quota_bytes > 0 &&
-		    volume_host_path(moved, path, sizeof(path)) == 0 &&
-		    volume_apply_quota(name, path, moved->quota_bytes, qerr, sizeof(qerr)) != 0) {
-			logstore_write("volume", "error",
-			               "volume %s moved, but its size limit could not be re-applied at the new "
-			               "location: %s",
-			               name, qerr);
-		}
+/* The daemon's half of a move, once its copy has ended (volumebackup.h). */
+static int volume_moved(const struct volumebackup_job *job, int copied, char *err, size_t err_size)
+{
+	enum volume_error e = volume_move_finish(job->volume, &job->move, copied);
+	struct volume *v;
+	char path[PATH_MAX], qerr[256];
+
+	switch (e) {
+	case VOLUME_OK:
+		break;
+	case VOLUME_ERR_COPY_FAILED:
+		snprintf(err, err_size,
+		         "could not copy the volume's data to the new location (%s) -- nothing was moved "
+		         "and the volume still points at its original data",
+		         job->error[0] != '\0' ? job->error : "the copy did not finish");
+		return -1;
+	default:
+		snprintf(err, err_size, "the copy was made but could not be put in place (%s) -- the "
+		                        "volume still points at its original data",
+		         strerror(errno));
+		return -1;
 	}
-	handle_volume_get(fd, name);
+	/*
+	 * Issue #93: a limit belongs to the directory, so a volume that moved
+	 * arrives without one. Applied again here, or a move would silently
+	 * drop a limit the operator still believes is in force.
+	 */
+	v = volume_find(job->volume);
+	if (v != NULL && v->quota_bytes > 0 && volume_host_path(v, path, sizeof(path)) == 0 &&
+	    volume_apply_quota(job->volume, path, v->quota_bytes, qerr, sizeof(qerr)) != 0)
+		logstore_write("volume", "error",
+		               "volume %s moved, but its size limit could not be re-applied at the new "
+		               "location: %s",
+		               job->volume, qerr);
+	return 0;
 }
 
 /*
@@ -577,6 +643,10 @@ void handle_volume_owner_put(int fd, const char *name, const char *body, size_t 
 	int uid, gid, recursive;
 	struct json_writer w;
 
+	if (volbackup_answered(fd, name, handle_volume_get)) {
+		json_free(root);
+		return;
+	}
 	if (root == NULL) {
 		respond_error(fd, 400, "Bad Request", "invalid JSON body");
 		return;
@@ -621,6 +691,11 @@ void handle_volume_owner_put(int fd, const char *name, const char *body, size_t 
 	}
 	json_free(root);
 
+	/* Asked before anything is recorded: a refusal changes nothing. */
+	if (recursive && uid >= 0 && volumebackup_busy_volume() != NULL) {
+		respond_volumebackup_error(fd, VOLUMEBACKUP_ERR_BUSY);
+		return;
+	}
 	verr = volume_set_owner(name, uid, gid);
 	if (verr != VOLUME_OK) {
 		respond_volume_error(fd, verr);
@@ -638,9 +713,29 @@ void handle_volume_owner_put(int fd, const char *name, const char *body, size_t 
 			return;
 		}
 	} else {
-		verr = volume_apply_owner(v, recursive);
+		verr = volume_apply_owner(v);
 		if (verr != VOLUME_OK) {
 			respond_volume_error(fd, verr);
+			return;
+		}
+		/* Everything in it costs as long as the volume is big, so that is
+		 * a helper child's work, and the request waits for it (#837). */
+		if (recursive) {
+			struct volumebackup_job job;
+			char path[PATH_MAX];
+			enum volumebackup_error berr;
+
+			if (volume_host_path(v, path, sizeof(path)) != 0) {
+				respond_volume_error(fd, VOLUME_ERR_IO);
+				return;
+			}
+			berr = volumebackup_begin_work(name, VOLUMEBACKUP_JOB_OWNER, 0, &job);
+			if (berr == VOLUMEBACKUP_OK) {
+				snprintf(job.data, sizeof(job.data), "%s", path);
+				job.uid = uid;
+				job.gid = gid;
+			}
+			volbackup_begun(fd, berr, &job);
 			return;
 		}
 	}
@@ -943,6 +1038,7 @@ static const struct volumebackup_hooks g_volumebackup_hooks = {
 	.is_running = volume_has_running_container,
 	.is_writable = volume_has_writing_container,
 	.set_paused = volume_set_containers_paused,
+	.moved = volume_moved,
 };
 
 /*
@@ -993,7 +1089,7 @@ static void respond_volumebackup_error(int fd, enum volumebackup_error e)
 		char msg[256];
 
 		snprintf(msg, sizeof(msg),
-		         "a backup or restore of volume \"%s\" is running, and one runs at a time -- "
+		         "work on volume \"%s\" is running (a backup, restore, move or change of owner), and one runs at a time -- "
 		         "try again when it has finished",
 		         volumebackup_busy_volume() != NULL ? volumebackup_busy_volume() : "");
 		respond_error(fd, 409, "Conflict", msg);
@@ -1150,52 +1246,11 @@ void handle_volume_backup_policy_put(int fd, const char *name, const char *body,
 	handle_volume_backups_get(fd, name);
 }
 
-/*
- * #836: a backup, a restore or a removal, for the request being served.
- * begin's checks run here; the copying runs in a helper child while the
- * request waits (volbackup_submit()), and the request is then served
- * again from the start, where volbackup_wait() says it is done. So a
- * handler asks that first, and begins only when nothing was asked yet.
- * 1 when the request has its answer, or is waiting for one.
- */
-static int volbackup_answered(int fd, const char *name)
-{
-	switch (volbackup_wait()) {
-	case VOLBACKUP_WAIT_NONE:
-		return 0;
-	case VOLBACKUP_WAIT_DONE:
-		handle_volume_backups_get(fd, name);
-		return 1;
-	case VOLBACKUP_WAIT_FAILED:
-		respond_error(fd, 500, "Internal Server Error", volumebackup_last_error()[0] != '\0'
-		                  ? volumebackup_last_error()
-		                  : "the work did not finish");
-		return 1;
-	case VOLBACKUP_WAIT_UNAVAILABLE:
-	default:
-		respond_error(fd, 503, "Service Unavailable",
-		              "the work could not be started -- try again shortly");
-		return 1;
-	}
-}
-
-static void volbackup_begun(int fd, enum volumebackup_error verr,
-                            const struct volumebackup_job *job)
-{
-	if (verr != VOLUMEBACKUP_OK) {
-		respond_volumebackup_error(fd, verr);
-		return;
-	}
-	if (volbackup_submit(job) != 0)
-		respond_error(fd, 503, "Service Unavailable",
-		              "the work could not be started -- try again shortly");
-}
-
 void handle_volume_backup_now(int fd, const char *name)
 {
 	struct volumebackup_job job;
 
-	if (volbackup_answered(fd, name))
+	if (volbackup_answered(fd, name, handle_volume_backups_get))
 		return;
 	volbackup_begun(fd, volumebackup_begin_take(name, &g_volumebackup_hooks, &job), &job);
 }
@@ -1230,7 +1285,7 @@ void handle_volume_restore(int fd, const char *name, const char *body, size_t bo
 		respond_error(fd, 400, "Bad Request", "snapshot is required");
 		return;
 	}
-	if (!volbackup_answered(fd, name))
+	if (!volbackup_answered(fd, name, handle_volume_backups_get))
 		volbackup_begun(fd, volumebackup_begin_restore(name, stamp, &g_volumebackup_hooks, &job),
 		                &job);
 	json_free(root);
@@ -1240,7 +1295,7 @@ void handle_volume_backup_delete(int fd, const char *name, const char *stamp)
 {
 	struct volumebackup_job job;
 
-	if (volbackup_answered(fd, name))
+	if (volbackup_answered(fd, name, handle_volume_backups_get))
 		return;
 	volbackup_begun(fd, volumebackup_begin_delete(name, stamp, &job), &job);
 }

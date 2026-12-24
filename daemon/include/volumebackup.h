@@ -117,6 +117,9 @@ struct volumebackup_hooks {
 	int (*is_running)(const char *volume_name);
 	int (*is_writable)(const char *volume_name);
 	int (*set_paused)(const char *volume_name, int freeze);
+	/* A move whose copy has ended: record it, or undo it. 0, or -1 with
+	 * the reason in err. */
+	int (*moved)(const struct volumebackup_job *job, int copied, char *err, size_t err_size);
 };
 
 /*
@@ -138,7 +141,10 @@ enum volumebackup_job_kind {
 	VOLUMEBACKUP_JOB_TAKE,
 	VOLUMEBACKUP_JOB_TRIM, /* what a finished take becomes */
 	VOLUMEBACKUP_JOB_RESTORE,
-	VOLUMEBACKUP_JOB_DELETE
+	VOLUMEBACKUP_JOB_DELETE,
+	/* #837: the same worker for a volume's other whole-tree work */
+	VOLUMEBACKUP_JOB_MOVE,
+	VOLUMEBACKUP_JOB_OWNER
 };
 
 struct volumebackup_job {
@@ -150,6 +156,11 @@ struct volumebackup_job {
 	int retain;
 	int quiet;  /* a take whose copy no running container may write during */
 	int paused; /* begin froze the containers; finish or abort thaws them */
+	struct volume_move move; /* MOVE */
+	int uid, gid;            /* OWNER, -1 to leave one alone */
+	/* Why the child failed. The job is in memory the two share
+	 * (volbackup_park()), so what the child writes here is read back. */
+	char error[256];
 };
 
 /*
@@ -172,7 +183,15 @@ enum volumebackup_error volumebackup_begin_restore(const char *volume_name, cons
                                                    struct volumebackup_job *job);
 enum volumebackup_error volumebackup_begin_delete(const char *volume_name, const char *stamp,
                                                   struct volumebackup_job *job);
-int volumebackup_job_run(const struct volumebackup_job *job);
+/*
+ * A move or a change of owner of everything in a volume, whose checks the
+ * caller has made and whose fields it fills in. Refused only while another
+ * job runs. With holds, no container may start on the volume meanwhile.
+ */
+enum volumebackup_error volumebackup_begin_work(const char *volume_name,
+                                                enum volumebackup_job_kind kind, int holds,
+                                                struct volumebackup_job *job);
+int volumebackup_job_run(struct volumebackup_job *job);
 enum volumebackup_error volumebackup_job_finish(struct volumebackup_job *job, int child_ok,
                                                 const struct volumebackup_hooks *hooks,
                                                 int *again);
@@ -181,7 +200,7 @@ void volumebackup_job_abort(struct volumebackup_job *job, const struct volumebac
 
 /* The volume a job is working on, or NULL. */
 const char *volumebackup_busy_volume(void);
-/* May no container start on this volume now: a restore is replacing its
+/* May no container start on this volume now: it is being moved, a restore is replacing its
  * contents, or a copy that must see no writer is reading them. */
 int volumebackup_holds(const char *volume_name);
 /* Why the last job that failed did. */

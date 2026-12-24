@@ -360,6 +360,39 @@ static enum volume_error volume_root_set_nocow(const char *path)
 	return VOLUME_ERR_IO;
 }
 
+/*
+ * Makes a volume's empty root at `path`, its parents included: a
+ * SUBVOLUME on btrfs, a plain directory anywhere else, which is what
+ * cix_btrfs_subvol_create_or_dir() means. A size limit attaches to a
+ * subvolume and not to a directory (#364).
+ *
+ * With nocow the flag is set now, the one moment it can be, and a root
+ * that cannot have it is removed again rather than left as something it
+ * is not (ADR-0405).
+ */
+static enum volume_error volume_root_create(const char *path, int nocow)
+{
+	char parent[PATH_MAX];
+	char *slash;
+	enum volume_error e;
+
+	snprintf(parent, sizeof(parent), "%s", path);
+	slash = strrchr(parent, '/');
+	if (slash != NULL && slash != parent) {
+		*slash = '\0';
+		if (persist_mkdir_p(parent) != 0)
+			return VOLUME_ERR_IO;
+	}
+	if (cix_btrfs_subvol_create_or_dir(path) != 0)
+		return VOLUME_ERR_IO;
+	if (!nocow)
+		return VOLUME_OK;
+	e = volume_root_set_nocow(path);
+	if (e != VOLUME_OK)
+		cix_btrfs_subvol_delete_or_rmtree(path);
+	return e;
+}
+
 enum volume_error volume_create(const char *name, const char *disk, int nocow,
                                 struct volume **out)
 {
@@ -406,58 +439,18 @@ enum volume_error volume_create(const char *name, const char *disk, int nocow,
 	v->created_at = time(NULL);
 	v->in_use = 1;
 
-	/*
-	 * A SUBVOLUME on btrfs, a plain directory anywhere else -- which is
-	 * what cix_btrfs_subvol_create_or_dir() already means, and is how
-	 * container rootfs and the image store are created.
-	 *
-	 * #364: this used to be persist_mkdir_p() unconditionally, so every
-	 * volume on the default substrate was an ordinary directory. A
-	 * qgroup attaches to a subvolume and not to a directory, so a size
-	 * limit could not be applied to any of them, and PUT .../quota
-	 * refused every volume on this platform's own filesystem. Born as a
-	 * subvolume, a volume needs no conversion later.
-	 *
-	 * persist_mkdir_p() still runs first, for the PARENT: the helper
-	 * creates one leaf and needs somewhere to create it.
-	 */
 	if (volume_host_path(v, path, sizeof(path)) != 0) {
 		memset(v, 0, sizeof(*v));
 		return VOLUME_ERR_IO;
 	}
 	{
-		char parent[PATH_MAX];
-		char *slash;
+		enum volume_error rerr = volume_root_create(path, nocow);
 
-		snprintf(parent, sizeof(parent), "%s", path);
-		slash = strrchr(parent, '/');
-		if (slash != NULL && slash != parent) {
-			*slash = '\0';
-			if (persist_mkdir_p(parent) != 0) {
-				memset(v, 0, sizeof(*v));
-				return VOLUME_ERR_IO;
-			}
-		}
-	}
-	if (cix_btrfs_subvol_create_or_dir(path) != 0) {
-		memset(v, 0, sizeof(*v));
-		return VOLUME_ERR_IO;
-	}
-	/*
-	 * ADR-0405: the root has just been made and nothing has written
-	 * into it, the one moment the flag can be set on it. A volume that
-	 * cannot have it is not created as something it is not: the empty
-	 * root goes again and the record is never saved.
-	 */
-	if (nocow) {
-		enum volume_error nerr = volume_root_set_nocow(path);
-
-		if (nerr != VOLUME_OK) {
-			cix_btrfs_subvol_delete_or_rmtree(path);
+		if (rerr != VOLUME_OK) {
 			memset(v, 0, sizeof(*v));
-			return nerr;
+			return rerr;
 		}
-		v->nocow = 1;
+		v->nocow = nocow != 0;
 	}
 	if (save_state() != 0) {
 		memset(v, 0, sizeof(*v));
@@ -535,6 +528,37 @@ enum volume_error volume_adopt(const char *name, const char *disk, struct volume
 	return VOLUME_OK;
 }
 
+/*
+ * How a tree that is no longer a volume's leaves (#837): the daemon sets
+ * the one delete queue here (rootfsdiscard.h), whose delete runs in a
+ * helper child, since deleting costs as long as the tree is big. With
+ * none set, as in a unit test, it is deleted in place.
+ */
+static int (*g_discard)(const char *name, const char *path, const char *trash_parent);
+
+void volume_set_discard(int (*fn)(const char *name, const char *path, const char *trash_parent))
+{
+	g_discard = fn;
+}
+
+static void volume_tree_leave(const char *name, const char *path)
+{
+	char parent[PATH_MAX];
+	char *slash;
+
+	snprintf(parent, sizeof(parent), "%s", path);
+	slash = strrchr(parent, '/');
+	if (slash != NULL && slash != parent && g_discard != NULL) {
+		*slash = '\0';
+		if (g_discard(name, path, parent) == 0)
+			return;
+		logstore_write("cixd", "warn", "volume %s: %s could not be set aside (%s), so it is "
+		                               "deleted in place",
+		               name, path, strerror(errno));
+	}
+	cix_btrfs_subvol_delete_or_rmtree(path);
+}
+
 enum volume_error volume_delete(const char *name)
 {
 	struct volume *v = find_slot(name);
@@ -551,9 +575,29 @@ enum volume_error volume_delete(const char *name)
 	/* ADR-0390: an adopted volume's data was never Cix's. Deleting it
 	 * forgets the record and leaves the filesystem exactly as it is. */
 	if (!v->adopted && volume_host_path(v, path, sizeof(path)) == 0)
-		persist_remove_tree(path);
+		volume_tree_leave(name, path);
 	memset(v, 0, sizeof(*v));
 	return save_state() == 0 ? VOLUME_OK : VOLUME_ERR_PERSIST_FAILED;
+}
+
+void volume_each_trash_parent(void (*fn)(const char *dir))
+{
+	struct discovered_disk disks[DISK_ENUM_MAX];
+	int count = disk_enumerate(disks, DISK_ENUM_MAX, g_volumes_dir);
+	char dir[PATH_MAX];
+	int i;
+
+	fn(g_volumes_dir);
+	for (i = 0; i < count; i++) {
+		const char *role = diskrole_lookup(disks[i].name);
+
+		/* Only a disk Cix places volumes on, never an adopted one. */
+		if (role == NULL || strcmp(role, "volume-storage") != 0 || !disks[i].mounted ||
+		    disks[i].mount_path[0] == '\0')
+			continue;
+		if (snprintf(dir, sizeof(dir), "%s/volumes", disks[i].mount_path) < (int)sizeof(dir))
+			fn(dir);
+	}
 }
 
 struct volume *volume_find(const char *name)
@@ -648,54 +692,6 @@ void volume_write_json_list(struct json_writer *w)
 }
 
 
-/*
- * Issue #102: recursive chown, done by hand rather than by shelling out
- * -- this walks a directory the daemon owns, and a subprocess for it
- * would be a second way to do something this file can already do.
- *
- * lchown(), never chown(): a symlink inside the volume must have ITS
- * own ownership changed, never the thing it points at, which may be
- * anywhere on the host. Directory recursion likewise never follows a
- * symlink, so a link to / cannot turn a volume chown into a host-wide
- * one.
- */
-static int chown_tree(const char *path, uid_t uid, gid_t gid)
-{
-	DIR *d;
-	struct dirent *de;
-	int rc = 0;
-
-	if (lchown(path, uid, gid) != 0)
-		rc = -1;
-
-	d = opendir(path);
-	if (d == NULL)
-		return rc; /* a plain file, or unreadable -- nothing to walk */
-	while ((de = readdir(d)) != NULL) {
-		char child[PATH_MAX];
-		struct stat st;
-
-		if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0)
-			continue;
-		if (snprintf(child, sizeof(child), "%s/%s", path, de->d_name) >= (int)sizeof(child)) {
-			rc = -1;
-			continue;
-		}
-		if (lstat(child, &st) != 0) {
-			rc = -1;
-			continue;
-		}
-		if (S_ISDIR(st.st_mode)) {
-			if (chown_tree(child, uid, gid) != 0)
-				rc = -1;
-		} else if (lchown(child, uid, gid) != 0) {
-			rc = -1;
-		}
-	}
-	closedir(d);
-	return rc;
-}
-
 enum volume_error volume_set_owner(const char *name, int uid, int gid)
 {
 	struct volume *v = find_slot(name);
@@ -713,7 +709,7 @@ enum volume_error volume_set_owner(const char *name, int uid, int gid)
 	return save_state() == 0 ? VOLUME_OK : VOLUME_ERR_PERSIST_FAILED;
 }
 
-enum volume_error volume_apply_owner(const struct volume *v, int recursive)
+enum volume_error volume_apply_owner(const struct volume *v)
 {
 	char path[PATH_MAX];
 
@@ -727,12 +723,6 @@ enum volume_error volume_apply_owner(const struct volume *v, int recursive)
 	if (volume_host_path(v, path, sizeof(path)) != 0)
 		return VOLUME_ERR_IO;
 
-	if (recursive) {
-		if (chown_tree(path, (uid_t)(v->owner_uid < 0 ? -1 : v->owner_uid),
-		                (gid_t)(v->owner_gid < 0 ? -1 : v->owner_gid)) != 0)
-			return VOLUME_ERR_IO;
-		return VOLUME_OK;
-	}
 	if (lchown(path, (uid_t)(v->owner_uid < 0 ? -1 : v->owner_uid),
 	            (gid_t)(v->owner_gid < 0 ? -1 : v->owner_gid)) != 0)
 		return VOLUME_ERR_IO;
@@ -740,31 +730,22 @@ enum volume_error volume_apply_owner(const struct volume *v, int recursive)
 }
 
 /*
- * Moves a volume's data, then repoints it.
+ * A move is three steps (#837): begin, in the daemon, checks and makes the
+ * empty root at the new place; the copy runs in a helper child; finish, in
+ * the daemon, repoints the volume and lets the old copy go.
  *
- * The order is the whole safety property: copy, persist the new
- * placement, and only then remove the old copy. A failure at any step
- * leaves the volume pointing at data that exists -- whereas repointing
- * first would open a window where it points at a location the data has
- * not reached yet.
- *
- * Deliberately synchronous, unlike the container-storage migration that
- * ADR-0360 removed, which was an async job with a poll endpoint because
- * it moved a container's whole overlay while the container kept
- * running. This refuses to run while anything using the volume is
- * running at all, so there is nothing to keep alive during the copy and
- * an async job would be machinery with no purpose. If volumes large
- * enough to need one show up, that is a real reason to revisit it --
- * "it might be big" is not.
+ * The order is the safety property: copied, then recorded, and only then
+ * the old copy removed. Whatever fails, the volume points at data that
+ * exists.
  */
-enum volume_error volume_migrate(const char *name, const char *disk_name)
+enum volume_error volume_move_begin(const char *name, const char *disk_name,
+                                    struct volume_move *m)
 {
 	struct volume *v = volume_find(name);
-	char old_path[PATH_MAX];
-	char new_path[PATH_MAX];
-	char old_disk[VOLUME_DISK_NAME_MAX];
-	char old_uuid[sizeof(((struct volume *)0)->disk_uuid)];
+	struct volume there;
+	struct stat st;
 
+	memset(m, 0, sizeof(*m));
 	if (v == NULL)
 		return VOLUME_ERR_NOT_FOUND;
 	/* ADR-0390: an adopted volume's data is never changed by Cix. */
@@ -772,57 +753,79 @@ enum volume_error volume_migrate(const char *name, const char *disk_name)
 		return VOLUME_ERR_ADOPTED;
 	if (disk_name == NULL)
 		disk_name = "";
-
 	if (strcmp(v->disk, disk_name) == 0)
 		return VOLUME_ERR_SAME_PLACE;
-
 	if (disk_name[0] != '\0') {
 		enum volume_error terr = volume_check_disk(disk_name);
 
 		if (terr != VOLUME_OK)
 			return terr;
 	}
-
-	if (volume_host_path(v, old_path, sizeof(old_path)) != 0)
+	if (volume_host_path(v, m->from, sizeof(m->from)) != 0)
 		return VOLUME_ERR_IO;
 
-	snprintf(old_disk, sizeof(old_disk), "%s", v->disk);
-	snprintf(old_uuid, sizeof(old_uuid), "%s", v->disk_uuid);
-	snprintf(v->disk, sizeof(v->disk), "%s", disk_name);
-	/* #745: the UUID moves with the disk, or the old one would resolve
-	 * the volume back to the disk it is leaving. */
+	/* The volume as it will be, to ask where that is. #745: the UUID
+	 * moves with the disk, or the old one would resolve the volume back
+	 * to the disk it is leaving. */
+	there = *v;
+	snprintf(there.disk, sizeof(there.disk), "%s", disk_name);
 	{
 		const char *u = disk_name[0] != '\0' ? diskrole_lookup_uuid(disk_name) : NULL;
 
-		snprintf(v->disk_uuid, sizeof(v->disk_uuid), "%s", u != NULL ? u : "");
+		snprintf(there.disk_uuid, sizeof(there.disk_uuid), "%s", u != NULL ? u : "");
 	}
-	if (volume_host_path(v, new_path, sizeof(new_path)) != 0) {
-		snprintf(v->disk, sizeof(v->disk), "%s", old_disk);
-		snprintf(v->disk_uuid, sizeof(v->disk_uuid), "%s", old_uuid);
+	if (volume_host_path(&there, m->to, sizeof(m->to)) != 0)
+		return VOLUME_ERR_IO;
+	/* What is there is not this volume's, and copying into it would mix
+	 * the two. */
+	if (lstat(m->to, &st) == 0)
+		return VOLUME_ERR_DEST_EXISTS;
+	snprintf(m->disk, sizeof(m->disk), "%s", there.disk);
+	snprintf(m->disk_uuid, sizeof(m->disk_uuid), "%s", there.disk_uuid);
+	/* Copied under a name no volume can have, so a copy a reboot cut short
+	 * is never taken for the volume, and never in the way of the next. */
+	{
+		const char *slash = strrchr(m->to, '/');
+
+		if (slash == NULL || snprintf(m->copy, sizeof(m->copy), "%.*s/.moving-%s",
+		                              (int)(slash - m->to), m->to, name) >= (int)sizeof(m->copy))
+			return VOLUME_ERR_IO;
+	}
+	if (lstat(m->copy, &st) == 0)
+		volume_tree_leave(name, m->copy);
+	return volume_root_create(m->copy, v->nocow);
+}
+
+enum volume_error volume_move_finish(const char *name, const struct volume_move *m, int copied)
+{
+	struct volume *v = volume_find(name);
+	struct volume was;
+	struct stat st;
+
+	if (v == NULL || !copied) {
+		volume_tree_leave(name, m->copy);
+		return v == NULL ? VOLUME_ERR_NOT_FOUND : VOLUME_ERR_COPY_FAILED;
+	}
+	/* The copy is of what is in the volume; its own directory's owner and
+	 * mode are what lets a workload that is not root write there. */
+	if (lstat(m->from, &st) != 0 || lchown(m->copy, st.st_uid, st.st_gid) != 0 ||
+	    chmod(m->copy, st.st_mode & 07777) != 0 || rename(m->copy, m->to) != 0) {
+		int saved = errno;
+
+		volume_tree_leave(name, m->copy);
+		errno = saved;
 		return VOLUME_ERR_IO;
 	}
-
-	/* Copy with the placement already flipped so new_path resolves,
-	 * but nothing persisted yet -- an in-memory field is trivially
-	 * restored, a written one is not. */
-	if (treecopy_recursive(old_path, new_path) != 0) { /* creates new_path, parents too */
-		snprintf(v->disk, sizeof(v->disk), "%s", old_disk);
-		snprintf(v->disk_uuid, sizeof(v->disk_uuid), "%s", old_uuid);
-		return VOLUME_ERR_COPY_FAILED;
-	}
+	was = *v;
+	snprintf(v->disk, sizeof(v->disk), "%s", m->disk);
+	snprintf(v->disk_uuid, sizeof(v->disk_uuid), "%s", m->disk_uuid);
+	v->disk_present = v->disk[0] != '\0' ? volume_disk_name_present(v->disk) : 0;
 	if (save_state() != 0) {
-		snprintf(v->disk, sizeof(v->disk), "%s", old_disk);
-		snprintf(v->disk_uuid, sizeof(v->disk_uuid), "%s", old_uuid);
+		*v = was;
+		volume_tree_leave(name, m->to);
 		return VOLUME_ERR_PERSIST_FAILED;
 	}
-
-	/*
-	 * Only now is the old copy removable. If this fails the volume is
-	 * still correct and complete at its new location -- the cost is
-	 * disk space left behind, which is a far better failure than data
-	 * that is gone.
-	 */
-	persist_remove_tree(old_path);
+	volume_tree_leave(name, m->from);
 	return VOLUME_OK;
 }
 
@@ -837,7 +840,7 @@ enum volume_error volume_migrate(const char *name, const char *disk_name)
  * for the ones that predate that.
  *
  * A directory cannot become a subvolume in place, so this is the same
- * copy-and-swap volume_migrate() performs between disks, with the same
+ * copy-and-swap a move (volume_move_begin()) performs between disks, with the same
  * failure ordering and for the same reason: build the replacement
  * completely, put it in place with a rename, and only then remove what
  * it replaced. A failure at any earlier step leaves the volume exactly
@@ -913,7 +916,7 @@ enum volume_error volume_convert_to_subvolume(const char *name)
 	 * allowed to fail the operation: the volume is already correct and
 	 * complete at its own path. The cost of a failure here is disk
 	 * space left behind, which is a far better failure than data that
-	 * is gone -- the same trade volume_migrate() makes.
+	 * is gone -- the same trade a move makes.
 	 */
 	persist_remove_tree(displaced);
 	return VOLUME_OK;

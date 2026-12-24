@@ -309,7 +309,8 @@ Omit `--disk=` to move a placement back to the OS disk. The REST calls
 are `POST /v1/system/rebuildable-storage/migrate` and
 `POST /v1/system/logs/storage/migrate`, each with `{"disk": ...}`. A
 volume moves with `cixctl volume migrate NAME --disk=DISK`
-(`POST /v1/volumes/{volume_name}/migrate`), synchronously. A container
+(`POST /v1/volumes/{volume_name}/migrate`), which answers when it has
+moved, with its owner, size limit and no-copy-on-write setting kept. A container
 has nothing of its own to move: its rootfs is a snapshot beside the
 image store, and moves with `rebuildable-storage`
 ([ADR-0360](../adr/0360-the-container-store-is-btrfs-and-build-containers-are-snapshots.md)).

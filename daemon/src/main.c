@@ -17267,7 +17267,7 @@ static int body_reference_gone(const struct json_value *root, int ldap_client,
 			 * child. Retried like the disk above. */
 			if (vname != NULL && volumebackup_holds(vname)) {
 				snprintf(err, err_size,
-				         "volume %s is being backed up or restored -- the container starts "
+				         "volume %s is being backed up, restored or moved -- the container starts "
 				         "when that has finished (#836)",
 				         vname);
 				return 409;
@@ -22054,8 +22054,8 @@ static void handle_container_volume_attach(int fd, const char *container_name, c
 	if (volumebackup_holds(vname)) {
 		json_free(req);
 		respond_error(fd, 409, "Conflict",
-		              "this volume is being backed up or restored -- try again when that has "
-		              "finished");
+		              "this volume is being backed up, restored or moved -- try again when that "
+		              "has finished");
 		return;
 	}
 
@@ -37873,7 +37873,8 @@ static void park_free(struct park *p)
 	free(p->job_body);
 	free(p->ev_gen);
 	free(p->ms_job);
-	free(p->vb_job);
+	if (p->vb_job != NULL)
+		munmap(p->vb_job, sizeof(*p->vb_job));
 	free(p);
 }
 
@@ -39044,8 +39045,11 @@ static struct park *volbackup_park(const struct volumebackup_job *job, struct co
 
 	if (p == NULL)
 		return NULL;
-	p->vb_job = malloc(sizeof(*p->vb_job));
-	if (p->vb_job == NULL) {
+	/* Shared with the child, which says in it why it failed (#837). */
+	p->vb_job = mmap(NULL, sizeof(*p->vb_job), PROT_READ | PROT_WRITE,
+	                 MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+	if (p->vb_job == MAP_FAILED) {
+		p->vb_job = NULL;
 		park_free(p);
 		return NULL;
 	}
@@ -47574,6 +47578,7 @@ static int cixd_main(int argc, char **argv)
 	 * A tree set aside before the loop exists stays in .discard with its
 	 * delete unqueued; the next start's sweep deletes it. */
 	image_set_discard(image_discard_tree);
+	volume_set_discard(rootfs_discard); /* #837 */
 	ensure_default_image();
 	firmware_image_start(); /* ADR-0381: init mode only (g_firmware_on) */
 	/* ADR-0381: every record carries "firmware", null on a daemon that never
@@ -48141,6 +48146,7 @@ static int cixd_main(int argc, char **argv)
 	containers_discard_orphan_bases();
 	rootfs_discard_sweep(IMAGES_DIR); /* ADR-0343 */
 	rootfs_discard_sweep(ARTIFACTS_DIR); /* #644: a failed hostbuild's output */
+	volume_each_trash_parent(rootfs_discard_sweep); /* #837: deleted and moved volumes */
 	/* #689: a quota check in progress lived in the previous process's
 	 * memory, so every start looks once. When the sweeps queued deletes,
 	 * their drain starts it instead. */

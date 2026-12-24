@@ -17115,7 +17115,9 @@ paths:
         choice. A volume that has been in use holds files whose
         ownership someone may have set deliberately, and rewriting all
         of them because the top-level owner changed is a quiet kind of
-        data loss.
+        data loss. With it set the walk runs in a
+        helper child and the request waits for it (#837); 409 while
+        other work on a volume runs.
 
         The ids are the numeric ones the CONTAINER sees, which for every
         container without a user namespace are the host's own ids too.
@@ -17704,10 +17706,13 @@ paths:
         container is fine and picks up the new location on its next
         start, like any other definition change.
 
-        Synchronous, unlike the container-storage migration ADR-0360
-        removed, which was an async job because it moved a container's
-        storage while that container kept running. Nothing is running here, so
-        there is nothing to keep alive during the copy.
+        The request is answered when the volume has moved. The copy runs
+        in a helper child (#837), so everything else keeps being
+        served, and no container may start on the volume meanwhile. The
+        moved volume keeps its owner, its size limit and its nocow
+        setting. Refused (409) while other work on a volume runs, and
+        when the target already holds something under this volume's
+        name.
       operationId: migrateVolume
       x-cix-invalidates: [listVolumes, getVolume, getVolumeUsage, getVolumeBackups]
       x-cix-permission: volumes:write

@@ -3,6 +3,7 @@
 
 #include "json.h"
 
+#include <limits.h>
 #include <time.h>
 
 /*
@@ -71,7 +72,9 @@ enum volume_error {
 	 * copy-on-write to turn off (ext4, tmpfs). */
 	VOLUME_ERR_NOCOW_UNSUPPORTED,
 	/* #838: the disk to adopt already holds a volume Cix created. */
-	VOLUME_ERR_DISK_HAS_VOLUMES
+	VOLUME_ERR_DISK_HAS_VOLUMES,
+	/* #837: something is already where a move would put the volume */
+	VOLUME_ERR_DEST_EXISTS
 };
 
 /*
@@ -264,20 +267,35 @@ void volume_write_json_one(const struct volume *v, struct json_writer *w);
 void volume_write_json_list(struct json_writer *w);
 
 /*
- * Moves a volume's data to disk_name ("" for the default OS-disk
- * placement), then repoints it.
+ * Moving a volume's data to another disk, in three steps (#837): begin and
+ * finish run in the daemon, and treecopy_recursive(from, copy) between them
+ * in a helper child, since it costs as long as the volume is big. After
+ * VOLUME_OK from begin, finish must follow; with copied == 0 it removes
+ * what was made and the volume stays where it was.
  *
- * Copy first, repoint second, and only remove the original once the
- * repoint has been persisted -- so a failure at any point leaves the
- * volume still pointing at data that exists. The reverse order would
- * have a window where the volume points somewhere the data is not.
- *
- * Refused while any container that mounts this volume is running: a
- * bind mount resolves to a host path at container start, so moving the
- * data underneath a running container would leave it writing to the old
- * location with no indication anything had changed.
+ * The caller refuses it while any container that mounts this volume is
+ * running: a bind mount resolves to a host path at container start, so
+ * moving the data underneath a running container would leave it writing
+ * to the old location with no indication anything had changed.
  */
-enum volume_error volume_migrate(const char *name, const char *disk_name);
+struct volume_move {
+	char from[PATH_MAX];
+	char copy[PATH_MAX]; /* beside `to`, and renamed onto it once whole */
+	char to[PATH_MAX];
+	char disk[VOLUME_DISK_NAME_MAX];
+	char disk_uuid[sizeof(((struct volume *)0)->disk_uuid)];
+};
+
+enum volume_error volume_move_begin(const char *name, const char *disk_name,
+                                    struct volume_move *m);
+enum volume_error volume_move_finish(const char *name, const struct volume_move *m, int copied);
+
+/* The daemon's delete queue (rootfsdiscard.h), for a deleted volume's tree
+ * and for what a move leaves behind. */
+void volume_set_discard(int (*fn)(const char *name, const char *path, const char *trash_parent));
+
+/* Calls fn for every directory such trees are set aside beneath. */
+void volume_each_trash_parent(void (*fn)(const char *dir));
 
 /*
  * Issue #96: set a volume's own backup policy. A retain of 0 means
@@ -332,8 +350,9 @@ enum volume_error volume_set_quota(const char *name, long long quota_bytes);
 enum volume_error volume_set_owner(const char *name, int uid, int gid);
 
 /*
- * chown()s the volume's own directory to its recorded owner. recursive
- * rewrites everything inside it too -- deliberately a caller's choice,
+ * chown()s the volume's own directory to its recorded owner, and nothing in
+ * it. Rewriting everything inside too is deliberately a caller's choice
+ * (treecopy_chown(), in a helper child, #837),
  * never a default: a volume that has been in use holds files whose
  * ownership an operator may have set deliberately, and rewriting those
  * without being asked is data loss of a quiet kind.
@@ -341,6 +360,6 @@ enum volume_error volume_set_owner(const char *name, int uid, int gid);
  * Returns VOLUME_OK when there is nothing to do (no owner set), so a
  * caller can apply unconditionally.
  */
-enum volume_error volume_apply_owner(const struct volume *v, int recursive);
+enum volume_error volume_apply_owner(const struct volume *v);
 
 #endif /* VOLUME_H */

@@ -149,6 +149,16 @@ static void make_dir(const char *rel)
 	}
 }
 
+static int g_moved;
+
+static int note_moved(const struct volumebackup_job *job, int copied, char *err, size_t err_size)
+{
+	(void)job;
+	g_moved = copied;
+	snprintf(err, err_size, "%s", copied ? "" : "not copied");
+	return copied ? 0 : -1;
+}
+
 /* Runs a begun job to its end, the way cixd does. */
 static enum volumebackup_error run(struct volumebackup_job *job, int child_ok)
 {
@@ -180,6 +190,7 @@ int main(void)
 	char state[128], rel[256], cmd[128];
 	char names[4][VOLUME_NAME_MAX];
 	struct stat before, after;
+	int again;
 	char data[128];
 
 	snprintf(g_root, sizeof(g_root), "/tmp/cix_volbackup_XXXXXX");
@@ -341,6 +352,37 @@ int main(void)
 	expect(volumebackup_begin_delete("data", "20990104T000000Z", &job) ==
 	           VOLUMEBACKUP_ERR_NO_SUCH_SNAPSHOT,
 	       "and the snapshot is gone");
+
+	/* #837: a move uses the same worker, holds the volume, and says why
+	 * its copy failed in the job itself. */
+	{
+		struct volumebackup_hooks h = g_hooks;
+
+		h.moved = note_moved;
+		expect(volumebackup_begin_work("data", VOLUMEBACKUP_JOB_MOVE, 1, &job) == VOLUMEBACKUP_OK &&
+		           volumebackup_holds("data"),
+		       "a move begins, and holds container starts back");
+		expect(volumebackup_begin_work("data", VOLUMEBACKUP_JOB_OWNER, 0, &second) ==
+		           VOLUMEBACKUP_ERR_BUSY,
+		       "and nothing else begins beside it");
+		snprintf(job.move.from, sizeof(job.move.from), "%s/volumes/data", g_root);
+		snprintf(job.move.copy, sizeof(job.move.copy), "%s/volumes/.moving-data", g_root);
+		expect(volumebackup_job_run(&job) == 0 &&
+		           has("volumes/.moving-data/sub/b", "two") && has("volumes/data/sub/b", "two"),
+		       "the copy is whole and the original still there");
+		g_moved = -1;
+		expect(volumebackup_job_finish(&job, 1, &h, &again) == VOLUMEBACKUP_OK && g_moved == 1 &&
+		           volumebackup_busy_volume() == NULL,
+		       "and the daemon is told it was copied");
+		expect(volumebackup_begin_work("data", VOLUMEBACKUP_JOB_MOVE, 1, &job) == VOLUMEBACKUP_OK,
+		       "a second move begins");
+		snprintf(job.move.from, sizeof(job.move.from), "%s/volumes/nothere", g_root);
+		snprintf(job.move.copy, sizeof(job.move.copy), "%s/volumes/.moving-x", g_root);
+		expect(volumebackup_job_run(&job) != 0 && strstr(job.error, "nothere") != NULL,
+		       "a copy that fails names what it failed on");
+		expect(volumebackup_job_finish(&job, 0, &h, &again) != VOLUMEBACKUP_OK && g_moved == 0,
+		       "and the daemon is told it was not copied");
+	}
 
 	g_vol.adopted = 1;
 	expect(volumebackup_begin_take("data", &g_hooks, &job) == VOLUMEBACKUP_ERR_ADOPTED &&

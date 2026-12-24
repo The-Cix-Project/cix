@@ -7,6 +7,7 @@
 #include "volume.h"
 
 #include <dirent.h>
+#include <errno.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -314,7 +315,7 @@ int volumebackup_holds(const char *volume_name)
 }
 
 /* Why the last job that failed did, for the request that asked for it. */
-static char g_job_error[160];
+static char g_job_error[512];
 
 const char *volumebackup_last_error(void)
 {
@@ -488,6 +489,19 @@ enum volumebackup_error volumebackup_begin_delete(const char *volume_name, const
 	return VOLUMEBACKUP_OK;
 }
 
+enum volumebackup_error volumebackup_begin_work(const char *volume_name,
+                                                enum volumebackup_job_kind kind, int holds,
+                                                struct volumebackup_job *job)
+{
+	memset(job, 0, sizeof(*job));
+	if (g_busy_volume[0] != '\0')
+		return VOLUMEBACKUP_ERR_BUSY;
+	job->kind = kind;
+	snprintf(job->volume, sizeof(job->volume), "%s", volume_name);
+	hold(job, holds);
+	return VOLUMEBACKUP_OK;
+}
+
 /*
  * The child's half: everything below, to volumebackup_job_finish(), runs
  * in a helper (#836). It reads only the job and the disk.
@@ -597,7 +611,7 @@ static int run_restore(const struct volumebackup_job *job)
 	return rc == 0 ? treecopy_recursive(from, job->data) : -1;
 }
 
-int volumebackup_job_run(const struct volumebackup_job *job)
+int volumebackup_job_run(struct volumebackup_job *job)
 {
 	switch (job->kind) {
 	case VOLUMEBACKUP_JOB_TAKE:
@@ -609,6 +623,16 @@ int volumebackup_job_run(const struct volumebackup_job *job)
 		return run_restore(job);
 	case VOLUMEBACKUP_JOB_DELETE:
 		return remove_snapshot(job, job->stamp);
+	case VOLUMEBACKUP_JOB_MOVE:
+		if (treecopy_recursive(job->move.from, job->move.copy) == 0)
+			return 0;
+		snprintf(job->error, sizeof(job->error), "%s", treecopy_last_error());
+		return -1;
+	case VOLUMEBACKUP_JOB_OWNER:
+		if (treecopy_chown(job->data, (uid_t)job->uid, (gid_t)job->gid) == 0)
+			return 0;
+		snprintf(job->error, sizeof(job->error), "%s", strerror(errno));
+		return -1;
 	}
 	return -1;
 }
@@ -625,6 +649,9 @@ static void thaw(struct volumebackup_job *job, const struct volumebackup_hooks *
 void volumebackup_job_abort(struct volumebackup_job *job, const struct volumebackup_hooks *hooks)
 {
 	thaw(job, hooks);
+	/* What a move made at the new place goes again. */
+	if (job->kind == VOLUMEBACKUP_JOB_MOVE && hooks != NULL && hooks->moved != NULL)
+		(void)hooks->moved(job, 0, g_job_error, sizeof(g_job_error));
 	release();
 	if (job->kind == VOLUMEBACKUP_JOB_TAKE)
 		record_attempt(job->volume, 0, "the backup could not be started");
@@ -637,6 +664,24 @@ enum volumebackup_error volumebackup_job_finish(struct volumebackup_job *job, in
 	int written_to;
 
 	*again = 0;
+	if (job->kind == VOLUMEBACKUP_JOB_MOVE) {
+		int rc = hooks != NULL && hooks->moved != NULL
+		             ? hooks->moved(job, child_ok, g_job_error, sizeof(g_job_error))
+		             : -1;
+
+		release();
+		return rc == 0 ? VOLUMEBACKUP_OK : VOLUMEBACKUP_ERR_COPY_FAILED;
+	}
+	if (job->kind == VOLUMEBACKUP_JOB_OWNER) {
+		release();
+		if (child_ok)
+			return VOLUMEBACKUP_OK;
+		snprintf(g_job_error, sizeof(g_job_error),
+		         "not everything in the volume could be given to its new owner (%s); the rest "
+		         "was",
+		         job->error);
+		return VOLUMEBACKUP_ERR_COPY_FAILED;
+	}
 	if (job->kind != VOLUMEBACKUP_JOB_TAKE) {
 		release();
 		/* The snapshot a trim follows is already recorded. */

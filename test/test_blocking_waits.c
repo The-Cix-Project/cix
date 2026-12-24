@@ -488,14 +488,24 @@ static const struct call_budget g_copy_budgets[] = {
 	/* main.c had one cix_tree_copy( and two chown_tree( for the userns
 	 * copy+chown seed where rebuildable storage was not btrfs. ADR-0360
 	 * removed that path, so main.c is budgeted at zero for both (#614). */
-	{ "volume.c", "chown_tree(", 3,
-	  "the definition, its recursion, and /volumes/{volume_name}/owner with recursive set: an "
-	  "operator-initiated walk of the volume, on the loop, counted so it stays visible" },
+	{ "treecopy.c", "treecopy_chown(", 2, "the definition and its recursion" },
+	{ "volumebackup.c", "treecopy_chown(", 1,
+	  "volumebackup_job_run(), which runs only in a helper child (#837)" },
+	{ "treecopy.c", "treecopy_recursive(", 1, "the definition, not a call" },
+	{ "volumebackup.c", "treecopy_recursive(", 3,
+	  "volumebackup_job_run()'s backup, restore and move, in a helper child" },
+	{ "volume.c", "treecopy_recursive(", 1,
+	  "a size limit on a volume from before #364, a plain directory made into a subvolume on "
+	  "the loop: once per such volume, counted so it stays visible" },
+	{ "datadir.c", "treecopy_recursive(", 1, "a move of the data directory, at start, before anything is served" },
+	{ "main.c", "treecopy_recursive(", 1, "the state directory's move at start" },
+	{ "pkg.c", "treecopy_recursive(", 2, "a build's files, in the producing child" },
 };
 
 static const char *const g_copy_calls[] = {
 	"cix_tree_copy(",
-	"chown_tree(",
+	"treecopy_chown(",
+	"treecopy_recursive(",
 	NULL,
 };
 

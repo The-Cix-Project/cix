@@ -1,6 +1,8 @@
 #ifndef TREECOPY_H
 #define TREECOPY_H
 
+#include <sys/types.h>
+
 /*
  * A real, permission-preserving recursive directory copy -- shared by
  * every ADR-0141 storage-placement migration job (state/rebuildable/
@@ -76,5 +78,18 @@ int treecopy_recursive_except(const char *src_root, const char *dst_root,
  * Valid until the next treecopy_recursive() call.
  */
 const char *treecopy_last_error(void);
+
+/*
+ * Issue #102: recursive chown, done by hand rather than by shelling out
+ * -- this walks a directory the daemon owns, and a subprocess for it
+ * would be a second way to do something this file can already do.
+ *
+ * lchown(), never chown(): a symlink inside the volume must have ITS
+ * own ownership changed, never the thing it points at, which may be
+ * anywhere on the host. Directory recursion likewise never follows a
+ * symlink, so a link to / cannot turn a volume chown into a host-wide
+ * one.
+ */
+int treecopy_chown(const char *path, uid_t uid, gid_t gid);
 
 #endif /* TREECOPY_H */
