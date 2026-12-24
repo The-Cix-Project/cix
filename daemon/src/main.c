@@ -1878,6 +1878,7 @@ struct console_exec_session {
 /* Defined with the rest of the console pty handling, below; declared
  * here because the websocket read path above it is what feeds it. */
 static int console_pty_write(struct console_exec_session *sess, const unsigned char *buf, size_t len);
+static int console_pty_drain(struct console_exec_session *sess);
 
 /*
  * What to do once the event loop actually stops -- reachable via
@@ -36477,6 +36478,8 @@ static void handle_console_exec_reap_event(struct conn *cc)
 
 	if (sess != NULL && !sess->torn_down) {
 		sess->reap_conn = NULL; /* this conn is gone; do not signal it */
+		/* Its last words, which its exit may have overtaken. */
+		(void)console_pty_drain(sess);
 		logstore_write("cixd", "info",
 		                "console: the exec'd process (pid %d) %s -- ending the session rather "
 		                "than leaving the client waiting on it (#331)",
@@ -36895,7 +36898,7 @@ static enum console_route_result try_console_upgrade(struct conn *cc, const stru
 	if (reap_cc != NULL)
 		reap_cc->exec_session = sess;
 
-	ev.events = EPOLLIN;
+	ev.events = EPOLLIN | EPOLLET; /* #845: see handle_console_pty_event() */
 	ev.data.ptr = pty_cc;
 	if (cix_epoll_ctl(g_epfd, EPOLL_CTL_ADD, pty_cc->fd, &ev) != 0) {
 		/* Extremely unlikely (fd/epoll exhaustion) -- tear the whole
@@ -37368,6 +37371,13 @@ static void handle_console_ws_event(struct conn *cc)
 	}
 }
 
+/* #845: 1 when err says only that nobody has the terminal open just now,
+ * and its process is still being watched, so it may open it again. */
+static int console_pty_between_opens(const struct console_exec_session *sess, int err)
+{
+	return err == EIO && sess->reap_conn != NULL;
+}
+
 /*
  * Arm or disarm EPOLLOUT on the pty master, depending on whether there
  * is buffered terminal input still waiting for it (#294). EPOLLIN stays
@@ -37382,7 +37392,7 @@ static void console_pty_update_events(struct console_exec_session *sess)
 	struct cix_epoll_event ev;
 
 	memset(&ev, 0, sizeof(ev));
-	ev.events = EPOLLIN | (sess->pty_out_len > 0 ? (uint32_t)EPOLLOUT : 0);
+	ev.events = EPOLLIN | EPOLLET | (sess->pty_out_len > 0 ? (uint32_t)EPOLLOUT : 0);
 	ev.data.ptr = sess->pty_conn;
 	if (cix_epoll_ctl(g_epfd, EPOLL_CTL_MOD, sess->pty_conn->fd, &ev) != 0)
 		perror("epoll_ctl MOD console pty");
@@ -37408,7 +37418,8 @@ static int console_pty_write(struct console_exec_session *sess, const unsigned c
 	if (sess->pty_out_len == 0) {
 		w = write(sess->pty_conn->fd, buf, len);
 		if (w < 0) {
-			if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
+			if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR &&
+			    !console_pty_between_opens(sess, errno))
 				return -1;
 			w = 0;
 		}
@@ -37428,17 +37439,67 @@ static int console_pty_write(struct console_exec_session *sess, const unsigned c
 	return 0;
 }
 
+/* Reads of 4 KiB one console gets before the loop's other work. */
+#define CONSOLE_PTY_TURN 16
+
+/*
+ * What the terminal has said, sent on to the client, until there is
+ * nothing more: the pty is watched edge-triggered, so what is left behind
+ * here is not reported again. Returns 0, or -1 when the session is over:
+ * the client is gone, or the terminal is and will not be back.
+ */
+static int console_pty_drain(struct console_exec_session *sess)
+{
+	unsigned char buf[4096];
+	int i;
+
+	for (i = 0; i < CONSOLE_PTY_TURN; i++) {
+		ssize_t n = read(sess->pty_conn->fd, buf, sizeof(buf));
+
+		if (n > 0) {
+			if (ws_write_frame(sess->ws_conn->fd, WS_OPCODE_BINARY, buf, (size_t)n) != 0)
+				return -1;
+			continue;
+		}
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+			return 0;
+		return console_pty_between_opens(sess, n == 0 ? EIO : errno) ? 0 : -1;
+	}
+	/* A program that never stops talking waits its turn: this reports what
+	 * is left as a new event. */
+	console_pty_update_events(sess);
+	return 0;
+}
+
+/*
+ * The terminal has something to say, can take more input, or has been hung
+ * up.
+ *
+ * #845: a hangup is not the end of the session while the process behind it
+ * lives. login(1) hangs up its own terminal and opens it again before it
+ * prompts, and between the two nobody has it open: EPOLLHUP, and EIO from
+ * a read. Ending the session there closed a login console at once, every
+ * other time it was opened (measured 2026-12-24). What ends a session is
+ * its process, whose exit is watched (register_console_exec_reap()), or
+ * its client. #291's case, an exit seen as a hangup with nothing left to
+ * read, is that same watch.
+ *
+ * Edge-triggered, because a hangup cannot be masked: level-triggered it
+ * would be reported again and again until the terminal is reopened. The
+ * output that follows a reopening is a new edge.
+ */
 static void handle_console_pty_event(struct conn *cc, unsigned int evmask)
 {
 	struct console_exec_session *sess = cc->exec_session;
-	unsigned char buf[4096];
-	ssize_t n;
 
 	if ((evmask & EPOLLOUT) != 0 && sess->pty_out_len > 0) {
 		ssize_t w = write(cc->fd, sess->pty_out, sess->pty_out_len);
 
 		if (w < 0) {
-			if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+			if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR &&
+			    !console_pty_between_opens(sess, errno)) {
 				console_session_teardown(sess);
 				return;
 			}
@@ -37448,60 +37509,7 @@ static void handle_console_pty_event(struct conn *cc, unsigned int evmask)
 			console_pty_update_events(sess);
 		}
 	}
-	/*
-	 * A hangup with nothing left to read ends the session (#291).
-	 *
-	 * A console session has no watcher on its child at all -- the
-	 * struct carries exec_pid but no pidfd -- so the ONLY thing that
-	 * ends it is this read returning 0 or failing. That works whenever
-	 * the kernel reports EPOLLIN alongside EPOLLHUP, which it does
-	 * while any output is still buffered in the pty.
-	 *
-	 * It does not work when the last output was already drained by an
-	 * earlier turn of the loop and the child then exits: epoll reports
-	 * EPOLLHUP with no EPOLLIN, because there is genuinely nothing to
-	 * read, and returning here left the session alive for ever. The
-	 * websocket stayed open, the client waited for output that could
-	 * never come, and the pty master and session struct leaked until
-	 * the client gave up.
-	 *
-	 * Which of those two happens depends purely on whether the drain
-	 * and the exit land in the same epoll cycle, which is why it
-	 * presented as an intermittent "the exec'd child's output never
-	 * reaches the test" rather than as a reproducible failure.
-	 *
-	 * The drain below still runs first on EPOLLIN, so nothing is lost:
-	 * a hangup is only acted on once the read side is genuinely empty.
-	 */
-	if ((evmask & EPOLLIN) == 0) {
-		if ((evmask & (EPOLLHUP | EPOLLERR)) != 0)
-			console_session_teardown(sess);
-		return;
-	}
-
-	n = read(cc->fd, buf, sizeof(buf));
-	if (n < 0) {
-		/*
-		 * EAGAIN after EPOLLIN is not a contradiction: epoll(7) is
-		 * explicit that a readiness notification may be spurious, and
-		 * this read is why the master is O_NONBLOCK at all (#294).
-		 * Before that it blocked here, in n_tty_read, and took the
-		 * whole control plane with it.
-		 */
-		if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
-			return;
-		console_session_teardown(sess);
-		return;
-	}
-	if (n == 0) {
-		/* Shell exited (EOF) or the pty hung up (EIO, once every
-		 * slave-side reference has closed) -- either way this
-		 * session is over. */
-		console_session_teardown(sess);
-		return;
-	}
-
-	if (ws_write_frame(sess->ws_conn->fd, WS_OPCODE_BINARY, buf, (size_t)n) != 0)
+	if (console_pty_drain(sess) != 0)
 		console_session_teardown(sess);
 }
 

@@ -6,6 +6,10 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A login console opens every time (#845)
+
+- **Every other attach to a login prompt closed at once.** `login` hangs up its terminal and opens it again before it prompts, and cixd took the moment between for the end of the session. A session now ends when its process does, or its client.
+
 ### cixctl speaks TLS to another machine (#830)
 
 - **BREAKING: `cixctl --host=` now connects over TLS on port 443** and checks the certificate, both who signed it and whom it names ([ADR-0432](docs/adr/0432-cixctl-speaks-tls-to-another-machine.md)). Drop `--port=80` from scripts. `--plain` still gives plain HTTP, and says what that means. Loopback is unchanged.

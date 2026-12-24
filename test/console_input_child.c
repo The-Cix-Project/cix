@@ -32,6 +32,7 @@
 #include "iohelpers.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -51,6 +52,25 @@ int main(void)
 {
 	char line[LINE_MAX_LEN];
 	size_t len = 0;
+
+	/*
+	 * #845: what login(1) does before it prompts. For a moment nobody has
+	 * the terminal open, and the session must outlive that.
+	 */
+	{
+		char tty[128];
+		const char *name = ttyname(STDIN_FILENO);
+		int i;
+
+		snprintf(tty, sizeof(tty), "%s", name != NULL ? name : "");
+		for (i = 0; i < 3; i++)
+			close(i);
+		usleep(300000);
+		for (i = 0; i < 3; i++)
+			if (open(tty, O_RDWR) != i)
+				for (;;)
+					pause();
+	}
 
 	/*
 	 * Announced before anything is read, so the test can wait for a
