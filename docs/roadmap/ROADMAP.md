@@ -7707,3 +7707,12 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
 - The host rolled to kernel 7.3.11 at 03:22 UTC that day. Every container came back; the clock was 118 s slow, which is what #843 came from. After the switch to 0.3.0-35 it was set within five seconds.
 
 **Not yet seen.** That the hardware clock is right after a reboot: the first sync's logged offset at the next one says.
+
+## Part 427: cixctl over TLS, the login console, and whole-volume work (0.3.0-37 and -38, #726, #830, #837, #845)
+
+**What shipped.** 0.3.0-37: `cixctl` reaches another machine over TLS and checks whose certificate it is (ADR-0432), and the host's certificate carries its address. 0.3.0-38: a login console opens every time; deleting, moving or re-owning a volume runs in a helper child, and a moved volume keeps its owner, size limit and `nocow`.
+
+**How it was verified.**
+- `test_https_chain` refuses a CA nobody trusts and a certificate for another name, accepts the box by address once its CA is trusted, and gets an error from the plain port in bounded time. `test_console_exec`'s input program closes and reopens its terminal before it speaks. `test_volumebackup` runs a move's copy whole, and one that fails.
+- Compile probes `0.3.0-71` (b533514c) and `0.3.0-76` (7788aec9) passed the full suite, and both releases switched the box in place on 2026-12-24.
+- On the site box: `cixctl` by name and by address from another machine; six login consoles in a row; a 1.5 GB scratch volume moved between two disks and back with the same checksum, owner and limit, while the slowest health answer was 237 ms, then deleted.
