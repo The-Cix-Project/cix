@@ -33,7 +33,8 @@ An owner-only container renews like any other (ADR-0412): it is the daemon's own
 
 - A year's certificate means one restart of its container about every eight months, if nothing else restarted it before.
 - A container that was already running when this release arrived has no recorded serial. It is left alone until its next start, which records one.
-- **The CA and the intermediate are not renewed.** They last ten and five years by default. A leaf is still signed past its issuer's end, and is then not accepted. That is #844.
+- **The intermediate CA is renewed too, since 0.3.0-39 (#844)**: by the root, for the same key and name, so what it signed still verifies. A container counts as holding an older certificate when either of the two it was given is not the one there is now. No certificate is made to outlive its issuer.
+- **The root is not renewed.** What trusts it is outside the host, so a new end date reaches a device only when someone gives it the new certificate. #844 stays open for saying so in time.
 
 ## Live checks
 

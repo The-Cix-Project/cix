@@ -373,16 +373,45 @@ int pki_intermediate_cert_pem(char **out_pem, size_t *out_len)
 	return 1;
 }
 
+/* CA:TRUE with pathlen 0, and keyCertSign/cRLSign: what makes the result a
+ * real intermediate CA rather than another leaf. */
+static const char *const INTERMEDIATE_EXT[] = {
+	"basicConstraints=critical,CA:TRUE,pathlen:0",
+	"keyUsage=critical,keyCertSign,cRLSign",
+};
+#define INTERMEDIATE_EXT_COUNT ((int)(sizeof(INTERMEDIATE_EXT) / sizeof(INTERMEDIATE_EXT[0])))
+
+/* "Nov 21 20:17:37 2027 GMT", as pkicrypto_cert_fields() gives a date. */
+static int cert_date_parse(const char *text, long long *out)
+{
+	struct tm tm;
+	const char *end;
+
+	memset(&tm, 0, sizeof(tm));
+	end = strptime(text, "%b %d %H:%M:%S %Y", &tm);
+	if (end == NULL || strcmp(end, " GMT") != 0)
+		return -1;
+	*out = (long long)timegm(&tm);
+	return 0;
+}
+
+/* `days`, or as many as the issuer has left: a certificate that outlives
+ * who signed it stops being accepted then, whatever it says (#844). */
+static int days_within_issuer(const char *issuer_cert_path, int days)
+{
+	struct pkicrypto_cert_fields fields;
+	char errbuf[256];
+	long long to, left;
+
+	if (pkicrypto_cert_fields(issuer_cert_path, &fields, errbuf, sizeof(errbuf)) != 0 ||
+	    cert_date_parse(fields.not_after, &to) != 0)
+		return days;
+	left = (to - (long long)time(NULL)) / 86400;
+	return left < 1 ? 1 : left < days ? (int)left : days;
+}
+
 enum pki_error pki_intermediate_create(const char *common_name, int days)
 {
-	/* CA:TRUE with pathlen 0, and keyCertSign/cRLSign -- what makes the
-	 * result a real intermediate CA rather than another leaf. These are
-	 * the -addext strings the forked `openssl req` carried before #351,
-	 * now parsed by the same libcrypto routine in-process. */
-	static const char *const ext[] = {
-		"basicConstraints=critical,CA:TRUE,pathlen:0",
-		"keyUsage=critical,keyCertSign,cRLSign",
-	};
 	char errbuf[512];
 
 	if (!common_name_is_valid(common_name))
@@ -400,7 +429,7 @@ enum pki_error pki_intermediate_create(const char *common_name, int days)
 	/* Signed by the ROOT, not self-signed: the intermediate's trust
 	 * derives from the root, which is the whole point. */
 	if (pkicrypto_cert_issue(g_ca_cert_path, g_ca_key_path, g_intermediate_key_path,
-	                         common_name, ext, (int)(sizeof(ext) / sizeof(ext[0])), days,
+	                         common_name, INTERMEDIATE_EXT, INTERMEDIATE_EXT_COUNT, days,
 	                         g_intermediate_cert_path, errbuf, sizeof(errbuf)) != 0) {
 		fprintf(stderr, "pki: intermediate certificate failed: %s\n", errbuf);
 		unlink(g_intermediate_key_path);
@@ -588,7 +617,11 @@ static enum pki_error cert_issue(const char *name, const char *const *sans, int 
 		if (pkicrypto_cert_issue(
 		        pki_intermediate_bootstrapped() ? g_intermediate_cert_path : g_ca_cert_path,
 		        pki_intermediate_bootstrapped() ? g_intermediate_key_path : g_ca_key_path,
-		        key_path, name, ext, 1, days, crt_path, errbuf, sizeof(errbuf)) != 0) {
+		        key_path, name, ext, 1,
+		        days_within_issuer(pki_intermediate_bootstrapped() ? g_intermediate_cert_path
+		                                                           : g_ca_cert_path,
+		                           days),
+		        crt_path, errbuf, sizeof(errbuf)) != 0) {
 			fprintf(stderr, "pki: signing (leaf %s) failed: %s\n", name, errbuf);
 			unlink(key_path);
 			unlink(crt_path);
@@ -723,20 +756,6 @@ enum pki_error pki_cert_reissue(const char *name, const char *const *sans, int s
 	return cert_issue(name, sans, san_count, days, owner_container, w, ISSUE_REPLACE);
 }
 
-/* "Nov 21 20:17:37 2027 GMT", as pkicrypto_cert_fields() gives a date. */
-static int cert_date_parse(const char *text, long long *out)
-{
-	struct tm tm;
-	const char *end;
-
-	memset(&tm, 0, sizeof(tm));
-	end = strptime(text, "%b %d %H:%M:%S %Y", &tm);
-	if (end == NULL || strcmp(end, " GMT") != 0)
-		return -1;
-	*out = (long long)timegm(&tm);
-	return 0;
-}
-
 int pki_renewal_due(long long not_before, long long not_after, long long now)
 {
 	if (not_after <= not_before || now < not_before)
@@ -744,11 +763,83 @@ int pki_renewal_due(long long not_before, long long not_after, long long now)
 	return not_after - now < (not_after - not_before) / 3;
 }
 
-const char *pki_cert_serial(const char *name)
+int pki_chain_serial(const char *name, char *out, size_t out_size)
 {
 	const struct pki_cert_record *rec = cert_find(name);
+	struct pkicrypto_cert_fields fields;
+	char errbuf[256];
+	int n;
 
-	return rec != NULL ? rec->serial : NULL;
+	if (rec == NULL)
+		return -1;
+	if (pki_intermediate_bootstrapped()) {
+		if (pkicrypto_cert_fields(g_intermediate_cert_path, &fields, errbuf, sizeof(errbuf)) != 0)
+			return -1;
+		n = snprintf(out, out_size, "%s.%s", rec->serial, fields.serial);
+	} else {
+		n = snprintf(out, out_size, "%s", rec->serial);
+	}
+	return n >= 0 && (size_t)n < out_size ? 0 : -1;
+}
+
+int pki_chain_differs(const char *name, const char *held)
+{
+	char now[PKI_CHAIN_SERIAL_MAX];
+	char *dot;
+
+	if (held[0] == '\0' || pki_chain_serial(name, now, sizeof(now)) != 0)
+		return 0;
+	dot = strchr(now, '.');
+	if (dot != NULL && strchr(held, '.') == NULL)
+		*dot = '\0';
+	return strcmp(now, held) != 0;
+}
+
+/* When a certificate begins and ends, and its commonName when cn is given.
+ * 0, or -1. */
+static int cert_life(const char *path, long long *from, long long *to, char *cn, size_t cn_size)
+{
+	struct pkicrypto_cert_fields fields;
+	char errbuf[256];
+
+	if (pkicrypto_cert_fields(path, &fields, errbuf, sizeof(errbuf)) != 0 ||
+	    cert_date_parse(fields.not_before, from) != 0 || cert_date_parse(fields.not_after, to) != 0)
+		return -1;
+	if (cn == NULL)
+		return 0;
+	/* A CA made here has a commonName and nothing else in its subject. */
+	if (strncmp(fields.subject, "CN = ", 5) != 0 || strlen(fields.subject + 5) >= cn_size)
+		return -1;
+	snprintf(cn, cn_size, "%s", fields.subject + 5);
+	return 0;
+}
+
+/* #844: a new certificate for the intermediate CA when it is due, from the
+ * root, for the same key, name and length. What it signed still verifies,
+ * since the key is the same. 1 renewed, 0 not due, -1 failed. */
+static int intermediate_renew(long long now)
+{
+	char cn[PKI_SUBJECT_MAX], fresh[PATH_MAX], errbuf[256];
+	long long from, to;
+	int days;
+
+	if (!pki_intermediate_bootstrapped())
+		return 0;
+	if (cert_life(g_intermediate_cert_path, &from, &to, cn, sizeof(cn)) != 0)
+		return -1;
+	if (!pki_renewal_due(from, to, now))
+		return 0;
+	days = days_within_issuer(g_ca_cert_path, (int)((to - from + 43200) / 86400));
+	if (snprintf(fresh, sizeof(fresh), "%s.new", g_intermediate_cert_path) >= (int)sizeof(fresh))
+		return -1;
+	if (pkicrypto_cert_issue(g_ca_cert_path, g_ca_key_path, g_intermediate_key_path, cn,
+	                         INTERMEDIATE_EXT, INTERMEDIATE_EXT_COUNT, days, fresh, errbuf,
+	                         sizeof(errbuf)) != 0 ||
+	    rename(fresh, g_intermediate_cert_path) != 0) {
+		unlink(fresh);
+		return -1;
+	}
+	return 1;
 }
 
 /* A new certificate for the cert in slot, with its key, names, owner and
@@ -782,9 +873,14 @@ int pki_renew_due(long long now, void (*done)(const char *name, enum pki_error p
 
 	if (!pki_ca_bootstrapped())
 		return 0;
+	/* First, so the leaves after it are signed by the new one. */
+	i = intermediate_renew(now);
+	if (i != 0)
+		done("the intermediate CA", i > 0 ? PKI_OK : PKI_ERR_OPENSSL_FAILED);
+	if (i > 0)
+		renewed++;
 	for (i = 0; i < PKI_MAX_CERTS; i++) {
-		struct pkicrypto_cert_fields fields;
-		char crt_path[PATH_MAX], name[DNS_NAME_MAX], errbuf[256];
+		char crt_path[PATH_MAX], name[DNS_NAME_MAX];
 		long long from, to;
 		enum pki_error perr;
 
@@ -794,9 +890,7 @@ int pki_renew_due(long long now, void (*done)(const char *name, enum pki_error p
 		if (snprintf(crt_path, sizeof(crt_path), "%s/%s.crt", g_certs_dir, name) >=
 		    (int)sizeof(crt_path))
 			continue;
-		if (pkicrypto_cert_fields(crt_path, &fields, errbuf, sizeof(errbuf)) != 0 ||
-		    cert_date_parse(fields.not_before, &from) != 0 ||
-		    cert_date_parse(fields.not_after, &to) != 0) {
+		if (cert_life(crt_path, &from, &to, NULL, 0) != 0) {
 			done(name, PKI_ERR_OPENSSL_FAILED);
 			continue;
 		}

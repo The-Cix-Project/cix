@@ -6,6 +6,7 @@
  *
  *   - a cert no container owns, and one a container was issued, both get
  *     a new certificate for the same key;
+ *   - so does the intermediate CA, for the same key and name;
  *   - both containers restart onto it, once;
  *   - a container that is never restarted by the daemon keeps running.
  */
@@ -142,6 +143,7 @@ int main(void)
 	char image_dir[PATH_MAX], version[128], rootfs[PATH_MAX], path[128], shared_name[256];
 	long pid_before[3], pid_new[3] = { -1, -1, -1 };
 	pid_t daemon_pid;
+	char issuer_before[80], issuer_after[80], issuer_subject[160];
 	int i, k, status;
 
 	if (test_data_dir_create(g_data_dir, sizeof(g_data_dir)) != 0)
@@ -169,6 +171,9 @@ int main(void)
 	      "make the base image runnable");
 
 	ask(&client, "POST", "/v1/pki/ca", "{}", 201, NULL, NULL, 0);
+	/* #844: a year long, so it is due at that look like the rest. */
+	ask(&client, "POST", "/v1/pki/intermediate", "{\"common_name\":\"Test Issuing CA\",\"days\":365}", 201,
+	    "serial", issuer_before, sizeof(issuer_before));
 	/* The name it is stored under: the daemon qualifies a bare one. */
 	ask(&client, "POST", "/v1/pki/certs", "{\"name\":\"shared\"}", 201, "name", shared_name,
 	    sizeof(shared_name));
@@ -212,6 +217,14 @@ int main(void)
 		      "%s keeps its key", cert);
 	}
 
+	ask(&client, "GET", "/v1/pki/intermediate", NULL, 200, "serial", issuer_after, sizeof(issuer_after));
+	ask(&client, "GET", "/v1/pki/intermediate", NULL, 200, "subject", issuer_subject,
+	    sizeof(issuer_subject));
+	CHECK(issuer_after[0] != '\0' && strcmp(issuer_before, issuer_after) != 0 &&
+	          strstr(issuer_subject, "Test Issuing CA") != NULL,
+	      "the intermediate CA is renewed too (serial %s, then %s, subject %s)", issuer_before,
+	      issuer_after, issuer_subject);
+
 	/* What the restarted container was given is the new certificate. */
 	{
 		struct cix_response r, f;
@@ -228,6 +241,13 @@ int main(void)
 		pem = r.json != NULL ? json_as_string(json_object_get(r.json, "cert_pem")) : NULL;
 		CHECK(pem != NULL && f.body != NULL && strstr(f.body, pem) != NULL,
 		      "the container's tls.crt is the new certificate");
+		cix_response_free(&r);
+		memset(&r, 0, sizeof(r));
+		pem = NULL;
+		if (cix_client_request(&client, "GET", "/v1/pki/intermediate", NULL, &r) == 0 && r.json != NULL)
+			pem = json_as_string(json_object_get(r.json, "cert_pem"));
+		CHECK(pem != NULL && f.body != NULL && strstr(f.body, pem) != NULL,
+		      "and carries the new intermediate after it");
 		cix_response_free(&r);
 		cix_response_free(&f);
 	}

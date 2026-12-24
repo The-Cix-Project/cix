@@ -32,7 +32,7 @@ struct registry_console {
 };
 #define REGISTRY_NAME_MAX 64
 #define REGISTRY_TLS_CERT_MAX 254 /* a DNS name (dns.h) */
-#define REGISTRY_TLS_SERIAL_MAX 64 /* pki.h's PKI_SERIAL_MAX */
+#define REGISTRY_TLS_SERIAL_MAX 128 /* pki.h's PKI_CHAIN_SERIAL_MAX */
 
 /*
  * ADR-0180: asynchronous teardown intents -- see struct

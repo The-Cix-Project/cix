@@ -6,6 +6,12 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### The intermediate CA renews itself (#844)
+
+- **It ends five years after it was made, and every certificate it signed would have stopped being accepted with it.** It is now renewed in the last third of its life, by the root, with the same key and name. The containers that present it restart onto it, one member of a roll group at a time.
+- A certificate is no longer made to outlive the CA that signs it.
+- The root CA is not renewed: the devices that trust it have to be given a new one.
+
 ### A release list that cannot be read says so
 
 - **Discovery reported that a list could not be refreshed, and nothing said which or why** when the package was up to date with the older list. Its catalogue row now carries `refresh_error`, `cixctl pkg source catalogue` prints it, and the log names the package and the reason.

@@ -728,7 +728,7 @@ Stated by the owner on 2026-09-26, in these words: *"we should never ever have a
 - **It compares serials; it does not act on the renewal.** So a certificate replaced any other way is put in force the same way. Never add a second path that delivers a new certificate into a running container.
 - **The restart is the rolling restart**, armed once per start (`tls_restart_armed`), and never for a `restart: "no"` container.
 - **A renewal keeps the key.** A cert no container owns is a durable identity (ADR-0280).
-- **The CA and the intermediate are not renewed** (#844).
+- **The intermediate CA renews the same way, and the root does not** (#844). `pki_chain_serial()` names both certificates a server presents; never compare the leaf's serial alone.
 
 ## A database volume is created without copy-on-write
 

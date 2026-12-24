@@ -97,7 +97,7 @@ This install also always keeps its own `"host"` leaf current, auto-reissued when
 
 ### Renewal
 
-Certificates renew themselves in the last third of their life, with the same key and names, and the containers that use them restart onto the new one, one member of a roll group at a time ([ADR-0431](../adr/0431-certificates-renew-themselves.md)). There is nothing to schedule. The CA and the intermediate are not renewed.
+Certificates renew themselves in the last third of their life, with the same key and names, and the containers that use them restart onto the new one, one member of a roll group at a time ([ADR-0431](../adr/0431-certificates-renew-themselves.md)). There is nothing to schedule. The intermediate CA renews the same way. The root is not renewed: the devices that trust it have to be given a new one.
 
 ## Carrying the CA across a reinstall
 

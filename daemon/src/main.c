@@ -20614,12 +20614,11 @@ static int create_or_check_container(const char *body, size_t body_len,
 	 * is noticed. */
 	if (rerr == REGISTRY_OK && entry != NULL && (pki_issue || pki_cert_buf[0] != '\0')) {
 		const char *cert_name = pki_cert_buf[0] != '\0' ? pki_cert_buf : name;
-		const char *serial = pki_cert_serial(cert_name);
 
-		if (serial != NULL) {
+		if (pki_chain_serial(cert_name, entry->tls_serial, sizeof(entry->tls_serial)) == 0)
 			snprintf(entry->tls_cert, sizeof(entry->tls_cert), "%s", cert_name);
-			snprintf(entry->tls_serial, sizeof(entry->tls_serial), "%s", serial);
-		}
+		else
+			entry->tls_serial[0] = '\0';
 	}
 	/*
 	 * Captured immediately, before json_free() below -- container_create()
@@ -43870,9 +43869,9 @@ static void tls_ctx_reload(void)
 
 static void cert_renewal_look(long long now)
 {
-	static char host_serial[PKI_SERIAL_MAX];
+	static char host_serial[PKI_CHAIN_SERIAL_MAX];
+	char serial[PKI_CHAIN_SERIAL_MAX];
 	char order[CONTAINERDEF_MAX][REGISTRY_NAME_MAX];
-	const char *serial;
 	int count, i, renewed;
 
 	g_cert_renewal_failing[0] = '\0';
@@ -43881,11 +43880,12 @@ static void cert_renewal_look(long long now)
 	if (renewed > 0) {
 		events_announce(EV_listPkiCerts);
 		events_announce(EV_getPkiCert);
+		events_announce(EV_getPkiIntermediate);
 	}
 	snprintf(g_cert_renewal_failed, sizeof(g_cert_renewal_failed), "%s", g_cert_renewal_failing);
 
-	serial = pki_cert_serial("host");
-	if (serial != NULL && strcmp(serial, host_serial) != 0) {
+	if (pki_chain_serial("host", serial, sizeof(serial)) == 0 &&
+	    strcmp(serial, host_serial) != 0) {
 		tls_ctx_reload();
 		snprintf(host_serial, sizeof(host_serial), "%s", serial);
 	}
@@ -43902,8 +43902,7 @@ static void cert_renewal_look(long long now)
 		 * start, and one with a roll on its way takes it with that. */
 		if (def == NULL || strcmp(def->restart_policy, "no") == 0 || def->roll_to[0] != '\0')
 			continue;
-		serial = pki_cert_serial(live->tls_cert);
-		if (serial == NULL || strcmp(serial, live->tls_serial) == 0)
+		if (!pki_chain_differs(live->tls_cert, live->tls_serial))
 			continue;
 		/* Once: a second timer would restart it again afterwards. */
 		live->tls_restart_armed = 1;

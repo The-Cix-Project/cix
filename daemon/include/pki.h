@@ -152,14 +152,23 @@ enum pki_error pki_cert_reissue(const char *name, const char *const *sans, int s
  * last third of a certificate's life (unix seconds). pki_renew_due() makes
  * a new certificate, for the same key, names, owner and length, for every
  * cert that is due at `now`, and calls done() for each one it renewed or
- * could not. It returns how many it renewed. The CA's own certificates are
- * not leaves and are not renewed here.
+ * could not. It returns how many it renewed. The intermediate CA is renewed
+ * first, by the root, the same way (#844). The root is
+ * not renewed: what trusts it is outside this host.
  */
 int pki_renewal_due(long long not_before, long long not_after, long long now);
 int pki_renew_due(long long now, void (*done)(const char *name, enum pki_error perr));
 
-/* The serial of the certificate that cert has now, or NULL. */
-const char *pki_cert_serial(const char *name);
+/*
+ * Which certificates a server of that cert presents now: its own serial,
+ * and after a '.' the intermediate's when there is one (#844). 0, or -1
+ * when there is no such cert. pki_chain_differs() is 1 when `held`, an
+ * earlier answer, names others than there are now; one without a '.' was
+ * recorded before the intermediate counted, and is compared without it.
+ */
+#define PKI_CHAIN_SERIAL_MAX (2 * PKI_SERIAL_MAX)
+int pki_chain_serial(const char *name, char *out, size_t out_size);
+int pki_chain_differs(const char *name, const char *held);
 
 enum pki_error pki_cert_delete(const char *name);
 
