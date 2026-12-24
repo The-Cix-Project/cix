@@ -2109,6 +2109,11 @@ static const char *g_bind_addr;
  * of the process's life, so this can't be a stack buffer. */
 static char g_bind_addr_buf[INET_ADDRSTRLEN];
 
+const char *control_plane_address(void)
+{
+	return g_bind_addr;
+}
+
 /*
  * Real freshness tracking for the async cix bootroot assembly
  * (spawn_cix_bootroot_assembly()/handle_bootroot_assemble_event(),
@@ -43856,10 +43861,12 @@ static void cert_renewal_look(long long now)
 	static char host_serial[PKI_SERIAL_MAX];
 	char order[CONTAINERDEF_MAX][REGISTRY_NAME_MAX];
 	const char *serial;
-	int count, i;
+	int count, i, renewed;
 
 	g_cert_renewal_failing[0] = '\0';
-	if (pki_renew_due(now, cert_renewal_done) > 0) {
+	renewed = host_pki_cert_sync();
+	renewed += pki_renew_due(now, cert_renewal_done);
+	if (renewed > 0) {
 		events_announce(EV_listPkiCerts);
 		events_announce(EV_getPkiCert);
 	}

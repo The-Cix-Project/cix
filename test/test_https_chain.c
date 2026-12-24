@@ -17,6 +17,7 @@
  * kind of correctness no JSON-shaped assertion could actually prove.
  */
 #include "httpclient.h"
+#include "tlsclient.h"
 #include "json.h"
 #include "test_image_fixture.h"
 #include "test_drift.h"
@@ -308,6 +309,82 @@ int main(void)
 
 		if (run_openssl_argv(argv) != 0) {
 			fprintf(stderr, "FAIL: openssl verify rejected the live chain against the trusted root\n");
+			ok = 0;
+		}
+	}
+
+	/* 4. ADR-0432: cixctl's own transport, which checks both who signed
+	 * the certificate and whom it names, and has no way to skip either. */
+	if (ok) {
+		static char home[PATH_MAX + 5];
+		char *add[] = { "add", root_pem_path };
+		char *drop[] = { "rm", "00" };
+		const struct cix_transport *tls = cix_tls_transport();
+		struct cix_client secure;
+		struct cix_conn conn;
+		char err[256];
+		void *t;
+
+		snprintf(home, sizeof(home), "HOME=%s", g_scratch_dir);
+		putenv(home);
+		cix_client_init(&secure, "127.0.0.1", HTTPS_PORT);
+		secure.transport = tls;
+
+		memset(&r, 0, sizeof(r));
+		if (cix_client_request(&secure, "GET", "/v1/health", NULL, &r) == 0 ||
+		    strstr(cix_client_error(), "cixctl trust add") == NULL) {
+			fprintf(stderr, "FAIL: a CA nobody trusts was accepted, or refused without saying "
+			                "what to do: %s\n",
+			        cix_client_error());
+			ok = 0;
+		}
+		if (cix_trust_command(2, add) != 0) {
+			fprintf(stderr, "FAIL: trust add of the root CA\n");
+			ok = 0;
+		}
+		/* By address: the certificate carries the one the API is on. */
+		memset(&r, 0, sizeof(r));
+		if (cix_client_request(&secure, "GET", "/v1/health", NULL, &r) != 0 || r.status != 200) {
+			fprintf(stderr, "FAIL: over TLS with the CA trusted: status=%d %s\n", r.status,
+			        cix_client_error());
+			ok = 0;
+		}
+		cix_response_free(&r);
+		/* A large answer arrives whole, as it does without TLS. */
+		memset(&r, 0, sizeof(r));
+		if (cix_client_request(&secure, "GET", "/v1/config", NULL, &r) != 0 ||
+		    r.body_len < 2000 || (long)r.body_len != r.content_length) {
+			fprintf(stderr, "FAIL: a large answer over TLS: %zu of %ld bytes, %s\n", r.body_len,
+			        r.content_length, cix_client_error());
+			ok = 0;
+		}
+		cix_response_free(&r);
+		/* The right CA, and another machine's name. */
+		cix_client_init(&secure, "127.0.0.1", HTTPS_PORT);
+		if (cix_conn_open(&secure, &conn) != 0) {
+			fprintf(stderr, "FAIL: connect to the HTTPS port\n");
+			ok = 0;
+		} else {
+			t = tls->open(conn.fd, "other.internal", err, sizeof(err));
+			if (t != NULL || strstr(err, "is not for \"other.internal\"") == NULL) {
+				fprintf(stderr, "FAIL: a certificate for another name was accepted, or: %s\n",
+				        t != NULL ? "accepted" : err);
+				ok = 0;
+			}
+			if (t != NULL)
+				tls->close(t);
+			cix_conn_close(&conn);
+		}
+		/* A port without TLS is refused, and in bounded time. */
+		cix_client_init(&secure, "127.0.0.1", TEST_PORT);
+		secure.transport = tls;
+		memset(&r, 0, sizeof(r));
+		if (cix_client_request(&secure, "GET", "/v1/health", NULL, &r) == 0) {
+			fprintf(stderr, "FAIL: TLS to the plain port succeeded\n");
+			ok = 0;
+		}
+		if (cix_trust_command(2, drop) != 1) {
+			fprintf(stderr, "FAIL: trust rm of a CA that is not there\n");
 			ok = 0;
 		}
 	}

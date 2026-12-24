@@ -490,6 +490,13 @@ static const struct cli_node n_dhcp_subs[] = {
 	{ NULL, NULL, NULL },
 };
 
+static const struct cli_node n_trust_subs[] = {
+	{ "add", NULL, NULL },
+	{ "ls", NULL, NULL },
+	{ "rm", NULL, NULL },
+	{ NULL, NULL, NULL },
+};
+
 static const struct cli_node n_pager_subs[] = {
 	{ "off", NULL, NULL },
 	{ "on", NULL, NULL },
@@ -1606,6 +1613,7 @@ static const struct cli_node CLI_TREE[] = {
 	{ "health", NULL, NULL },
 	{ "help", NULL, NULL },
 	{ "pager", NULL, n_pager_subs },
+	{ "trust", NULL, n_trust_subs },
 	{ "login", n_login_flags, NULL },
 	{ "logout", NULL, NULL },
 	{ "boot", NULL, n_boot_subs },

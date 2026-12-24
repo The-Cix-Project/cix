@@ -24,6 +24,13 @@
  */
 void reissue_host_pki_cert(void);
 
+/* Reissues it only when it does not carry the host's present name and
+ * address, and returns 1 when it did. */
+int host_pki_cert_sync(void);
+
+/* main.c: the address the API is served on, "0.0.0.0" for every one. */
+const char *control_plane_address(void);
+
 void handle_pki_ca_create(int fd, const char *body, size_t body_len);
 void handle_pki_ca_get(int fd);
 void handle_pki_cert_create(int fd, const char *body, size_t body_len);

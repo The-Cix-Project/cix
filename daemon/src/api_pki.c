@@ -13,6 +13,7 @@
 #include "containerdef.h"
 #include "namecheck.h"
 
+#include <arpa/inet.h>
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
@@ -52,6 +53,31 @@ static void respond_pki_error(int fd, enum pki_error err)
 }
 
 /*
+ * The names the host's certificate must carry: its FQDN and, so that a
+ * client reaching the box by address can check it too (ADR-0432), the
+ * address its API is served on, when that is one address. Returns how
+ * many, 0 when the FQDN is not a name.
+ */
+static int host_pki_names(char *fqdn, size_t fqdn_size, const char **sans)
+{
+	struct in_addr addr;
+	const char *address = control_plane_address();
+	int n = 0;
+
+	siteconfig_host_fqdn(fqdn, fqdn_size);
+	if (!dns_name_is_valid(fqdn)) {
+		fprintf(stderr, "host: composed FQDN '%s' is not a valid DNS name, skipping "
+		                 "PKI (re)issue\n",
+		        fqdn);
+		return 0;
+	}
+	sans[n++] = fqdn;
+	if (address != NULL && inet_pton(AF_INET, address, &addr) == 1 && addr.s_addr != INADDR_ANY)
+		sans[n++] = address;
+	return n;
+}
+
+/*
  * Reissues this install's own well-known "host" leaf so its SAN
  * always matches the current site config (ADR-0050) -- a fixed
  * record name ("host"), never the FQDN itself, so a rename (any of
@@ -71,35 +97,48 @@ static void respond_pki_error(int fd, enum pki_error err)
 void reissue_host_pki_cert(void)
 {
 	char fqdn[SITECONFIG_NAME_MAX * 3];
-	const char *sans[1];
+	const char *sans[2];
 	struct json_writer scratch;
 	enum pki_error perr;
+	int count;
 
 	if (!pki_ca_bootstrapped())
 		return;
-
-	siteconfig_host_fqdn(fqdn, sizeof(fqdn));
-	if (!dns_name_is_valid(fqdn)) {
-		fprintf(stderr, "host: composed FQDN '%s' is not a valid DNS name, skipping "
-		                 "PKI (re)issue\n",
-		        fqdn);
+	count = host_pki_names(fqdn, sizeof(fqdn), sans);
+	if (count == 0)
 		return;
-	}
 
 	pki_cert_delete("host"); /* PKI_ERR_NOT_FOUND (first time) is fine, ignored */
 
-	sans[0] = fqdn;
 	jw_init(&scratch);
 	/* "__host" (not "host"): a reserved owner sentinel distinct from
 	 * any real container name, so this cert's own ownership can never
 	 * collide with (and be wrongly wiped by) a real container someone
 	 * happens to name "host" -- same reserved-pseudo-name convention
 	 * PKG_BUILD_CONTAINER_NAME ("__pkgbuild") already established. */
-	perr = pki_cert_create("host", sans, 1, 365, "__host", &scratch);
+	perr = pki_cert_create("host", sans, count, 365, "__host", &scratch);
 	jw_free(&scratch);
 	if (perr != PKI_OK)
 		fprintf(stderr, "host: could not (re)issue PKI cert for %s (err=%d)\n", fqdn,
 		        (int)perr);
+}
+
+int host_pki_cert_sync(void)
+{
+	char fqdn[SITECONFIG_NAME_MAX * 3];
+	const char *sans[2];
+	int count;
+
+	if (!pki_ca_bootstrapped())
+		return 0;
+	count = host_pki_names(fqdn, sizeof(fqdn), sans);
+	if (count == 0 || pki_cert_sans_equal("host", sans, count))
+		return 0;
+	logstore_write("pki", "info",
+	               "the host's certificate does not carry its present name and address: reissued "
+	               "(ADR-0432)");
+	reissue_host_pki_cert();
+	return 1;
 }
 
 void handle_pki_ca_create(int fd, const char *body, size_t body_len)

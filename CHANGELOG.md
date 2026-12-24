@@ -6,6 +6,14 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### cixctl speaks TLS to another machine (#830)
+
+- **BREAKING: `cixctl --host=` now connects over TLS on port 443** and checks the certificate, both who signed it and whom it names ([ADR-0432](docs/adr/0432-cixctl-speaks-tls-to-another-machine.md)). Drop `--port=80` from scripts. `--plain` still gives plain HTTP, and says what that means. Loopback is unchanged.
+- **Before this, the password, the session and everything typed into a console crossed the network readable.**
+- **`cixctl trust add FILE`** gives it the box's CA once per machine. A container on the box, or a machine whose own store has the CA, needs nothing.
+- `--host=` takes a name as well as an address (#726), and the host's certificate carries its address beside its name.
+- An answer that was cut short is an error, not a short answer.
+
 ### Certificates renew themselves (#841)
 
 - **Nothing renewed a certificate, and each one lasts a year.** Every hour the daemon now renews each certificate in the last third of its life, with the same key and names ([ADR-0431](docs/adr/0431-certificates-renew-themselves.md)).

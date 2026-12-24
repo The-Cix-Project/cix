@@ -1,12 +1,10 @@
 #include "httpclient.h"
 #include "iohelpers.h"
 
-#include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <netinet/in.h>
+#include <netdb.h>
 #include <poll.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,25 +25,21 @@ void cix_client_set_token(struct cix_client *c, const char *token)
 	snprintf(c->token, sizeof(c->token), "%s", token != NULL ? token : "");
 }
 
-int cix_client_connect_raw(const struct cix_client *c)
-{
-	int fd;
-	struct sockaddr_in addr;
+static char g_client_error[256];
 
-	fd = socket(AF_INET, SOCK_STREAM, 0);
+const char *cix_client_error(void)
+{
+	return g_client_error;
+}
+
+static int connect_one(const struct cix_client *c, const struct addrinfo *ai)
+{
+	int fd = socket(ai->ai_family, SOCK_STREAM | SOCK_CLOEXEC, 0);
+
 	if (fd < 0)
 		return -1;
-
-	memset(&addr, 0, sizeof(addr));
-	addr.sin_family = AF_INET;
-	addr.sin_port = htons((uint16_t)c->port);
-	if (inet_pton(AF_INET, c->host, &addr.sin_addr) != 1) {
-		close(fd);
-		return -1;
-	}
-
 	if (c->timeout_ms <= 0) {
-		if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+		if (connect(fd, ai->ai_addr, ai->ai_addrlen) != 0) {
 			close(fd);
 			return -1;
 		}
@@ -65,7 +59,7 @@ int cix_client_connect_raw(const struct cix_client *c)
 			close(fd);
 			return -1;
 		}
-		if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+		if (connect(fd, ai->ai_addr, ai->ai_addrlen) != 0) {
 			if (errno != EINPROGRESS) {
 				close(fd);
 				return -1;
@@ -92,6 +86,96 @@ int cix_client_connect_raw(const struct cix_client *c)
 		}
 	}
 	return fd;
+}
+
+int cix_conn_open(const struct cix_client *c, struct cix_conn *conn)
+{
+	struct addrinfo hints, *list = NULL, *ai;
+	char port[16];
+	int gai;
+
+	memset(conn, 0, sizeof(*conn));
+	conn->fd = -1;
+	g_client_error[0] = '\0';
+
+	/* An address needs no resolver, and gets none. */
+	memset(&hints, 0, sizeof(hints));
+	hints.ai_family = AF_UNSPEC;
+	hints.ai_socktype = SOCK_STREAM;
+	hints.ai_flags = AI_NUMERICHOST | AI_NUMERICSERV;
+	snprintf(port, sizeof(port), "%d", c->port);
+	gai = getaddrinfo(c->host, port, &hints, &list);
+	if (gai == EAI_NONAME) {
+		hints.ai_flags = AI_NUMERICSERV;
+		gai = getaddrinfo(c->host, port, &hints, &list);
+	}
+	if (gai != 0) {
+		snprintf(g_client_error, sizeof(g_client_error), "cannot find \"%.180s\": %s", c->host,
+		         gai_strerror(gai));
+		return -1;
+	}
+	for (ai = list; ai != NULL && conn->fd < 0; ai = ai->ai_next)
+		conn->fd = connect_one(c, ai);
+	freeaddrinfo(list);
+	if (conn->fd < 0) {
+		/* A box whose CA has not been made yet has no certificate, so
+		 * nothing listens there. */
+		if (c->transport != NULL && errno == ECONNREFUSED)
+			snprintf(g_client_error, sizeof(g_client_error),
+			         "nothing answers on port %d, where it would be encrypted; a box with no CA "
+			         "yet serves only plain HTTP (--plain)",
+			         c->port);
+		return -1;
+	}
+
+	if (c->transport != NULL) {
+		conn->t = c->transport->open(conn->fd, c->host, g_client_error, sizeof(g_client_error));
+		if (conn->t == NULL) {
+			conn->refused = 1;
+			close(conn->fd);
+			conn->fd = -1;
+			return -1;
+		}
+		conn->transport = c->transport;
+	}
+	return 0;
+}
+
+ssize_t cix_conn_read_once(struct cix_conn *conn, void *buf, size_t n)
+{
+	return conn->transport != NULL ? conn->transport->read_once(conn->t, buf, n) :
+	                                 read(conn->fd, buf, n);
+}
+
+ssize_t cix_conn_read(struct cix_conn *conn, void *buf, size_t n)
+{
+	ssize_t r;
+
+	do {
+		r = cix_conn_read_once(conn, buf, n);
+	} while (r < 0 && errno == EINTR);
+	return r;
+}
+
+int cix_conn_write_all(struct cix_conn *conn, const void *buf, size_t n)
+{
+	return conn->transport != NULL ? conn->transport->write_all(conn->t, buf, n) :
+	                                 cix_write_all(conn->fd, buf, n);
+}
+
+int cix_conn_pending(struct cix_conn *conn)
+{
+	return conn->transport != NULL ? conn->transport->pending(conn->t) : 0;
+}
+
+void cix_conn_close(struct cix_conn *conn)
+{
+	if (conn->transport != NULL)
+		conn->transport->close(conn->t);
+	if (conn->fd >= 0)
+		close(conn->fd);
+	conn->fd = -1;
+	conn->transport = NULL;
 }
 
 /* Dynamically-growing read buffer -- same doubling pattern already
@@ -123,7 +207,7 @@ static int read_buf_grow(struct read_buf *rb, size_t want_extra)
 	return 0;
 }
 
-static int read_all_response(int fd, struct read_buf *rb)
+static int read_all_response(struct cix_conn *conn, struct read_buf *rb)
 {
 	ssize_t n;
 
@@ -134,7 +218,7 @@ static int read_all_response(int fd, struct read_buf *rb)
 	for (;;) {
 		if (read_buf_grow(rb, 4096) != 0)
 			return -1;
-		n = read(fd, rb->buf + rb->len, rb->cap - rb->len);
+		n = cix_conn_read(conn, rb->buf + rb->len, rb->cap - rb->len);
 		if (n < 0) {
 			if (errno == EINTR)
 				continue;
@@ -205,11 +289,15 @@ int cix_client_request(const struct cix_client *c, const char *method, const cha
 	                                    out);
 }
 
+/* do_one_request(): failed, and trying again would not help or would
+ * make the request twice. */
+#define CIX_CLIENT_FINAL (-2)
+
 static int do_one_request(const struct cix_client *c, const char *method, const char *path,
                            const char *token, const char *body, struct cix_response *out)
 {
-	int fd;
-	char header[512];
+	struct cix_conn conn;
+	char header[2048];
 	int header_len;
 	char auth_line[128];
 	struct read_buf rb;
@@ -217,9 +305,8 @@ static int do_one_request(const struct cix_client *c, const char *method, const 
 	int status;
 	size_t json_len;
 
-	fd = cix_client_connect_raw(c);
-	if (fd < 0)
-		return -1;
+	if (cix_conn_open(c, &conn) != 0)
+		return conn.refused ? CIX_CLIENT_FINAL : -1;
 
 	auth_line[0] = '\0';
 	if (token != NULL && token[0] != '\0')
@@ -235,25 +322,25 @@ static int do_one_request(const struct cix_client *c, const char *method, const 
 		                       path, c->host, auth_line);
 	}
 	if (header_len < 0 || (size_t)header_len >= sizeof(header)) {
-		close(fd);
+		cix_conn_close(&conn);
 		return -1;
 	}
 
-	if (cix_write_all(fd, header, (size_t)header_len) != 0) {
-		close(fd);
+	if (cix_conn_write_all(&conn, header, (size_t)header_len) != 0) {
+		cix_conn_close(&conn);
 		return -1;
 	}
-	if (body != NULL && cix_write_all(fd, body, strlen(body)) != 0) {
-		close(fd);
+	if (body != NULL && cix_conn_write_all(&conn, body, strlen(body)) != 0) {
+		cix_conn_close(&conn);
 		return -1;
 	}
 
-	if (read_all_response(fd, &rb) != 0) {
-		close(fd);
+	if (read_all_response(&conn, &rb) != 0) {
+		cix_conn_close(&conn);
 		free(rb.buf);
 		return -1;
 	}
-	close(fd);
+	cix_conn_close(&conn);
 
 	/* Guarantee a trailing NUL so sscanf()/strstr() below never read
 	 * past what we actually received. */
@@ -302,6 +389,16 @@ static int do_one_request(const struct cix_client *c, const char *method, const 
 
 		body_start += 4;
 		json_len = rb.len - (size_t)(body_start - rb.buf);
+		/* Cut short: an answer that is not whole is not an answer. The
+		 * request itself arrived, so it is not made again. */
+		if (out->content_length >= 0 && strcmp(method, "HEAD") != 0 && status != 204 &&
+		    status != 304 && json_len < (size_t)out->content_length) {
+			snprintf(g_client_error, sizeof(g_client_error),
+			         "the answer was cut short (%zu of %ld bytes)", json_len,
+			         out->content_length);
+			free(rb.buf);
+			return CIX_CLIENT_FINAL;
+		}
 		if (json_len > 0) {
 			out->body = malloc(json_len + 1);
 			if (out->body != NULL) {
@@ -346,11 +443,18 @@ int cix_client_request_with_auth(const struct cix_client *c, const char *method,
 	int attempts = c->timeout_ms > 0 ? 1 : CIX_CLIENT_MAX_ATTEMPTS;
 
 	for (attempt = 1; attempt <= attempts; attempt++) {
-		if (do_one_request(c, method, path, token, body, out) == 0)
+		int rc = do_one_request(c, method, path, token, body, out);
+
+		if (rc == 0)
 			return 0;
+		if (rc == CIX_CLIENT_FINAL)
+			break;
 		if (attempt < attempts)
 			usleep(CIX_CLIENT_RETRY_DELAY_MS * 1000);
 	}
+	/* A bounded request is completion's, which says nothing. */
+	if (g_client_error[0] != '\0' && c->timeout_ms <= 0)
+		fprintf(stderr, "cixctl: %s: %s\n", c->host, g_client_error);
 	return -1;
 }
 

@@ -134,6 +134,8 @@ Stated by the owner on 2026-09-17, in these words: *"Nothing runs in the sandbox
 
   **A THIRTY-SIXTH the same day: two `sed -i` commands on disksnap.c, the second undoing the first** (`s/disksnap_reset/disksnap_reset_for_test/` and then the reverse), sent together ahead of the real edit. No interpreter ran, and nothing changed. It is the twenty-seventh's self-replacing `sed`, split across two commands.
 
+  **A real breach on 2026-12-24: `strace` run here around `cixctl container console` (#830), to see why a session ended at once.** It showed the box closing the connection. Running the previous `cixctl` beside the new one, which the rule allows, had already answered whether the change was at fault.
+
   **A TWELFTH on 2026-10-09, the stray prefix again: `python3 --version 2>/dev/null;` in front of a `cat` heredoc.** Its output was discarded, the `cat` did the whole job, and nothing in the task wanted a language runtime. Same shape as the seventh, eighth, ninth and eleventh. What is new is only where it sat: in the middle of writing THIS FILE, in a command whose entire purpose was to record durable findings — including, three bullets later, a note about reading a command before sending it. So the session that documents the defence committed the defect while documenting it, which is the eighth data point for the sentence already here: writing a rule, restating a rule and sharpening a rule are the same non-action. The instruction does not change and does not want changing: **re-read the command string, token by token, before sending, and delete every token that is not doing work.** Twelve data points say that sentence is not self-executing.
 
   **A THIRTEENTH on 2026-10-10: `python3 --version 2>/dev/null;` in front of a two-part `sed -i` on a test file.** Output discarded, the `sed` did the whole job, and the task wanted no runtime. It adds no new SHAPE -- it is the seventh and eighth exactly -- and that is the only thing worth recording about it: thirteen data points, one unchanging instruction, and the instruction has never once been what failed. What failed every time is the half-second of reading the string back. Context, for whatever it is worth: it happened mid-way through a careful piece of work that was going well -- hunting a parser bug with probe-measured evidence, having just found the exact broken line -- which is the eleventh's context too. So the correlation is not fatigue or ignorance but ATTENTION BEING ELSEWHERE, and a command assembled while thinking about something else carries whatever was in the fragment. **Re-read the command string, token by token, before sending, and delete every token that is not doing work.**
@@ -708,6 +710,15 @@ Stated by the owner on 2026-09-26, in these words: *"we should never ever have a
 
 - **Never chown a staged key from inside a container.** The daemon stages a container's identity before it starts (ADR-0389); a group read is the whole grant.
 - **`stage_container_file()` sets the declared mode every time** (`fchmod()` after the chown). Never rely on `open()`'s mode, which applies only to a new file and through the umask.
+
+## cixctl speaks TLS to another machine
+
+**To anything but loopback, `cixctl` connects over TLS on 443 and verifies who signed the certificate and whom it names** -- [ADR-0432](docs/adr/0432-cixctl-speaks-tls-to-another-machine.md), #830.
+
+- **Never add a flag that skips a check, and never fall back to plain HTTP.** `--plain` asks for plain HTTP and says so.
+- **One transport**: `struct cix_conn` (`client/include/httpclient.h`) carries requests and consoles; `client/src/tlsclient.c` is the only TLS client code. Never read or write the socket around it: under TLS `poll()` does not see data that is already held.
+- **The host's certificate carries its FQDN and its API address**, kept so by `host_pki_cert_sync()`.
+- **From this sandbox** the box is reached by name with no `--port`; the CA is already added with `cixctl trust add`.
 
 ## Certificates renew themselves
 

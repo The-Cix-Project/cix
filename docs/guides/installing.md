@@ -183,6 +183,8 @@ cixctl --host=<install-ip> daemon-config set --https-enabled=true
 cixctl --host=<install-ip> management-address set --address=192.0.2.20
 ```
 
+`--plain` is for a box that has no CA yet. Once it has one and this machine trusts it, leave it out ([security.md](security.md#trusting-the-ca-on-your-own-device)).
+
 The same calls with `curl`:
 
 ```sh

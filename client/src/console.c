@@ -84,7 +84,7 @@ static int make_ws_key(char *out, size_t out_size)
  * daemon-side ws_write_frame() (daemon/src/websocket.c) deliberately
  * never masks, since a server never does; this is the client's own,
  * genuinely different role, not a duplicate of that function. */
-static int send_masked_frame(int fd, int opcode, const void *payload, size_t len)
+static int send_masked_frame(struct cix_conn *conn, int opcode, const void *payload, size_t len)
 {
 	unsigned char header[8];
 	unsigned char mask[4];
@@ -123,11 +123,11 @@ static int send_masked_frame(int fd, int opcode, const void *payload, size_t len
 	for (i = 0; i < len; i++)
 		masked[i] = ((const unsigned char *)payload)[i] ^ mask[i % 4];
 
-	rc = cix_write_all(fd, header, hlen);
+	rc = cix_conn_write_all(conn, header, hlen);
 	if (rc == 0)
-		rc = cix_write_all(fd, mask, sizeof(mask));
+		rc = cix_conn_write_all(conn, mask, sizeof(mask));
 	if (rc == 0 && len > 0)
-		rc = cix_write_all(fd, masked, len);
+		rc = cix_conn_write_all(conn, masked, len);
 	free(masked);
 	return rc;
 }
@@ -281,10 +281,9 @@ static int url_encode_component(const char *in, char *out, size_t out_size)
  * So the leftover is handed back, seeded straight into the caller's
  * frame buffer, and parsed before anything else is read.
  */
-static int do_ws_handshake(const struct cix_client *c, const char *label, const char *path,
-                            struct client_ws_buf *out_leftover)
+static int do_ws_handshake(const struct cix_client *c, struct cix_conn *conn, const char *label,
+                           const char *path, struct client_ws_buf *out_leftover)
 {
-	int fd;
 	char key[64];
 	char req[1024];
 	int rlen;
@@ -298,9 +297,9 @@ static int do_ws_handshake(const struct cix_client *c, const char *label, const 
 		return -1;
 	}
 
-	fd = cix_client_connect_raw(c);
-	if (fd < 0) {
-		fprintf(stderr, "%s: could not connect to %s:%d\n", label, c->host, c->port);
+	if (cix_conn_open(c, conn) != 0) {
+		fprintf(stderr, "%s: could not connect to %s:%d%s%s\n", label, c->host, c->port,
+		        cix_client_error()[0] != '\0' ? ": " : "", cix_client_error());
 		return -1;
 	}
 
@@ -322,19 +321,19 @@ static int do_ws_handshake(const struct cix_client *c, const char *label, const 
 	                 "\r\n",
 	                 path, c->host, c->port, key, c->token[0] != '\0' ? "Authorization: Bearer " : "",
 	                 c->token, c->token[0] != '\0' ? "\r\n" : "");
-	if (rlen < 0 || (size_t)rlen >= sizeof(req) || cix_write_all(fd, req, (size_t)rlen) != 0) {
+	if (rlen < 0 || (size_t)rlen >= sizeof(req) || cix_conn_write_all(conn, req, (size_t)rlen) != 0) {
 		fprintf(stderr, "%s: failed to send the upgrade request\n", label);
-		close(fd);
+		cix_conn_close(conn);
 		return -1;
 	}
 
 	if (out_leftover != NULL)
 		out_leftover->len = 0;
 	while (got < sizeof(resp) - 1) {
-		n = read(fd, resp + got, sizeof(resp) - 1 - got);
+		n = cix_conn_read(conn, resp + got, sizeof(resp) - 1 - got);
 		if (n <= 0) {
 			fprintf(stderr, "%s: connection closed before a handshake response arrived\n", label);
-			close(fd);
+			cix_conn_close(conn);
 			return -1;
 		}
 		got += (size_t)n;
@@ -374,7 +373,7 @@ static int do_ws_handshake(const struct cix_client *c, const char *label, const 
 		fprintf(stderr, "%s: %s%s%s\n", label, resp, detail != NULL ? ": " : "",
 		        detail != NULL ? detail : "");
 		json_free(errjson);
-		close(fd);
+		cix_conn_close(conn);
 		return -1;
 	}
 	/*
@@ -400,7 +399,7 @@ static int do_ws_handshake(const struct cix_client *c, const char *label, const 
 					fprintf(stderr, "%s: handshake response carried more trailing data than "
 					                 "the frame buffer holds\n",
 					        label);
-					close(fd);
+					cix_conn_close(conn);
 					return -1;
 				}
 				memcpy(out_leftover->buf, resp + off, extra);
@@ -408,7 +407,7 @@ static int do_ws_handshake(const struct cix_client *c, const char *label, const 
 			}
 		}
 	}
-	return fd;
+	return 0;
 }
 
 /*
@@ -468,7 +467,7 @@ static void on_sigwinch(int sig)
  * does not arrive leaves the remote terminal at its previous size,
  * which is a cosmetic loss, and the write error will surface on the
  * next real I/O if the connection is genuinely gone. */
-static void send_resize(int ws_fd)
+static void send_resize(struct cix_conn *conn)
 {
 	unsigned short cols, rows;
 	char msg[64];
@@ -480,7 +479,7 @@ static void send_resize(int ws_fd)
 	               (unsigned)cols, (unsigned)rows);
 	if (len < 0 || (size_t)len >= sizeof(msg))
 		return;
-	send_masked_frame(ws_fd, 0x1, msg, (size_t)len);
+	send_masked_frame(conn, 0x1, msg, (size_t)len);
 }
 
 static int set_raw_mode(int fd, struct termios *saved)
@@ -537,7 +536,7 @@ static int drain_frames(struct client_ws_buf *inbuf, int line_per_frame)
 	}
 }
 
-static void relay(int ws_fd, struct client_ws_buf *inbuf_seed)
+static void relay(struct cix_conn *conn, struct client_ws_buf *inbuf_seed)
 {
 	struct client_ws_buf inbuf;
 	struct pollfd fds[2];
@@ -556,7 +555,7 @@ static void relay(int ws_fd, struct client_ws_buf *inbuf_seed)
 
 	fds[0].fd = STDIN_FILENO;
 	fds[0].events = POLLIN;
-	fds[1].fd = ws_fd;
+	fds[1].fd = conn->fd;
 	fds[1].events = POLLIN;
 
 	for (;;) {
@@ -566,7 +565,8 @@ static void relay(int ws_fd, struct client_ws_buf *inbuf_seed)
 		 * actual WebSocket socket) again, hanging forever. Confirmed
 		 * the hard way: this exact bug hung a real session after
 		 * piped stdin closed, caught via strace before shipping. */
-		int pr = poll(fds, 2, -1);
+		int held = cix_conn_pending(conn); /* read already, so poll() cannot say so */
+		int pr = poll(fds, 2, held ? 0 : -1);
 
 		if (g_winch_pending) {
 			/* Cleared before sending, not after: if another resize
@@ -574,7 +574,7 @@ static void relay(int ws_fd, struct client_ws_buf *inbuf_seed)
 			 * must survive to trigger a further send rather than
 			 * being wiped by this iteration. */
 			g_winch_pending = 0;
-			send_resize(ws_fd);
+			send_resize(conn);
 		}
 
 		if (pr < 0) {
@@ -590,23 +590,29 @@ static void relay(int ws_fd, struct client_ws_buf *inbuf_seed)
 				/* Local stdin closed -- stop watching it, but keep
 				 * relaying output until the remote side closes too. */
 				fds[0].fd = -1;
-			} else if (send_masked_frame(ws_fd, 0x2, iobuf, (size_t)n) != 0) {
+			} else if (send_masked_frame(conn, 0x2, iobuf, (size_t)n) != 0) {
 				break;
 			}
 		}
 
-		if (fds[1].revents & (POLLIN | POLLHUP | POLLERR)) {
-			ssize_t n = read(ws_fd, iobuf, sizeof(iobuf));
+		if (held || (fds[1].revents & (POLLIN | POLLHUP | POLLERR))) {
+			/* Until nothing is held back: poll() sees the socket, and
+			 * under TLS more may have been read from it already. */
+			do {
+				ssize_t n = cix_conn_read_once(conn, iobuf, sizeof(iobuf));
 
-			if (n <= 0)
-				break;
-			if (inbuf.len + (size_t)n > sizeof(inbuf.buf))
-				break;
-			memcpy(inbuf.buf + inbuf.len, iobuf, (size_t)n);
-			inbuf.len += (size_t)n;
+				if (n < 0 && errno == EINTR)
+					break; /* nothing yet */
+				if (n <= 0)
+					return;
+				if (inbuf.len + (size_t)n > sizeof(inbuf.buf))
+					return;
+				memcpy(inbuf.buf + inbuf.len, iobuf, (size_t)n);
+				inbuf.len += (size_t)n;
 
-			if (drain_frames(&inbuf, 0) != 0)
-				return;
+				if (drain_frames(&inbuf, 0) != 0)
+					return;
+			} while (cix_conn_pending(conn));
 		}
 	}
 }
@@ -614,7 +620,8 @@ static void relay(int ws_fd, struct client_ws_buf *inbuf_seed)
 int cix_console_run(const struct cix_client *c, const char *container_name,
                     const char *console_name)
 {
-	int fd;
+	struct cix_conn conn;
+	int hs;
 	struct termios saved;
 	int have_saved;
 	struct sigaction sa, saved_winch;
@@ -661,9 +668,9 @@ int cix_console_run(const struct cix_client *c, const char *container_name,
 
 		(void)sep;
 
-		fd = do_ws_handshake(c, "console", path, &seed);
+		hs = do_ws_handshake(c, &conn, "console", path, &seed);
 	}
-	if (fd < 0)
+	if (hs != 0)
 		return -1;
 
 	have_saved = set_raw_mode(STDIN_FILENO, &saved) == 0;
@@ -676,7 +683,7 @@ int cix_console_run(const struct cix_client *c, const char *container_name,
 	sa.sa_flags = 0;
 	have_saved_winch = sigaction(SIGWINCH, &sa, &saved_winch) == 0;
 
-	relay(fd, &seed);
+	relay(&conn, &seed);
 
 	if (have_saved_winch)
 		sigaction(SIGWINCH, &saved_winch, NULL);
@@ -684,7 +691,7 @@ int cix_console_run(const struct cix_client *c, const char *container_name,
 		tcsetattr(STDIN_FILENO, TCSANOW, &saved);
 	printf("\r\nconsole session ended\n");
 
-	close(fd);
+	cix_conn_close(&conn);
 	return 0;
 }
 
@@ -698,7 +705,8 @@ int cix_console_run(const struct cix_client *c, const char *container_name,
  */
 int cix_pkg_build_log_run(const struct cix_client *c, const char *name, const char *image)
 {
-	int fd;
+	struct cix_conn conn;
+	int hs;
 	struct client_ws_buf inbuf;
 	unsigned char iobuf[4096];
 	char path[512];
@@ -719,8 +727,8 @@ int cix_pkg_build_log_run(const struct cix_client *c, const char *name, const ch
 		snprintf(path, sizeof(path), "%s", CIX_API_pkgBuildLog);
 	}
 
-	fd = do_ws_handshake(c, "pkg build-log", path, &inbuf);
-	if (fd < 0)
+	hs = do_ws_handshake(c, &conn, "pkg build-log", path, &inbuf);
+	if (hs != 0)
 		return -1;
 
 	/* #331: seeded by the handshake, and drained before the first read
@@ -729,7 +737,7 @@ int cix_pkg_build_log_run(const struct cix_client *c, const char *name, const ch
 	if (inbuf.len > 0 && drain_frames(&inbuf, 0) != 0)
 		goto done;
 	for (;;) {
-		ssize_t n = read(fd, iobuf, sizeof(iobuf));
+		ssize_t n = cix_conn_read(&conn, iobuf, sizeof(iobuf));
 
 		if (n <= 0)
 			break;
@@ -744,7 +752,7 @@ int cix_pkg_build_log_run(const struct cix_client *c, const char *name, const ch
 
 done:
 	printf("\n--- build log stream ended ---\n");
-	close(fd);
+	cix_conn_close(&conn);
 	return 0;
 }
 
@@ -755,12 +763,14 @@ done:
  */
 int cix_events_follow_run(const struct cix_client *c, const char *const *paths, int n_paths)
 {
-	int fd, i;
+	struct cix_conn conn;
+	int hs;
+	int i;
 	static struct client_ws_buf inbuf; /* 1 MiB: static rather than on the stack */
 	unsigned char iobuf[4096];
 
-	fd = do_ws_handshake(c, "events", CIX_API_getEvents, &inbuf);
-	if (fd < 0)
+	hs = do_ws_handshake(c, &conn, "events", CIX_API_getEvents, &inbuf);
+	if (hs != 0)
 		return -1;
 	/* ADR-0339 phase 2: each --subscribe=PATH as one subscription, named
 	 * s1, s2, ... in order, so its samples print as {"data":"s1",...}. */
@@ -777,18 +787,18 @@ int cix_events_follow_run(const struct cix_client *c, const char *const *paths, 
 		jw_key(&w, "path");
 		jw_str(&w, paths[i]);
 		jw_obj_close(&w);
-		sr = send_masked_frame(fd, 0x1, w.buf, w.len);
+		sr = send_masked_frame(&conn, 0x1, w.buf, w.len);
 		jw_free(&w);
 		if (sr != 0) {
 			fprintf(stderr, "cixctl: could not send the subscription to %s\n", paths[i]);
-			close(fd);
+			cix_conn_close(&conn);
 			return -1;
 		}
 	}
 	if (inbuf.len > 0 && drain_frames(&inbuf, 1) != 0)
 		goto done;
 	for (;;) {
-		ssize_t n = read(fd, iobuf, sizeof(iobuf));
+		ssize_t n = cix_conn_read(&conn, iobuf, sizeof(iobuf));
 
 		if (n <= 0)
 			break;
@@ -801,6 +811,6 @@ int cix_events_follow_run(const struct cix_client *c, const char *const *paths, 
 	}
 done:
 	fprintf(stderr, "--- event stream ended ---\n");
-	close(fd);
+	cix_conn_close(&conn);
 	return 0;
 }

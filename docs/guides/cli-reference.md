@@ -1,16 +1,19 @@
 # `cixctl` CLI reference
 
-`cixctl` is a pure REST client of [`docs/api/openapi.yaml`](../api/openapi.yaml): it holds no logic the API does not expose (the API-First Mandate, [ADR-0005](../adr/0005-api-first-mandate.md)). Most commands are one HTTP call. The exceptions are read-modify-write setters (`hostauth config set`, `kmod config set`), multi-step commands (`image materialize`, `pkg artifact-export`), and the client-only `pager`, which makes no call at all. This page lists the command surface. For what each call does, its fields and its errors, see [`docs/api/README.md`](../api/README.md) and `openapi.yaml`.
+`cixctl` is a pure REST client of [`docs/api/openapi.yaml`](../api/openapi.yaml): it holds no logic the API does not expose (the API-First Mandate, [ADR-0005](../adr/0005-api-first-mandate.md)). Most commands are one HTTP call. The exceptions are read-modify-write setters (`hostauth config set`, `kmod config set`), multi-step commands (`image materialize`, `pkg artifact-export`), and the client-only `pager` and `trust`, which make no call at all. This page lists the command surface. For what each call does, its fields and its errors, see [`docs/api/README.md`](../api/README.md) and `openapi.yaml`.
 
 The usage text printed by `cixctl <command>` with missing or wrong arguments is the authoritative syntax for any command below.
 
 ## Global flags and invocation
 
 ```
-cixctl [--host=ADDR] [--port=N] [--json] <command> [args...]
+cixctl [--host=HOST] [--port=N] [--plain] [--json] <command> [args...]
 ```
 
-- `--host=`/`--port=`: default `127.0.0.1:80`, or `$CIXCTL_HOST` and `$CIXCTL_PORT` when set (#667), so a workload container whose API is elsewhere can set them once, in its `/etc/profile` for example (ADR-0366). A flag overrides the variable, and a `CIXCTL_PORT` that is not a port from 1 to 65535 is refused rather than replaced by the default.
+- `--host=`: a name or an address; default `127.0.0.1`, or `$CIXCTL_HOST` when set (#667), so a workload container whose API is elsewhere can set it once, in its `/etc/profile` for example (ADR-0366). A flag overrides the variable.
+- **Another machine is reached over TLS** ([ADR-0432](../adr/0432-cixctl-speaks-tls-to-another-machine.md)), on port 443, and its certificate is checked: signed by a CA this machine trusts, and made out to the host you named. If the box's CA is not trusted here yet, give it once with `cixctl trust add FILE` ([how to get the file](security.md#trusting-the-ca-on-your-own-device)). `trust ls` and `trust rm FINGERPRINT` manage the list, kept in `~/.cixctl_ca.pem`. A container on the box needs none of this: the box's CA is already in it. Loopback stays plain HTTP, on port 80.
+- `--plain`: plain HTTP to another machine, on port 80. Everyone on the way can read the password, the session and the answers.
+- `--port=`: another port than those, or `$CIXCTL_PORT` when set. One that is not from 1 to 65535 is refused rather than replaced by the default.
 - `--json`: print the raw API response instead of the formatted text. It is a global flag and goes before the command (`cixctl --json show running-config`). `console`, `container files show` and `container files set` have no JSON form: a console is an interactive session, `get` returns raw file bytes, and `put` returns `204 No Content`.
 - Running `cixctl` with no command from a terminal (`isatty(stdin)`) starts an **interactive shell**: one line per command, over one connection. With stdin piped or redirected it prints the usage error instead, so scripts are unaffected. The prompt is the connected daemon's site identity (`GET /system/site`: `instance.site.domain`, or `instance.domain` when no site tier is set, e.g. `lab.example.org> `). The prompt ends in `>`, or `#` while logged in (`GET /whoami`, ADR-0164), refreshed after every `login`/`logout`. `exit` and `quit` work inside the shell only; `help` works in both.
 - **`cixctl help`** lists the command groups, short enough to fit a screen. **`cixctl help COMMAND [SUB...]`** prints every entry beginning with those words, so `help container` shows every container command and `help container run` just that one. **`cixctl help all`** prints the whole reference. `cixctl --help` is the group list too. All of them read the one help text (#438).

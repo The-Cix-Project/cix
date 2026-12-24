@@ -613,8 +613,8 @@ $(BUILD)/test_daemon: test/test_daemon.c test/test_image_fixture.c test/test_dri
 $(BUILD)/daemon_child: test/daemon_child.c | $(BUILD)
 	$(CC) $(CFLAGS) $< -o $@
 
-$(BUILD)/cixctl: cli/src/main.c cli/src/opexec.h cli/src/genfamilies.h cli/src/cmdtree.h cli/src/usage.h client/src/console.c client/src/shellwords.c $(CLIENT_SRCS) $(BUILD)/generated/cix_api.h $(BUILD)/generated/cli_ops.h $(BUILD)/version.h | $(BUILD)
-	$(CC) $(CLIENT_CFLAGS) -I$(BUILD) cli/src/main.c client/src/console.c client/src/shellwords.c $(CLIENT_SRCS) -o $@
+$(BUILD)/cixctl: cli/src/main.c cli/src/opexec.h cli/src/genfamilies.h cli/src/cmdtree.h cli/src/usage.h client/src/console.c client/src/tlsclient.c client/src/shellwords.c $(CLIENT_SRCS) $(BUILD)/generated/cix_api.h $(BUILD)/generated/cli_ops.h $(BUILD)/version.h | $(BUILD)
+	$(CC) $(CLIENT_CFLAGS) -I$(BUILD) cli/src/main.c client/src/console.c client/src/tlsclient.c client/src/shellwords.c $(CLIENT_SRCS) -lssl -lcrypto -o $@
 
 $(BUILD)/test_cli: test/test_cli.c test/test_image_fixture.c test/test_drift.c $(CLIENT_SRCS) | $(BUILD)
 	$(CC) $(CLIENT_CFLAGS) $^ -o $@
@@ -973,8 +973,8 @@ $(BUILD)/test_tls_throttle: test/test_tls_throttle.c test/test_image_fixture.c t
 $(BUILD)/test_events: test/test_events.c test/test_ws.c test/test_image_fixture.c test/test_drift.c $(CLIENT_SRCS) | $(BUILD)
 	$(CC) $(CLIENT_CFLAGS) test/test_events.c test/test_ws.c test/test_image_fixture.c test/test_drift.c $(CLIENT_SRCS) -o $@
 
-$(BUILD)/test_https_chain: test/test_https_chain.c test/test_image_fixture.c test/test_drift.c $(CLIENT_SRCS) | $(BUILD)
-	$(CC) $(CLIENT_CFLAGS) test/test_https_chain.c test/test_image_fixture.c test/test_drift.c $(CLIENT_SRCS) -o $@
+$(BUILD)/test_https_chain: test/test_https_chain.c client/src/tlsclient.c test/test_image_fixture.c test/test_drift.c $(CLIENT_SRCS) | $(BUILD)
+	$(CC) $(CLIENT_CFLAGS) test/test_https_chain.c test/test_image_fixture.c test/test_drift.c client/src/tlsclient.c $(CLIENT_SRCS) -lssl -lcrypto -o $@
 
 $(BUILD)/test_layout_upgrade: test/test_layout_upgrade.c test/test_image_fixture.c test/test_drift.c $(CLIENT_SRCS) | $(BUILD)
 	$(CC) $(CLIENT_CFLAGS) test/test_layout_upgrade.c test/test_image_fixture.c test/test_drift.c $(CLIENT_SRCS) -o $@

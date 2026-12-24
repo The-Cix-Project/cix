@@ -8,6 +8,7 @@
  */
 #include "console.h"
 #include "httpclient.h"
+#include "tlsclient.h"
 #include "shellwords.h"
 #include "version.h" /* CIX_BUILD_VERSION -- cixctl's own build, for the shell banner (#440) */
 /*
@@ -18,6 +19,7 @@
 #include "generated/cix_api.h"
 #include "json.h"
 
+#include <arpa/inet.h>
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -38,7 +40,8 @@
 #include "usage.h"
 
 #define DEFAULT_HOST "127.0.0.1"
-#define DEFAULT_PORT 80
+#define DEFAULT_PORT_PLAIN 80
+#define DEFAULT_PORT_TLS 443
 
 /* A range split more than eight ways gives each server a handful of
  * addresses at best; past that the split is the problem, not the limit. */
@@ -62,7 +65,7 @@ static void print_help_topics(FILE *out)
 	int nseen = 0, col = 0, k0;
 	const char *p;
 
-	fputs("usage: cixctl [--host=ADDR] [--port=N] [--json] <command> [args]\n"
+	fputs("usage: cixctl [--host=HOST] [--port=N] [--plain] [--json] <command> [args]\n"
 	      "\n"
 	      "commands -- `cixctl help COMMAND` shows one, `cixctl help all` shows everything:\n",
 	      out);
@@ -20319,10 +20322,20 @@ static int run_shell(const struct cix_client *client, int json_mode)
 	return 0;
 }
 
+static int host_is_loopback(const char *host)
+{
+	struct in_addr a;
+
+	if (strcmp(host, "localhost") == 0 || strcmp(host, "::1") == 0)
+		return 1;
+	return inet_pton(AF_INET, host, &a) == 1 && (ntohl(a.s_addr) >> 24) == 127;
+}
+
 int main(int argc, char **argv)
 {
 	const char *host = NULL; /* NULL: CIXCTL_HOST, then DEFAULT_HOST (#667) */
-	int port = -1;           /* -1: CIXCTL_PORT, then DEFAULT_PORT */
+	int port = -1;           /* -1: CIXCTL_PORT, then the default of the transport */
+	int plain = 0;           /* ADR-0432: --plain, plain HTTP to another machine */
 	int json_mode = 0;
 	int i = 1;
 	int rc;
@@ -20334,6 +20347,8 @@ int main(int argc, char **argv)
 			host = argv[i] + 7;
 		else if (strncmp(argv[i], "--port=", 7) == 0)
 			port = atoi(argv[i] + 7);
+		else if (strcmp(argv[i], "--plain") == 0)
+			plain = 1;
 		else if (strcmp(argv[i], "--json") == 0)
 			json_mode = 1;
 		else if (strcmp(argv[i], "--help") == 0) {
@@ -20365,7 +20380,7 @@ int main(int argc, char **argv)
 		char *end = NULL;
 		long v;
 
-		port = DEFAULT_PORT;
+		port = plain || host_is_loopback(host) ? DEFAULT_PORT_PLAIN : DEFAULT_PORT_TLS;
 		if (env != NULL && env[0] != '\0') {
 			v = strtol(env, &end, 10);
 			if (end == env || *end != '\0' || v < 1 || v > 65535) {
@@ -20377,6 +20392,16 @@ int main(int argc, char **argv)
 	}
 
 	cix_client_init(&client, host, port);
+	/*
+	 * ADR-0432: encrypted to any other machine, unless --plain asks for
+	 * what everyone on the way can read. Nothing leaves this machine over
+	 * loopback, which is where the console and the host's own tools are.
+	 */
+	if (!plain && !host_is_loopback(host))
+		client.transport = cix_tls_transport();
+	else if (!host_is_loopback(host) && isatty(STDERR_FILENO))
+		fprintf(stderr, "cixctl: --plain: passwords, sessions and answers cross the network "
+		                "unencrypted\n");
 	{
 		char saved_token[64];
 
@@ -20438,6 +20463,10 @@ int main(int argc, char **argv)
 		pager_end();
 		return rc;
 	}
+
+	/* ADR-0432: which CAs this client trusts. Its own files, no call. */
+	if (strcmp(cmd, "trust") == 0)
+		return cix_trust_command(argc - i, argv + i);
 
 	if (strcmp(cmd, "pager") == 0) {
 		if (argc - i == 1 && strcmp(argv[i], "on") == 0)

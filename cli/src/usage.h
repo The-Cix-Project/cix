@@ -17,7 +17,7 @@
  * indented further continues the entry above it.
  */
 static const char USAGE_TEXT[] =
-	        "usage: cixctl [--host=ADDR] [--port=N] [--json] <command> [args]\n"
+	        "usage: cixctl [--host=HOST] [--port=N] [--plain] [--json] <command> [args]\n"
 	        "\n"
 	        "commands:\n"
 	        "  help [COMMAND [SUB...]] | help all  -- the command groups; every entry\n"
@@ -25,6 +25,9 @@ static const char USAGE_TEXT[] =
 	        "  pager [on|off|status]  -- whether long output goes through $PAGER (default\n"
 	        "               less -FRX; an empty PAGER means none); on unless turned off,\n"
 	        "               and remembered in ~/.cixctl_pager. Never with --json or a pipe\n"
+	        "  trust [ls] | add PATH | rm FINGERPRINT  -- the CAs trusted for reaching a\n"
+	        "               box, beside this machine's own; add takes the box's root CA\n"
+	        "               certificate, and is needed once per machine\n"
 	        "  health\n"
 	        "  boot [show]  -- build version/time, A/B slot, kernel version (uname)\n"
 	        "  shutdown  -- stop cixd; powers off the host too when it's running as\n"

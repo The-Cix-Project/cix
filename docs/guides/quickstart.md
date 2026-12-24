@@ -9,10 +9,20 @@ Build installer media and boot it: [installing.md](installing.md). A Cix host ha
 ## 2. Reach it
 
 ```sh
+cixctl --host=<host-ip> --plain health
+```
+
+`{"status": "ok"}` means it's up. `--plain` is plain HTTP, which is all a fresh box has: it has no CA yet, so no certificate. Make one before anything secret crosses the network, and trust it on this machine:
+
+```sh
+cixctl --host=<host-ip> --plain pki ca bootstrap
+cixctl --host=<host-ip> --plain daemon-config set --https-enabled=true
+cixctl --host=<host-ip> --plain --json pki ca show | jq -r .cert_pem > cix-root-ca.crt
+cixctl trust add cix-root-ca.crt
 cixctl --host=<host-ip> health
 ```
 
-`{"status": "ok"}` means it's up. Every later command takes the same `--host=`; it is left out below for brevity.
+The last one is encrypted and checked ([ADR-0432](../adr/0432-cixctl-speaks-tls-to-another-machine.md)). Every later command takes the same `--host=`; it is left out below for brevity.
 
 A fresh host answers without a login. Once any directory user holds the `identity:write` permission, every request except `health` needs one, reads included ([ADR-0317](../adr/0317-permissions-are-declared-by-the-api-contract.md), [security.md](security.md)). Log in once; the token is saved in `~/.cixctl_token` and sent automatically until the session idles out (15 minutes by default):
 

@@ -3,6 +3,8 @@
 
 #include "json.h"
 
+#include <sys/types.h>
+
 /*
  * A small, reusable HTTP/1.1 client for talking to the Cix REST
  * daemon (docs/api/openapi.yaml) -- used by cixctl (cli/) and by
@@ -10,8 +12,27 @@
  * implementation of "how to talk to the API," not two.
  */
 
+/*
+ * ADR-0432: what carries a connection's bytes when it is not the bare
+ * socket. cixctl sets the TLS one (tlsclient.h) on its client; a client
+ * without one speaks plain HTTP, which is what the daemon's own tests do.
+ *
+ * open() takes a connected socket and returns its state, or NULL with the
+ * reason in err. read_once() reads what there is: more than 0, 0 at the
+ * end, or -1, with errno EINTR when nothing has gone wrong and there is
+ * only nothing yet. pending() is 1 when data is held that poll() on the
+ * socket will not report. close() leaves the socket to the caller.
+ */
+struct cix_transport {
+	void *(*open)(int fd, const char *host, char *err, size_t err_size);
+	ssize_t (*read_once)(void *t, void *buf, size_t n);
+	int (*write_all)(void *t, const void *buf, size_t n);
+	int (*pending)(void *t);
+	void (*close)(void *t);
+};
+
 struct cix_client {
-	char host[64];
+	char host[254]; /* a name or an address */
 	int port;
 	/* ADR-0144: an optional session token, attached automatically by
 	 * plain cix_client_request() (see cix_client_set_token() below) once
@@ -27,6 +48,8 @@ struct cix_client {
 	 * 0, what cix_client_init() leaves, retries and waits as long as
 	 * the request takes. */
 	int timeout_ms;
+	/* NULL: plain HTTP. */
+	const struct cix_transport *transport;
 };
 
 #define CIX_CONTENT_TYPE_MAX 64
@@ -70,14 +93,32 @@ void cix_client_init(struct cix_client *c, const char *host, int port);
 void cix_client_set_token(struct cix_client *c, const char *token);
 
 /*
- * Opens a raw, connected TCP socket to c's host/port -- the same
- * connect logic cix_client_request() uses internally, exposed for
- * callers that need the fd itself rather than one request/response
- * round trip (currently only client/src/console.c's WebSocket upgrade,
- * which cix_client_request() has no way to express: the connection
- * outlives a single response). Returns the fd, or -1 on failure.
+ * One connection to the daemon, over whatever c->transport is. Used by
+ * cix_client_request() and by client/src/console.c's WebSocket sessions,
+ * which outlive one response.
+ *
+ * cix_conn_open() returns 0, or -1 with the reason in cix_client_error()
+ * when there is more to say than that it could not connect.
+ * cix_conn_read() waits for data; cix_conn_read_once() is for a caller
+ * that polls conn.fd, and answers as cix_transport's read_once() does. A
+ * polling caller asks cix_conn_pending() before it polls.
  */
-int cix_client_connect_raw(const struct cix_client *c);
+struct cix_conn {
+	int fd;
+	const struct cix_transport *transport;
+	void *t;
+	int refused; /* reached, but not a connection to use: trying again changes nothing */
+};
+
+int cix_conn_open(const struct cix_client *c, struct cix_conn *conn);
+ssize_t cix_conn_read(struct cix_conn *conn, void *buf, size_t n);
+ssize_t cix_conn_read_once(struct cix_conn *conn, void *buf, size_t n);
+int cix_conn_write_all(struct cix_conn *conn, const void *buf, size_t n);
+int cix_conn_pending(struct cix_conn *conn);
+void cix_conn_close(struct cix_conn *conn);
+
+/* Why the last connection was refused by this side, or "". */
+const char *cix_client_error(void);
 
 /*
  * Performs one request/response round trip: connects, sends method+
