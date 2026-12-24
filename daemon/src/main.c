@@ -149,6 +149,7 @@
 #include "api_network.h"
 #include "apiresp.h"
 #include "daemonpaths.h"
+#include "rollorder.h"
 #include "rootfsdiscard.h"
 #include "apiroute.h"
 #include "events.h"
@@ -43654,8 +43655,8 @@ static int roll_order_of(const struct container_def *def)
  * group:
  *
  * - ADR-0385: another member is not running and ready, or is stopping;
- * - ADR-0401: def is being rolled (roll_to is set), and a member with a
- *   lower roll_order has a roll that is not yet confirmed -- pending, or
+ * - ADR-0433: def is being rolled (roll_to is set), and a member that comes
+ *   before it (rollorder.h) has a roll that is not yet confirmed -- pending, or
  *   inside its rollback window -- so the first member is a canary.
  *
  * A member an operator stopped, and one with restart "no" that is not
@@ -43665,16 +43666,16 @@ static int roll_group_hold(const struct container_def *def, char *why, size_t wh
 {
 	static char names[CONTAINERDEF_MAX][REGISTRY_NAME_MAX];
 	char group[ROLL_GROUP_MAX], other[ROLL_GROUP_MAX];
-	int n, i, order;
+	int n, i, rolling, order;
 
 	if (!roll_group_of(def, group, sizeof(group)))
 		return 0;
-	order = def->roll_to[0] != '\0' ? roll_order_of(def) : -1;
+	rolling = def->roll_to[0] != '\0';
+	order = rolling ? roll_order_of(def) : -1;
 	n = containerdef_list_names(names, CONTAINERDEF_MAX);
 	for (i = 0; i < n; i++) {
 		struct container_def *od;
 		struct registry_entry *e;
-		int peer_order;
 
 		if (strcmp(names[i], def->name) == 0)
 			continue;
@@ -43690,14 +43691,13 @@ static int roll_group_hold(const struct container_def *def, char *why, size_t wh
 			         names[i]);
 			return 1;
 		}
-		if (order < 0 || od->roll_to[0] == '\0')
+		if (!rolling || od->roll_to[0] == '\0')
 			continue;
-		peer_order = roll_order_of(od);
-		if (peer_order >= 0 && peer_order < order) {
+		if (rollorder_before(roll_order_of(od), names[i], order, def->name)) {
 			snprintf(why, why_size,
-			         "%s rolls first (roll_order %d before %d) and its roll to image version "
-			         "%.12s is not confirmed yet (ADR-0401)",
-			         names[i], peer_order, order, od->roll_to);
+			         "%s rolls first, and its roll to image version %.12s is not confirmed yet "
+			         "(ADR-0433)",
+			         names[i], od->roll_to);
 			return 1;
 		}
 	}

@@ -25,6 +25,7 @@
  * compiler ever invoked.
  */
 #include "httpclient.h"
+#include "rollorder.h"
 #include "json.h"
 #include "test_image_fixture.h"
 #include "test_drift.h"
@@ -419,8 +420,8 @@ static void fetch_roll_held(const struct cix_client *c, const char *name, char *
 	cix_response_free(&r);
 }
 
-/* ADR-0401: one member of the ordered pair rpair. */
-static int create_pair_member(const struct cix_client *c, const char *name, int order)
+/* ADR-0433: one member of the pair rpair, which declares no order. */
+static int create_pair_member(const struct cix_client *c, const char *name)
 {
 	struct cix_response r;
 	char body[600];
@@ -431,11 +432,12 @@ static int create_pair_member(const struct cix_client *c, const char *name, int 
 	         "\"services\":[{\"name\":\"main\",\"on_exit\":\"fail-container\","
 	         "\"cmd\":[\"/usr/bin/rollsvc\",\"300\",\"0\"]}],"
 	         "\"restart\":\"always\",\"follow_rolling\":true,\"follow_rolling_jitter_seconds\":0,"
-	         "\"roll_group\":\"rpair\",\"roll_order\":%d}",
-	         name, order);
+	         "\"roll_group\":\"rpair\"}",
+	         name);
 	memset(&r, 0, sizeof(r));
 	ok = cix_client_request(c, "POST", "/v1/containers", body, &r) == 0 && r.status == 201 &&
-	     r.json != NULL && (int)json_as_number(json_object_get(r.json, "roll_order")) == order;
+	     r.json != NULL && json_object_get(r.json, "roll_order") != NULL &&
+	     json_object_get(r.json, "roll_order")->type == JSON_NULL;
 	cix_response_free(&r);
 	return ok ? 0 : -1;
 }
@@ -615,6 +617,16 @@ int main(void)
 	char follow_ver_before[128], follow_ver_after[128];
 	char plain_ver_before[128], plain_ver_after[128];
 	int i;
+
+	/* ADR-0433: a group's order, declared or not. */
+	CHECK(rollorder_before(-1, "vpn-1", -1, "vpn-2") && !rollorder_before(-1, "vpn-2", -1, "vpn-1"),
+	      "with no roll_order, the first by name rolls first");
+	CHECK(rollorder_before(1, "b", 2, "a") && !rollorder_before(2, "a", 1, "b"),
+	      "a lower roll_order rolls first, whatever the names");
+	CHECK(rollorder_before(999, "b", -1, "a") && !rollorder_before(-1, "a", 999, "b"),
+	      "a member that declares one rolls before one that does not");
+	CHECK(rollorder_before(5, "a", 5, "b") && !rollorder_before(5, "b", 5, "a"),
+	      "equal values go by name");
 
 	if (test_data_dir_create(g_data_dir, sizeof(g_data_dir)) != 0)
 		return 1;
@@ -1062,7 +1074,8 @@ int main(void)
 		      "read rollctrimg's last good version");
 
 		/*
-		 * ADR-0401: an ordered pair on the same image. rollctr-p1 rolls
+		 * ADR-0433: a pair on the same image, with a group and no
+		 * order: that alone is enough. rollctr-p1, first by name, rolls
 		 * first; rollctr-p2 must never restart onto 4.0, because p1
 		 * fails on it and the version is marked bad while p2 waits.
 		 */
@@ -1075,10 +1088,10 @@ int main(void)
 		          r.status == 400 && r.body != NULL && strstr(r.body, "roll_order") != NULL,
 		      "a roll_order above 999 is refused (400)");
 		cix_response_free(&r);
-		CHECK(create_pair_member(&client, "rollctr-p1", 1) == 0,
-		      "POST rollctr-p1 (roll_group rpair, roll_order 1), read back with its order");
-		CHECK(create_pair_member(&client, "rollctr-p2", 2) == 0,
-		      "POST rollctr-p2 (roll_group rpair, roll_order 2), read back with its order");
+		CHECK(create_pair_member(&client, "rollctr-p1") == 0,
+		      "POST rollctr-p1 (roll_group rpair, no roll_order)");
+		CHECK(create_pair_member(&client, "rollctr-p2") == 0,
+		      "POST rollctr-p2 (roll_group rpair, no roll_order)");
 		pair_p2_pid = 0;
 		for (i = 0; i < ROLL_POLL_ATTEMPTS && pair_p2_pid <= 0; i++) {
 			if (fetch_container_pid_version(&client, "rollctr-p2", &pair_p2_pid, ver,

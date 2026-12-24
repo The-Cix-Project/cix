@@ -19691,7 +19691,10 @@ components:
             Containers sharing this value are never restarted together by
             the daemon (ADR-0385): when a member's image roll or
             DHCP-driven restart is due, it waits until every other member
-            is running and ready. A redundant pair, such as two routers
+            is running and ready. An image roll waits longer: until the
+            roll of the member before it is confirmed (ADR-0433), so one
+            member has run the new version for its whole rollback window
+            before the next takes it. A redundant pair, such as two routers
             or two DNS servers, declares one group. Operator actions are
             not held. It is also the group every container read reports
             and every client draws (ADR-0399). A deployment re-apply
@@ -19707,9 +19710,10 @@ components:
             (ADR-0401): lower first. A member waits while any member of
             its group with a lower roll_order has an image roll that is
             not yet confirmed -- pending, or still inside its rollback
-            window (ADR-0323) -- so the first member is a canary. A
-            member without it, and members with equal values, are not
-            ordered against each other. DHCP-driven restarts are not
+            window (ADR-0323) -- so the first member is a canary. Every
+            group has an order (ADR-0433): members that declare this come
+            first, and the rest, and equal values, go by name. So it is
+            only needed to choose who goes first. DHCP-driven restarts are not
             ordered. Meaningless without roll_group. A deployment
             re-apply that changes only this field, `roll_group` and
             `category` stores it with no restart.

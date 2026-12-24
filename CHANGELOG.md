@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A pair updates one after the other, with nothing more to set
+
+- **Containers that share a `roll_group` now take an update one at a time by themselves:** the next one waits until the one before it has run the new version for its whole rollback window ([ADR-0433](docs/adr/0433-a-roll-group-rolls-one-after-the-other-by-itself.md)). That needed a `roll_order` on each as well, and without it both members of a pair could be restarted within seconds.
+- `roll_order` stays, for choosing who goes first. Without it, the first by name does.
+
 ### Ask first what applying a deployment would do
 
 - **`cixctl deployment apply NAME --check`** (`"check": true` in the API) answers what the apply would do and changes nothing: `unchanged`, `updated` with no restart, `restarting`, or `created`, and the names of the fields that would change. A definition the apply would refuse is refused the same way.
