@@ -7744,3 +7744,13 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
 - `test_deployment`: a check of an unchanged deployment says so; one of a changed image says it would restart and names the fields, and the apply after it still has all of it to do.
 - Compile probe `0.3.0-86` (9ecaa5a2) passed the full suite, and the release switched the site box in place on 2026-12-24. There, a check of three running containers left each with the same process.
 - On the site box, the first real roll under the new rule, 2026-12-25: `vpn-1` rolled at 03:08:27 UTC and was confirmed at 03:13:27, and `vpn-2` rolled at 03:13:32. The core and border pairs did the same.
+
+## Part 431: the source cache keeps to its limit, and swap says it is on (0.3.0-42)
+
+**What shipped.** The walk that counts and empties the package caches holds every file; it stopped at 4096 (#848). A swap file still in use after an in-place switch reads as on (#849).
+
+**How it was verified.**
+- `test_pkg_cache`: 5000 sources are all counted, and a lowered cap is met.
+- Compile probe `0.3.0-88` (05beb46b) passed the full suite, and the release switched the site box in place on 2026-12-25.
+- There, the source cache went from a reported 4096 files and 5.6 GB to its real 11905 files and 8.5 GB, after evicting 192. The package directory went from 13.8 to 11.1 GB. Swap reads as on, 16000 MB.
+- Not tried: turning swap off after a switch.
