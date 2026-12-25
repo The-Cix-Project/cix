@@ -23471,21 +23471,24 @@ enum pkg_error pkg_cache_set_max_bytes(long long max_bytes)
 	return PKG_OK;
 }
 
-/* Scanned once per eviction pass -- a static, file-scope buffer (not a
- * stack array): PKG_CACHE_SCAN_MAX entries at this per-entry size is
- * real memory a stack frame shouldn't carry, but is trivial as static
- * data, the same tradeoff struct pkg_entry's own build_output_captured already makes. A
- * real cache holding more than this many distinct (name,version)
- * artifacts at once is not a case this project has ever seen -- a
- * real, generous bound, not an unbounded scan. */
-#define PKG_CACHE_SCAN_MAX PKG_CACHE_WALK_MAX /* one bound for the scan and the walk it fills (pkg.h) */
+/*
+ * One cache directory's files, oldest first: what an eviction walk works
+ * from. It holds every file however many there are. It used to stop at
+ * 4096, and a file it did not see was neither counted nor evicted, so
+ * the source cache of a box with more than that grew past
+ * source_max_bytes without end (#848: read there as exactly 4096
+ * sources and 5.6 GB of an 8 GiB cap, 2026-12-25).
+ */
 struct cache_scan_entry {
 	char filename[PKG_CACHE_WALK_NAME_MAX];
 	time_t mtime;
 	long long size;
 };
-static struct cache_scan_entry g_cache_scan_buf[PKG_CACHE_SCAN_MAX];
-static int g_cache_scan_count;
+struct cache_scan {
+	struct cache_scan_entry *e;
+	int n, cap;
+	long long total;
+};
 
 static int cache_scan_cmp(const void *a, const void *b)
 {
@@ -23498,45 +23501,67 @@ static int cache_scan_cmp(const void *a, const void *b)
 	return 0;
 }
 
-static long long cache_scan(void)
+static void cache_scan_free(struct cache_scan *s)
+{
+	free(s->e);
+	memset(s, 0, sizeof(*s));
+}
+
+/*
+ * Reads dir into *s. With `sources` set only a source's name counts, 64
+ * characters of sha256, and a ".new" file an interrupted store left is
+ * removed. A directory that is not there is an empty cache. Returns -1
+ * when memory ran out, with nothing in *s: a part of a cache is never
+ * reported as the whole.
+ */
+static int cache_scan_dir(const char *dir, int sources, struct cache_scan *s)
 {
 	DIR *d;
 	struct dirent *de;
-	int count = 0;
-	long long total = 0;
 
-	d = opendir(g_cache_dir);
+	memset(s, 0, sizeof(*s));
+	d = opendir(dir);
 	if (d == NULL)
 		return 0;
-	while ((de = readdir(d)) != NULL && count < PKG_CACHE_SCAN_MAX) {
+	while ((de = readdir(d)) != NULL) {
 		char path[PATH_MAX];
 		struct stat st;
+		size_t len = strlen(de->d_name);
 
-		if (de->d_name[0] == '.')
+		if (de->d_name[0] == '.' ||
+		    snprintf(path, sizeof(path), "%s/%s", dir, de->d_name) >= (int)sizeof(path) ||
+		    lstat(path, &st) != 0 || !S_ISREG(st.st_mode))
 			continue;
-		snprintf(path, sizeof(path), "%s/%s", g_cache_dir, de->d_name);
-		if (stat(path, &st) != 0 || !S_ISREG(st.st_mode))
+		if (sources && len > 4 && strcmp(de->d_name + len - 4, ".new") == 0) {
+			unlink(path);
 			continue;
-		snprintf(g_cache_scan_buf[count].filename, sizeof(g_cache_scan_buf[count].filename), "%s",
-		         de->d_name);
-		g_cache_scan_buf[count].mtime = st.st_mtime;
-		g_cache_scan_buf[count].size = (long long)st.st_size;
-		total += (long long)st.st_size;
-		count++;
+		}
+		if (sources && len != 64)
+			continue;
+		if (s->n == s->cap) {
+			int cap = s->cap > 0 ? s->cap * 2 : 1024;
+			struct cache_scan_entry *e = realloc(s->e, (size_t)cap * sizeof(*e));
+
+			if (e == NULL) {
+				closedir(d);
+				cache_scan_free(s);
+				return -1;
+			}
+			s->e = e;
+			s->cap = cap;
+		}
+		snprintf(s->e[s->n].filename, sizeof(s->e[s->n].filename), "%s", de->d_name);
+		s->e[s->n].mtime = st.st_mtime;
+		s->e[s->n].size = (long long)st.st_size;
+		s->total += (long long)st.st_size;
+		s->n++;
 	}
 	closedir(d);
-	qsort(g_cache_scan_buf, (size_t)count, sizeof(g_cache_scan_buf[0]), cache_scan_cmp);
-	g_cache_scan_count = count;
-	return total;
+	if (s->n > 1)
+		qsort(s->e, (size_t)s->n, sizeof(s->e[0]), cache_scan_cmp);
+	return 0;
 }
 
-/* Real LRU: evicts the least-recently-used (oldest mtime) entries
- * first until incoming_size will fit under g_cache_max_bytes -- called
- * before every new cache write (pkg_cache_save_from_file()). A single
- * artifact bigger than the whole configured cap is
- * simply never cached (the caller checks this itself before calling)
- * rather than evicting everything else to make room for one oversized
- * entry. */
 /*
  * ADR-0339: the artifact cache's contents changed -- an artifact stored,
  * one evicted to make room, the cache cleared. The daemon stores after
@@ -23566,102 +23591,71 @@ static int walk_name_cmp(const void *a, const void *b)
 
 /*
  * ADR-0382: walk the source cache, evicting the least recently used
- * sources past source_max_bytes (a hit sets the mtime). Leftover ".new"
- * files of an interrupted store are removed. In the disk snapshot's
- * child, or before the loop serves, like the artifact walk.
+ * sources past source_max_bytes (a hit and a store both set the mtime).
+ * In the disk snapshot's child, or before the loop serves, like the
+ * artifact walk. Returns -1 when the cache could not be read whole.
  */
-#define SOURCE_CACHE_SCAN_MAX 4096
-struct source_cache_entry {
-	char name[72];
-	long long size;
-	time_t mtime;
-};
-
-static void source_cache_walk_evict(struct pkg_cache_walk *out)
+static int source_cache_walk_evict(struct pkg_cache_walk *out)
 {
-	static struct source_cache_entry scan[SOURCE_CACHE_SCAN_MAX];
-	DIR *d = opendir(g_source_cache_dir);
-	struct dirent *de;
-	long long total = 0;
-	int n = 0, i, j;
+	struct cache_scan s;
+	int i;
 
 	out->source_total_bytes = 0;
 	out->source_count = 0;
 	out->source_evicted = 0;
-	if (d == NULL)
-		return;
-	while ((de = readdir(d)) != NULL) {
-		char path[PATH_MAX];
-		struct stat st;
-		size_t len = strlen(de->d_name);
-
-		if (de->d_name[0] == '.' ||
-		    snprintf(path, sizeof(path), "%s/%s", g_source_cache_dir, de->d_name) >=
-		        (int)sizeof(path) ||
-		    lstat(path, &st) != 0 || !S_ISREG(st.st_mode))
-			continue;
-		if (len > 4 && strcmp(de->d_name + len - 4, ".new") == 0) {
-			unlink(path);
-			continue;
-		}
-		if (len != 64 || n >= SOURCE_CACHE_SCAN_MAX)
-			continue;
-		snprintf(scan[n].name, sizeof(scan[n].name), "%s", de->d_name);
-		scan[n].size = (long long)st.st_size;
-		scan[n].mtime = st.st_mtime;
-		total += scan[n].size;
-		n++;
-	}
-	closedir(d);
-	/* Oldest first: a hit and a store both set the mtime. */
-	for (i = 1; i < n; i++)
-		for (j = i; j > 0 && scan[j - 1].mtime > scan[j].mtime; j--) {
-			struct source_cache_entry t = scan[j];
-
-			scan[j] = scan[j - 1];
-			scan[j - 1] = t;
-		}
-	for (i = 0; i < n && total > g_source_cache_max_bytes; i++) {
+	if (cache_scan_dir(g_source_cache_dir, 1, &s) != 0)
+		return -1;
+	for (i = 0; i < s.n && s.total > g_source_cache_max_bytes; i++) {
 		char path[PATH_MAX];
 
-		snprintf(path, sizeof(path), "%s/%s", g_source_cache_dir, scan[i].name);
+		snprintf(path, sizeof(path), "%s/%s", g_source_cache_dir, s.e[i].filename);
 		if (unlink(path) == 0) {
-			total -= scan[i].size;
+			s.total -= s.e[i].size;
 			out->source_evicted++;
 		}
 	}
-	out->source_total_bytes = total;
-	out->source_count = n - out->source_evicted;
+	out->source_total_bytes = s.total;
+	out->source_count = s.n - out->source_evicted;
+	cache_scan_free(&s);
+	return 0;
 }
 
 void pkg_cache_walk_evict(struct pkg_cache_walk *out)
 {
-	long long total = cache_scan();
-	int i, n = 0;
+	struct cache_scan s;
+	int i, left, n = 0;
 
-	source_cache_walk_evict(out); /* ADR-0382 */
-
-	out->ok = 1;
+	out->ok = 0; /* not installed: the last whole walk stands */
 	out->evicted = 0;
-	/* Oldest first (cache_scan()'s order): least recently used, since a
-	 * hit and a store both bump the mtime (pkg_cache_touch()). */
-	for (i = 0; i < g_cache_scan_count; i++) {
-		if (total > g_cache_max_bytes) {
+	if (source_cache_walk_evict(out) != 0 || cache_scan_dir(g_cache_dir, 0, &s) != 0)
+		return;
+
+	/* Oldest first: least recently used, since a hit and a store both
+	 * bump the mtime (pkg_cache_touch()). An artifact goes when the cache
+	 * is over max_bytes, or holds more than the walk can name (#848). */
+	left = s.n;
+	for (i = 0; i < s.n; i++) {
+		if (s.total > g_cache_max_bytes || left > PKG_CACHE_WALK_MAX) {
 			char path[PATH_MAX];
 
-			snprintf(path, sizeof(path), "%s/%s", g_cache_dir, g_cache_scan_buf[i].filename);
+			snprintf(path, sizeof(path), "%s/%s", g_cache_dir, s.e[i].filename);
 			if (unlink(path) == 0) {
-				total -= g_cache_scan_buf[i].size;
+				s.total -= s.e[i].size;
+				left--;
 				out->evicted++;
 				continue;
 			}
 		}
-		snprintf(out->names[n], sizeof(out->names[n]), "%s", g_cache_scan_buf[i].filename);
-		n++;
+		if (n < PKG_CACHE_WALK_MAX) {
+			snprintf(out->names[n], sizeof(out->names[n]), "%s", s.e[i].filename);
+			n++;
+		}
 	}
 	qsort(out->names, (size_t)n, sizeof(out->names[0]), walk_name_cmp);
-	out->total_bytes = total;
+	out->total_bytes = s.total;
 	out->count = n;
+	out->ok = 1;
+	cache_scan_free(&s);
 }
 
 void pkg_cache_walk_install(const struct pkg_cache_walk *w)

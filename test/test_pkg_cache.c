@@ -1057,6 +1057,59 @@ int main(void)
 		      "#808: cachetest's entry is gone and the others stay");
 	}
 
+	/* --- scenario 6d (#848): a source cache of more than 4096 files is
+	 * counted whole and evicted down to its cap. The walk used to stop at
+	 * 4096, so what was past it was never counted and never removed. ---
+	 */
+	if (geteuid() != 0) {
+		printf("scenario 6d (#848): skipped: needs root\n");
+	} else {
+		char dir_cache[PATH_MAX], p[PATH_MAX];
+		int k, wrote = 1;
+
+		snprintf(dir_cache, sizeof(dir_cache), "%s/source-cache", g_pkg_state_dir);
+		for (k = 0; k < 5000; k++) {
+			FILE *f;
+
+			snprintf(p, sizeof(p), "%s/%064d", dir_cache, k);
+			f = fopen(p, "w");
+			if (f == NULL || fputs("0123456789", f) == EOF)
+				wrote = 0;
+			if (f != NULL && fclose(f) != 0)
+				wrote = 0;
+		}
+		CHECK(wrote, "#848: write 5000 source-cache entries of 10 bytes");
+		wait_cache_field(&client, "source_entry_count", CACHE_GT, 4999);
+		memset(&r, 0, sizeof(r));
+		CHECK(cix_client_request(&client, "GET", "/v1/pkg/cache", NULL, &r) == 0 &&
+		              r.status == 200 && r.json != NULL &&
+		              cache_json_long(r.json, "source_entry_count") >= 5000 &&
+		              cache_json_long(r.json, "source_total_bytes") >= 50000,
+		      "#848: every source is counted, not the first 4096");
+		cix_response_free(&r);
+
+		memset(&r, 0, sizeof(r));
+		CHECK(cix_client_request(&client, "PUT", "/v1/pkg/cache/config",
+		                         "{\"source_max_bytes\":1000}", &r) == 0 &&
+		              r.status == 200,
+		      "#848: lower source_max_bytes to 1000");
+		cix_response_free(&r);
+		wait_cache_field(&client, "source_total_bytes", CACHE_LE, 1000);
+		memset(&r, 0, sizeof(r));
+		CHECK(cix_client_request(&client, "GET", "/v1/pkg/cache", NULL, &r) == 0 &&
+		              r.status == 200 && r.json != NULL &&
+		              cache_json_long(r.json, "source_total_bytes") <= 1000 &&
+		              cache_json_long(r.json, "source_entry_count") <= 100,
+		      "#848: the walk evicts down to the cap, however many files there are");
+		cix_response_free(&r);
+		memset(&r, 0, sizeof(r));
+		CHECK(cix_client_request(&client, "PUT", "/v1/pkg/cache/config",
+		                         "{\"source_max_bytes\":8589934592}", &r) == 0 &&
+		              r.status == 200,
+		      "#848: restore source_max_bytes");
+		cix_response_free(&r);
+	}
+
 	/* --- scenario 6: cache-clear, both caches (ADR-0382) --- */
 	memset(&r, 0, sizeof(r));
 	CHECK(cix_client_request(&client, "DELETE", "/v1/pkg/cache", NULL, &r) == 0 && r.status == 204,

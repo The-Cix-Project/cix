@@ -117,10 +117,18 @@ int swap_init(const char *state_path, const char *file_path)
 		return -1;
 
 	if (g_enabled) {
-		if (swapon(g_file_path, 0) != 0) {
-			fprintf(stderr, "swap_init: swapon(%s) failed: %s (will not retry until "
-			                "explicitly re-enabled)\n",
-			        g_file_path, strerror(errno));
+		/*
+		 * EBUSY is swapon(2)'s answer for a file that is a swap area
+		 * already: this cixd took over from another in place (ADR-0375)
+		 * and the kernel never stopped using it. Read as a failure, every
+		 * switch reported swap as off while 16.8 GB of it was in use, and
+		 * it could not be turned off either (#849, 2026-12-25).
+		 */
+		if (swapon(g_file_path, 0) != 0 && errno != EBUSY) {
+			logstore_write("cixd", "error",
+			               "swap: swapon(%s) at start failed: %s -- swap stays off until it is "
+			               "enabled again",
+			               g_file_path, strerror(errno));
 			g_enabled = 0;
 			g_size_mb = 0;
 			/* Best-effort reconciliation, matching every other
