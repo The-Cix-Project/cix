@@ -770,15 +770,15 @@ static const char *const g_diskprobe_calls[] = {
 
 /*
  * A THIRTEENTH COUNTED SET (ADR-0377 part 2): walking the artifact cache.
- * cache_scan() is a readdir and a stat per cached file; on 192.168.15.95
+ * cache_scan_dir() is a readdir and a stat per cached file; on 192.168.15.95
  * one such walk, for GET /v1/pkg/cache, held the loop 9410 ms in D state
  * on wait_current_trans (ts 1793934027). It runs in
  * pkg_cache_walk_evict(), which the disk snapshot's helper child calls,
  * and once before the loop serves.
  */
 static const struct call_budget g_cachewalk_budgets[] = {
-	{ "pkg.c", "cache_scan(", 2,
-	  "the definition, and pkg_cache_walk_evict(), run only by the disk snapshot's helper "
+	{ "pkg.c", "cache_scan_dir(", 3,
+	  "the definition, and the source and artifact halves of pkg_cache_walk_evict(), run only by the disk snapshot's helper "
 	  "child and once before the loop serves" },
 	{ "pkg.c", "pkg_cache_walk_evict(", 1, "the definition, not a call" },
 	{ "main.c", "pkg_cache_walk_evict(", 2,
@@ -787,7 +787,7 @@ static const struct call_budget g_cachewalk_budgets[] = {
 };
 
 static const char *const g_cachewalk_calls[] = {
-	"cache_scan(",
+	"cache_scan_dir(",
 	"pkg_cache_walk_evict(",
 	NULL,
 };

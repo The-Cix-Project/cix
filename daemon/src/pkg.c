@@ -23577,7 +23577,7 @@ void pkg_announce_cache(void)
 
 /*
  * ADR-0377 part 2: the cache as the disk snapshot's child last walked
- * it. cache_scan() was a readdir and a stat per file on the event loop,
+ * it. The scan was a readdir and a stat per file on the event loop,
  * once per GET /v1/pkg/cache and once before every store; on
  * 192.168.15.95 one such read held the loop 9410 ms, in D state on
  * wait_current_trans (GET /v1/system/stalls, ts 1793934027).
