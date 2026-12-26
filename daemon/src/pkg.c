@@ -3620,6 +3620,79 @@ static int run_cbs(char *const argv[], const char *verb, char *out, size_t out_s
 	return 0;
 }
 
+/* One lock is one workspace of the project; more than this is a mistake. */
+#define PKG_LOCKS_MAX 16
+#define PKG_LOCK_ANSWER_MAX (8 * 1024 * 1024)
+/* The longest recipe `cbs revise` may answer with. */
+#define PKG_REVISE_MAX 262144
+
+/*
+ * ADR-0430: `cbs lock RECIPE --source NAME=ARCHIVE ... --json`, what the
+ * recipe's lockfiles pin, read into *list and refused past `max` entries.
+ * `sources` holds the NAME=ARCHIVE pairs. With out_text the answer itself
+ * is handed over too, for the caller to free. cixd never reads a lockfile
+ * itself. Only ever in a helper child: it unpacks an archive.
+ *
+ * It unpacks into a scratch directory under TMPDIR, or /tmp, and the
+ * control-plane root has no /tmp: the first real recipe failed with
+ * "cannot make a scratch directory" (site box, 2026-12-26). So the caller
+ * names one, which is removed before it is made, so that what a killed
+ * run left goes too, and removed afterwards.
+ *
+ * 0, or -1 with the reason in err.
+ */
+static int run_cbs_lock(const char *recipe_path, char (*sources)[PATH_MAX + PKG_NAME_MAX],
+                        int source_count, const char *scratch, int max,
+                        struct cbs_lock_list *list, char **out_text, size_t *out_len, char *err,
+                        size_t err_size)
+{
+	char *argv[2 * PKG_LOCKS_MAX + 5];
+	char why[384];
+	char *buf;
+	size_t len = 0;
+	int i, n = 0, rc;
+
+	memset(list, 0, sizeof(*list));
+	argv[n++] = (char *)"cbs";
+	argv[n++] = (char *)"lock";
+	argv[n++] = (char *)recipe_path;
+	for (i = 0; i < source_count && i < PKG_LOCKS_MAX; i++) {
+		argv[n++] = (char *)"--source";
+		argv[n++] = sources[i];
+	}
+	argv[n++] = (char *)"--json";
+	argv[n] = NULL;
+
+	buf = malloc(PKG_LOCK_ANSWER_MAX);
+	if (buf == NULL) {
+		snprintf(err, err_size, "out of memory");
+		return -1;
+	}
+	cix_btrfs_subvol_delete_or_rmtree(scratch);
+	if (persist_mkdir_p(scratch) != 0 || setenv("TMPDIR", scratch, 1) != 0) {
+		snprintf(err, err_size, "could not make %s: %s", scratch, strerror(errno));
+		free(buf);
+		return -1;
+	}
+	rc = run_cbs(argv, "lock", buf, PKG_LOCK_ANSWER_MAX, &len, why, sizeof(why));
+	unsetenv("TMPDIR");
+	cix_btrfs_subvol_delete_or_rmtree(scratch);
+	if (rc == 0)
+		rc = cbs_lock_parse(buf, len, max, list, why, sizeof(why));
+	if (rc != 0) {
+		snprintf(err, err_size, "the project's lockfile: %s", why);
+		free(buf);
+		return -1;
+	}
+	if (out_text != NULL) {
+		*out_text = buf;
+		*out_len = len;
+	} else {
+		free(buf);
+	}
+	return 0;
+}
+
 /* `cbs explain RECIPE --json`: what the recipe declares (ADR-0305). */
 static int run_cbs_explain(const char *recipe_path, char *out, size_t out_size, size_t *out_len,
                            char *err, size_t err_size)
@@ -4584,6 +4657,86 @@ static void utc_stamp(long now, char *out, size_t out_size)
 }
 
 /*
+ * ADR-0430 decision 4: a release whose lockfile cannot be resolved is
+ * never authored. Its recipe is revised in memory, as the author stage
+ * will revise it, and cbs is asked what its lockfile pins, from the
+ * archive that was just authenticated. 1 when it cannot be resolved, with
+ * the catalogue row saying why; the next run asks again, because what
+ * stops it may be mended in the recipe. 0 when there is nothing against
+ * the release.
+ *
+ * A lockfile in another source than the main one does not move with the
+ * release, so it is left to the fetch.
+ */
+static int release_lock_blocks(const char *name, const struct pkg_recipe *recipe,
+                               const char *version, const char *url, const char *sha256,
+                               const char *archive)
+{
+	static char pair[1][PATH_MAX + PKG_NAME_MAX];
+	char recipe_path[PATH_MAX], next[PATH_MAX], scratch[PATH_MAX];
+	char set_version[PKG_VERSION_MAX + 16], set_url[PKG_URL_MAX + 32];
+	char set_sha[PKG_SHA256_MAX + 32], why[512], note[768];
+	char *argv[12], *buf = NULL;
+	struct cbs_explain *ex;
+	struct cbs_lock_list list;
+	size_t len = 0;
+	int i, n = 0, rc = -1;
+
+	if (recipe->lock_count == 0)
+		return 0;
+	why[0] = '\0';
+	if (find_recipe_path(name, NULL, recipe_path, sizeof(recipe_path)) != 0 ||
+	    persist_read_file(recipe->explain_path, &buf, &len) != 0 || buf == NULL)
+		return 0; /* the author stage says so itself */
+	ex = cbs_explain_parse(buf, len, why, sizeof(why));
+	free(buf);
+	if (ex == NULL)
+		return 0;
+	for (i = 0; i < cbs_explain_lock_count(ex); i++)
+		if (cbs_explain_lock_source(ex, i) != 0) {
+			cbs_explain_free(ex);
+			return 0;
+		}
+	snprintf(pair[0], sizeof(pair[0]), "%s=%s", cbs_explain_source_name(ex, 0), archive);
+	cbs_explain_free(ex);
+
+	snprintf(set_version, sizeof(set_version), "version=%s", version);
+	snprintf(set_url, sizeof(set_url), "source.main.url=%s", url);
+	snprintf(set_sha, sizeof(set_sha), "source.main.sha256=%s", sha256);
+	argv[n++] = (char *)"cbs";
+	argv[n++] = (char *)"revise";
+	argv[n++] = recipe_path;
+	argv[n++] = (char *)"--set";
+	argv[n++] = set_version;
+	argv[n++] = (char *)"--set";
+	argv[n++] = set_url;
+	argv[n++] = (char *)"--set";
+	argv[n++] = set_sha;
+	argv[n] = NULL;
+	snprintf(next, sizeof(next), "%s/upstream/.next-%s.cbs", g_pkg_dir, name);
+	snprintf(scratch, sizeof(scratch), "%s/upstream/.lock-%s", g_pkg_dir, name);
+	buf = malloc(PKG_REVISE_MAX);
+	if (buf == NULL)
+		return 0;
+	if (run_cbs(argv, "revise", buf, PKG_REVISE_MAX, &len, why, sizeof(why)) == 0) {
+		if (persist_atomic_write(next, buf, len) != 0)
+			snprintf(why, sizeof(why), "could not write %s: %s", next, strerror(errno));
+		else
+			rc = run_cbs_lock(next, pair, 1, scratch, PKG_MAX_SOURCES - recipe->source_count,
+			                  &list, NULL, NULL, why, sizeof(why));
+	}
+	free(buf);
+	unlink(next);
+	if (rc == 0) {
+		cbs_lock_free(&list);
+		return 0;
+	}
+	snprintf(note, sizeof(note), "%s cannot be written: %s (ADR-0430)", version, why);
+	store_note(name, version, "author", "blocked", note);
+	return 1;
+}
+
+/*
  * Rung 4, origin trust: the release archive fetched over TLS from an
  * origin the operator trusts, its sha256 recorded at discovery.
  */
@@ -4617,6 +4770,10 @@ static void authenticate_by_origin(const char *name, const struct pkg_recipe *re
 		snprintf(why, sizeof(why), "the release archive could not be fetched from %s: %s",
 		         origin, err);
 		store_note(name, version, "authenticate", "failed", why);
+		return;
+	}
+	if (release_lock_blocks(name, recipe, version, raw, c.sha256, tmp)) {
+		unlink(tmp);
 		return;
 	}
 	unlink(tmp);
@@ -4744,6 +4901,10 @@ static void authenticate_by_signature(const char *name, const struct pkg_recipe 
 		           "the verified archive could not be hashed");
 		return;
 	}
+	if (release_lock_blocks(name, recipe, version, src, c.sha256, tmp)) {
+		unlink(tmp);
+		return;
+	}
 	unlink(tmp);
 	utc_stamp(now, stamp, sizeof(stamp));
 	snprintf(c.version, sizeof(c.version), "%s", version);
@@ -4832,6 +4993,31 @@ static void authenticate_by_checksums(const char *name, const struct pkg_recipe 
 		return;
 	}
 	free(text);
+	/* ADR-0430: a recipe that names a lockfile needs the archive now, and
+	 * it is judged by the checksum the signed list gives for it. */
+	if (recipe->lock_count > 0) {
+		char arch_url[PKG_URL_MAX], got[128] = "";
+		int stop = 1;
+
+		snprintf(tmp, sizeof(tmp), "%s/upstream/.archive-%s", g_pkg_dir, name);
+		err[0] = '\0';
+		if (url_with_token(name, src, arch_url, sizeof(arch_url)) != 0 ||
+		    discover_fetch(arch_url, tmp, err, sizeof(err)) != 0) {
+			snprintf(why, sizeof(why), "the release archive could not be fetched from %s: %s",
+			         src, err);
+			store_note(name, version, "authenticate", "failed", why);
+		} else if (pkg_run_capture_sha256(tmp, got, sizeof(got)) != 0 ||
+		           strcasecmp(got, c.sha256) != 0) {
+			snprintf(why, sizeof(why), "%s hashes to %s, and the signed list says %s", src,
+			         got[0] != '\0' ? got : "(unreadable)", c.sha256);
+			store_note(name, version, "authenticate", "failed", why);
+		} else {
+			stop = release_lock_blocks(name, recipe, version, src, c.sha256, tmp);
+		}
+		unlink(tmp);
+		if (stop)
+			return;
+	}
 	utc_stamp(now, stamp, sizeof(stamp));
 	snprintf(c.version, sizeof(c.version), "%s", version);
 	snprintf(c.url, sizeof(c.url), "%s", src);
@@ -12613,10 +12799,6 @@ static void lock_answer_path(int chain_idx, const char *name, const char *versio
 	snprintf(out, out_size, "%s/c%d-%s-%s-lock.src", g_sources_dir, chain_idx, name, version);
 }
 
-/* One lock is one workspace of the project; more than this is a mistake. */
-#define PKG_LOCKS_MAX 16
-#define PKG_LOCK_ANSWER_MAX (8 * 1024 * 1024)
-
 /*
  * ADR-0430, in the fetch child, once every declared source is in place:
  * asks cbs what the recipe's lockfiles pin, and fetches that like any
@@ -12632,13 +12814,12 @@ static int lock_sources_fetch(int chain_idx, const struct pkg_recipe *recipe,
                               const char *recipe_path, char *err, size_t err_size)
 {
 	static char pair[PKG_LOCKS_MAX][PATH_MAX + PKG_NAME_MAX];
-	char *argv[2 * PKG_LOCKS_MAX + 5];
 	char answer_path[PATH_MAX], scratch[PATH_MAX], why[384];
 	struct cbs_explain *ex;
 	struct cbs_lock_list list;
 	char *buf = NULL;
 	size_t len = 0;
-	int i, k, n = 0, given = 0;
+	int i, k, given = 0;
 
 	if (persist_read_file(recipe->explain_path, &buf, &len) != 0 || buf == NULL) {
 		snprintf(err, err_size, "the recipe's explain document could not be read");
@@ -12656,9 +12837,6 @@ static int lock_sources_fetch(int chain_idx, const struct pkg_recipe *recipe,
 		cbs_explain_free(ex);
 		return -1;
 	}
-	argv[n++] = (char *)"cbs";
-	argv[n++] = (char *)"lock";
-	argv[n++] = (char *)recipe_path;
 	for (i = 0; i < cbs_explain_lock_count(ex); i++) {
 		int src = cbs_explain_lock_source(ex, i);
 		char path[PATH_MAX], want[PKG_SHA256_MAX], got[128];
@@ -12681,46 +12859,13 @@ static int lock_sources_fetch(int chain_idx, const struct pkg_recipe *recipe,
 				break;
 		if (k < given)
 			continue; /* two lockfiles in one archive */
-		argv[n++] = (char *)"--source";
-		argv[n++] = pair[given++];
+		given++;
 	}
 	cbs_explain_free(ex);
-	argv[n++] = (char *)"--json";
-	argv[n] = NULL;
-
-	buf = malloc(PKG_LOCK_ANSWER_MAX);
-	if (buf == NULL) {
-		snprintf(err, err_size, "out of memory");
-		return -1;
-	}
-	/*
-	 * `cbs lock` unpacks the lockfile into a scratch directory under
-	 * TMPDIR, or /tmp, and the control-plane root has no /tmp: the first
-	 * real recipe failed with "cannot make a scratch directory" (site box,
-	 * 2026-12-26). It gets one of this slot's own, removed before it is
-	 * made, so what a killed fetch left goes too. setenv() reaches only
-	 * this fetch child.
-	 */
 	snprintf(scratch, sizeof(scratch), "%s/c%d-lock-scratch", g_sources_dir, chain_idx);
-	cix_btrfs_subvol_delete_or_rmtree(scratch);
-	if (persist_mkdir_p(scratch) != 0 || setenv("TMPDIR", scratch, 1) != 0) {
-		snprintf(err, err_size, "could not make %s: %s", scratch, strerror(errno));
-		free(buf);
+	if (run_cbs_lock(recipe_path, pair, given, scratch, PKG_MAX_SOURCES - recipe->source_count,
+	                 &list, &buf, &len, err, err_size) != 0)
 		return -1;
-	}
-	k = run_cbs(argv, "lock", buf, PKG_LOCK_ANSWER_MAX, &len, why, sizeof(why));
-	cix_btrfs_subvol_delete_or_rmtree(scratch);
-	if (k != 0) {
-		snprintf(err, err_size, "the project's lockfile: %s", why);
-		free(buf);
-		return -1;
-	}
-	if (cbs_lock_parse(buf, len, PKG_MAX_SOURCES - recipe->source_count, &list, why,
-	                   sizeof(why)) != 0) {
-		snprintf(err, err_size, "the project's lockfile: %s", why);
-		free(buf);
-		return -1;
-	}
 	lock_answer_path(chain_idx, recipe->name, recipe->version, answer_path, sizeof(answer_path));
 	if (persist_atomic_write(answer_path, buf, len) != 0) {
 		snprintf(err, err_size, "could not write %s: %s", answer_path, strerror(errno));
@@ -20849,7 +20994,6 @@ enum pkg_error pkg_deployment_commit_start(const char *name, const char *version
  * the package has a recipe first: the author stage never writes a
  * package's first recipe (ADR-0318).
  */
-#define PKG_REVISE_MAX 262144
 
 /* cbs, revise, the path, five --set pairs, and two --unset pairs plus
  * one per output: the most either writer passes. */

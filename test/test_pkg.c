@@ -10782,6 +10782,146 @@ skip_resume:
 				json_free(sent);
 				free(posted);
 				posted = NULL;
+				/*
+				 * ADR-0430 decision 4: a release whose lockfile cannot be
+				 * resolved is never written. lockpkg names its own lockfile;
+				 * v1.1 of it pins a git dependency, so the row must stop at
+				 * the author stage naming it, with no recipe for 1.1. v1.2
+				 * pins nothing it cannot read, and is written.
+				 */
+				{
+					static const char *const vers[] = { "1.1", "1.2" };
+					char ldecls[1024], lrecipe[4096], lurl[256], lpath[PATH_MAX];
+					int step, made = 1;
+
+					snprintf(cmd, sizeof(cmd),
+					         "mkdir -p '%s/api/v1/repos/o/lockpkg/archive' '%s/lockpkg-1.1' "
+					         "'%s/lockpkg-1.2'",
+					         forge_dir, scratch_dir, scratch_dir);
+					if (system(cmd) != 0)
+						made = 0;
+					for (step = 0; step < 2; step++) {
+						snprintf(lpath, sizeof(lpath), "%s/lockpkg-%s/Cargo.lock", scratch_dir,
+						         vers[step]);
+						fp = fopen(lpath, "w");
+						if (fp == NULL) {
+							made = 0;
+							continue;
+						}
+						fprintf(fp, "version = 3\n\n[[package]]\nname = \"lockpkg\"\n"
+						            "version = \"%s.0\"\n",
+						        vers[step]);
+						if (step == 0)
+							fputs("\n[[package]]\nname = \"gitdep\"\nversion = \"1.0.0\"\n"
+							      "source = \"git+https://example.invalid/g.git?rev=abc#abc\"\n",
+							      fp);
+						fclose(fp);
+						snprintf(cmd, sizeof(cmd),
+						         "tar -cf '%s/api/v1/repos/o/lockpkg/archive/v%s.tar.gz' -C '%s' "
+						         "'lockpkg-%s'",
+						         forge_dir, vers[step], scratch_dir, vers[step]);
+						if (system(cmd) != 0)
+							made = 0;
+					}
+					snprintf(lurl, sizeof(lurl),
+					         "http://127.0.0.1:%d/api/v1/repos/o/lockpkg/archive/v1.0.tar.gz",
+					         forge_port);
+					snprintf(ldecls, sizeof(ldecls),
+					         "    upstream \"gitea-tags\" {\n"
+					         "        tag \"v{version}\"\n"
+					         "        source \"http://127.0.0.1:%d/api/v1/repos/o/lockpkg/archive/"
+					         "v{version}.tar.gz\"\n"
+					         "        verify origin\n"
+					         "    }\n"
+					         "    lock \"cargo\" {\n"
+					         "        source \"lockpkg\"\n"
+					         "        file \"lockpkg-${version}/Cargo.lock\"\n"
+					         "        into \"${build}/vendor\"\n"
+					         "    }\n",
+					         forge_port);
+					cpdl_upstream_recipe_text(lrecipe, sizeof(lrecipe), "lockpkg", lurl, gsha,
+					                          ldecls);
+					jw_init(&w);
+					jw_obj_open(&w);
+					jw_key(&w, "name");
+					jw_str(&w, "lockpkg");
+					jw_key(&w, "content");
+					jw_str(&w, lrecipe);
+					jw_key(&w, "source");
+					jw_str(&w, "forge");
+					jw_obj_close(&w);
+					w.buf[w.len] = '\0';
+					memset(&r, 0, sizeof(r));
+					if (!made ||
+					    cix_client_request(&client, "POST", "/v1/pkg/recipes", w.buf, &r) != 0 ||
+					    r.status != 204) {
+						fprintf(stderr, "FAIL: ADR-0430 publishing lockpkg got %d: %s\n", r.status,
+						        r.body != NULL ? r.body : "");
+						ok = 0;
+					}
+					cix_response_free(&r);
+					jw_free(&w);
+
+					for (step = 0; step < 2; step++) {
+						int seen = 0;
+						char last[512] = "(no row)";
+
+						snprintf(lpath, sizeof(lpath), "%s/api/v1/repos/o/lockpkg/tags", forge_dir);
+						fp = fopen(lpath, "w");
+						if (fp != NULL) {
+							fprintf(fp, "[{\"name\":\"v%s\"},{\"name\":\"v1.0\"}]", vers[step]);
+							fclose(fp);
+						}
+						for (waited = 0; waited < 120 && !seen; waited++) {
+							const struct json_value *pkgs;
+							size_t k;
+
+							/* Declined while a run is in progress, so asked again. */
+							if (waited % 10 == 0) {
+								memset(&r, 0, sizeof(r));
+								cix_client_request(&client, "POST",
+								                   "/v1/schedules/discover-test/run", NULL, &r);
+								cix_response_free(&r);
+							}
+							memset(&r, 0, sizeof(r));
+							if (cix_client_request(&client, "GET", "/v1/pkg/sources/catalogue", NULL,
+							                       &r) == 0 &&
+							    r.json != NULL &&
+							    (pkgs = json_object_get(r.json, "packages")) != NULL &&
+							    pkgs->type == JSON_ARRAY)
+								for (k = 0; k < pkgs->u.array.count; k++) {
+									const struct json_value *e = pkgs->u.array.items[k];
+									const char *why = json_str_field(e, "reason");
+									const char *newest = json_str_field(e, "newest_recipe_version");
+
+									if (!str_eq(json_str_field(e, "name"), "lockpkg"))
+										continue;
+									snprintf(last, sizeof(last), "newest=%s stage=%s status=%s %s",
+									         newest != NULL ? newest : "-",
+									         json_str_field(e, "stage"),
+									         json_str_field(e, "status"), why != NULL ? why : "");
+									if (step == 0 && str_eq(newest, "1.0-1") &&
+									    str_eq(json_str_field(e, "stage"), "author") &&
+									    str_eq(json_str_field(e, "status"), "blocked") &&
+									    why != NULL && strstr(why, "gitdep") != NULL)
+										seen = 1;
+									if (step == 1 && str_eq(newest, "1.2-1"))
+										seen = 1;
+								}
+							cix_response_free(&r);
+							if (!seen)
+								usleep(500000);
+						}
+						if (!seen) {
+							fprintf(stderr, "FAIL: ADR-0430 %s: %s\n",
+							        step == 0 ? "a release whose lockfile pins a git dependency "
+							                    "must stop before its recipe is written, naming it"
+							                  : "a release whose lockfile resolves must be written",
+							        last);
+							ok = 0;
+						}
+					}
+				}
 				memset(&r, 0, sizeof(r));
 				cix_client_request(&client, "PUT", "/v1/pkg/trusted-origins", "{\"origins\":[]}", &r);
 				cix_response_free(&r);
