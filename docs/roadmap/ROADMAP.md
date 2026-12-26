@@ -7754,3 +7754,13 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
 - Compile probe `0.3.0-88` (05beb46b) passed the full suite, and the release switched the site box in place on 2026-12-25.
 - There, the source cache went from a reported 4096 files and 5.6 GB to its real 11905 files and 8.5 GB, after evicting 192. The package directory went from 13.8 to 11.1 GB. Swap reads as on, 16000 MB.
 - Not tried: turning swap off after a switch.
+
+## Part 432: a recipe names a project's own lockfile (0.3.0-43)
+
+**What shipped.** Stage 1 of ADR-0430. A recipe says `lock "cargo"`, and cixd fetches and verifies what `cbs lock` answers for it, before the sealed build. It needs cbs v0.1.140.
+
+**How it was verified.**
+- `test_cbsrecipe`: the answer's reader, and every refusal, by name.
+- `test_pkg_cache`: a project whose lockfile pins one crate builds with that crate, unpacked by cbs in the build. One that pins a git dependency stops, and its error names the dependency.
+- Compile probe `0.3.0-91` (91108d4b) passed the full suite, and the release switched the site box in place on 2026-12-26. Swap still read as on after that switch (#849).
+- Not in it: the author stage does not yet resolve a new release's lockfile before it commits the recipe (decision 4). Such a release fails at its fetch instead, and nothing installed changes.
