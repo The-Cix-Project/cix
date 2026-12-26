@@ -17155,6 +17155,13 @@ static void pkg_build_log_open(struct pkg_entry *e, const char *version)
 
 	e->build_log_fd = -1;
 	e->build_log_path[0] = '\0';
+	/*
+	 * An install served from the cache builds nothing, so it has no log. It
+	 * used to leave an empty one, and a release installed into many images
+	 * pruned the log of a build that had just failed (#851, 2026-12-26).
+	 */
+	if (e->cache_hit)
+		return;
 	pkg_build_log_dir(dir, sizeof(dir));
 	if (persist_mkdir_p(dir) != 0)
 		return;

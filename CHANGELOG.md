@@ -6,6 +6,10 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A failed build's log is not pushed out by installs that built nothing
+
+- An install served from the cache left an empty build log. The store keeps 40, so one release installed into many images could delete the log of a build that had just failed. A cached install now leaves none (#851).
+
 ### A release whose lockfile cannot be resolved is not written (ADR-0430)
 
 - When a package that names its lockfile has a new release, the lockfile is read before the next recipe is written. If something in it cannot be fetched by checksum, the package stays where it is, and `cixctl pkg source catalogue` names the dependency. Before, such a recipe was published and failed at its fetch.

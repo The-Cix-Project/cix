@@ -6072,8 +6072,8 @@ skip_rolling_rebuild:
 	 * whose next package is already building elsewhere waits, and then
 	 * installs that build's cached artifact. Two images track dupbuild
 	 * as rolling; publishing 2.0 must rebuild both, with exactly one
-	 * non-empty build log for dupbuild 2.0-1 -- a cached install writes
-	 * an empty one.
+	 * build log for dupbuild 2.0-1 -- a cached install builds nothing and
+	 * leaves none (#851).
 	 */
 	{
 		static const char *const dimgs[] = { "dupimg1", "dupimg2" };
@@ -6153,8 +6153,7 @@ skip_rolling_rebuild:
 					const struct json_value *l = logs->u.array.items[k];
 
 					if (str_eq(json_str_field(l, "name"), "dupbuild") &&
-					    str_eq(json_str_field(l, "version"), "2.0-1") &&
-					    json_as_number(json_object_get(l, "size_bytes")) > 0)
+					    str_eq(json_str_field(l, "version"), "2.0-1"))
 						built++;
 				}
 			}
