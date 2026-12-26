@@ -685,3 +685,163 @@ const char *cbs_explain_phase_name(const struct cbs_explain *ex, int index)
 		return NULL;
 	return json_as_string(json_object_get(v->u.array.items[index], "name"));
 }
+
+/* ---- ADR-0430: the lockfiles a recipe declares ---- */
+
+static const struct json_value *array_member(const struct json_value *obj, const char *key)
+{
+	const struct json_value *v;
+
+	if (obj == NULL || obj->type != JSON_OBJECT)
+		return NULL;
+	v = json_object_get(obj, key);
+	return v != NULL && v->type == JSON_ARRAY ? v : NULL;
+}
+
+int cbs_explain_lock_count(const struct cbs_explain *ex)
+{
+	const struct json_value *v = ex != NULL ? array_member(ex->root, "locks") : NULL;
+
+	return v == NULL ? 0 : (int)v->u.array.count;
+}
+
+const char *cbs_explain_source_name(const struct cbs_explain *ex, int index)
+{
+	const struct json_value *v = sources_array(ex);
+
+	if (v == NULL || index < 0 || (size_t)index >= v->u.array.count ||
+	    v->u.array.items[index] == NULL || v->u.array.items[index]->type != JSON_OBJECT)
+		return NULL;
+	return json_as_string(json_object_get(v->u.array.items[index], "name"));
+}
+
+int cbs_explain_lock_source(const struct cbs_explain *ex, int index)
+{
+	const struct json_value *v = ex != NULL ? array_member(ex->root, "locks") : NULL;
+	const char *want;
+	int i, n;
+
+	if (v == NULL || index < 0 || (size_t)index >= v->u.array.count ||
+	    v->u.array.items[index] == NULL || v->u.array.items[index]->type != JSON_OBJECT)
+		return -1;
+	want = json_as_string(json_object_get(v->u.array.items[index], "source"));
+	if (want == NULL)
+		return -1;
+	n = cbs_explain_source_count(ex);
+	for (i = 0; i < n; i++) {
+		const char *name = cbs_explain_source_name(ex, i);
+
+		if (name != NULL && strcmp(name, want) == 0)
+			return i;
+	}
+	return -1;
+}
+
+void cbs_lock_free(struct cbs_lock_list *l)
+{
+	free(l->entries);
+	json_free(l->root);
+	memset(l, 0, sizeof(*l));
+}
+
+static int lock_entry_read(const struct json_value *v, struct cbs_lock_entry *e, char *err,
+                           size_t err_size)
+{
+	const struct json_value *urls = array_member(v, "urls");
+	const struct json_value *sum;
+	const char *kind = NULL;
+	size_t i;
+
+	memset(e, 0, sizeof(*e));
+	if (v == NULL || v->type != JSON_OBJECT ||
+	    (e->name = json_as_string(json_object_get(v, "name"))) == NULL || e->name[0] == '\0') {
+		snprintf(err, err_size, "the lock's answer has an entry with no name");
+		return -1;
+	}
+	sum = json_object_get(v, "checksum");
+	if (sum != NULL && sum->type == JSON_OBJECT) {
+		kind = json_as_string(json_object_get(sum, "kind"));
+		e->sha256 = json_as_string(json_object_get(sum, "value"));
+	}
+	if (kind == NULL || strcmp(kind, "sha256") != 0) {
+		snprintf(err, err_size, "%s has a checksum of kind %s; only sha256 is supported",
+		         e->name, kind != NULL ? kind : "(none)");
+		return -1;
+	}
+	if (e->sha256 == NULL || strlen(e->sha256) != 64 ||
+	    strspn(e->sha256, "0123456789abcdef") != 64) {
+		snprintf(err, err_size, "%s has a sha256 that is not 64 lowercase hex digits", e->name);
+		return -1;
+	}
+	for (i = 0; urls != NULL && i < urls->u.array.count && e->url_count < CBS_LOCK_URLS; i++) {
+		const char *u = json_as_string(urls->u.array.items[i]);
+
+		if (u == NULL || strncmp(u, "https://", 8) != 0) {
+			snprintf(err, err_size, "%s has a url that is not https", e->name);
+			return -1;
+		}
+		e->urls[e->url_count++] = u;
+	}
+	if (e->url_count == 0) {
+		snprintf(err, err_size, "%s has no url", e->name);
+		return -1;
+	}
+	return 0;
+}
+
+int cbs_lock_parse(const char *text, size_t len, int max, struct cbs_lock_list *out, char *err,
+                   size_t err_size)
+{
+	const struct json_value *locks;
+	const char *schema = NULL;
+	size_t i, k, total = 0;
+
+	memset(out, 0, sizeof(*out));
+	out->root = json_parse(text, len);
+	if (out->root != NULL && out->root->type == JSON_OBJECT)
+		schema = json_as_string(json_object_get(out->root, "schema"));
+	if (schema == NULL || strcmp(schema, "cbs.lock/v1") != 0) {
+		snprintf(err, err_size, "cbs lock answered schema %s, and this cixd reads cbs.lock/v1",
+		         schema != NULL ? schema : "(none)");
+		cbs_lock_free(out);
+		return -1;
+	}
+	locks = array_member(out->root, "locks");
+	for (i = 0; locks != NULL && i < locks->u.array.count; i++) {
+		const struct json_value *entries = array_member(locks->u.array.items[i], "entries");
+
+		if (entries == NULL) {
+			snprintf(err, err_size, "cbs lock answered a lock with no entries array");
+			cbs_lock_free(out);
+			return -1;
+		}
+		total += entries->u.array.count;
+	}
+	if (locks == NULL || max < 0 || total > (size_t)max) {
+		snprintf(err, err_size, "the recipe's lockfiles pin %zu sources, and %d more fit", total,
+		         max < 0 ? 0 : max);
+		cbs_lock_free(out);
+		return -1;
+	}
+	if (total == 0)
+		return 0;
+	out->entries = calloc(total, sizeof(*out->entries));
+	if (out->entries == NULL) {
+		snprintf(err, err_size, "no memory for %zu locked sources", total);
+		cbs_lock_free(out);
+		return -1;
+	}
+	for (i = 0; i < locks->u.array.count; i++) {
+		const struct json_value *entries = array_member(locks->u.array.items[i], "entries");
+
+		for (k = 0; k < entries->u.array.count; k++) {
+			if (lock_entry_read(entries->u.array.items[k], &out->entries[out->count], err,
+			                    err_size) != 0) {
+				cbs_lock_free(out);
+				return -1;
+			}
+			out->count++;
+		}
+	}
+	return 0;
+}

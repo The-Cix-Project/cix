@@ -311,4 +311,48 @@ int cbs_explain_phase_count(const struct cbs_explain *ex);
  * reported against (ADR-0275). */
 const char *cbs_explain_phase_name(const struct cbs_explain *ex, int index);
 
+
+/*
+ * ADR-0430: the lockfiles a recipe declares (`lock "cargo" {...}`, cbs
+ * v0.1.140). The count is 0 for a recipe that declares none and for a
+ * document an older engine wrote.
+ */
+int cbs_explain_lock_count(const struct cbs_explain *ex);
+
+/* The index of the source that lock `index` is read out of, or -1 when
+ * there is no such lock or it names no source of this recipe. */
+int cbs_explain_lock_source(const struct cbs_explain *ex, int index);
+
+/* Source `index`'s name, or NULL. */
+const char *cbs_explain_source_name(const struct cbs_explain *ex, int index);
+
+/*
+ * What `cbs lock RECIPE --source NAME=ARCHIVE --json` answered
+ * (cbs.lock/v1): every crate the recipe's lockfiles pin, flattened over
+ * all its locks. cixd reads this and never a lockfile (ADR-0430
+ * decision 2).
+ */
+#define CBS_LOCK_URLS 4
+struct cbs_lock_entry {
+	const char *name;             /* NAME-VERSION, for messages */
+	const char *urls[CBS_LOCK_URLS]; /* in the order they are tried */
+	int url_count;
+	const char *sha256;           /* 64 lowercase hex digits */
+};
+struct cbs_lock_list {
+	struct cbs_lock_entry *entries;
+	int count;
+	struct json_value *root; /* owns every string above */
+};
+
+/*
+ * Reads the answer into *out. Refused, naming the entry: another schema,
+ * a checksum of any kind but sha256, a digest that is not 64 lowercase
+ * hex digits, a url that is not https, or more than `max` entries. 0, or
+ * -1 with err set and nothing in *out.
+ */
+int cbs_lock_parse(const char *text, size_t len, int max, struct cbs_lock_list *out, char *err,
+                   size_t err_size);
+void cbs_lock_free(struct cbs_lock_list *l);
+
 #endif /* CIX_CBSRECIPE_H */

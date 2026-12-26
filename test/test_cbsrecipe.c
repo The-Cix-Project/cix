@@ -799,6 +799,99 @@ static void test_output_files(void)
 		     "before its /");
 }
 
+/* ---- ADR-0430: the lockfiles a recipe declares ---- */
+
+#define SHA_A "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+#define SHA_B "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+#define LOCK_ENTRY(name, url, kind, sum)                                                           \
+	"{\"name\":\"" name "\",\"origin\":\"registry\",\"urls\":[\"" url "\"],\"checksum\":"      \
+	"{\"kind\":\"" kind "\",\"value\":\"" sum "\"},\"place\":\"" name "\"}"
+#define LOCK_DOC(entries)                                                                          \
+	"{\"schema\":\"cbs.lock/v1\",\"locks\":[{\"kind\":\"cargo\",\"source\":\"app\","           \
+	"\"file\":\"app-1.0/Cargo.lock\",\"into\":\"build/vendor\",\"entries\":[" entries "]}]}"
+
+static void expect_lock_refused(const char *what, const char *doc, int max, const char *names)
+{
+	struct cbs_lock_list l;
+	char err[256] = "";
+
+	if (cbs_lock_parse(doc, strlen(doc), max, &l, err, sizeof(err)) == 0) {
+		fail(what);
+		cbs_lock_free(&l);
+		return;
+	}
+	if (strstr(err, names) == NULL) {
+		fprintf(stderr, "  FAIL: %s: the refusal does not name \"%s\": %s\n", what, names, err);
+		g_failures++;
+	}
+	if (l.entries != NULL || l.count != 0 || l.root != NULL)
+		fail("ADR-0430: a refused answer leaves nothing behind");
+}
+
+static void test_locks(void)
+{
+	static const char declared[] =
+	    "{\"name\":\"app\",\"version\":\"1.0\",\"release\":1,\"format\":\"cixpkg\","
+	    "\"sources\":[{\"name\":\"app\",\"urls\":[\"https://example.invalid/a\"],\"sha256\":\"" SHA_A
+	    "\"},{\"name\":\"more\",\"urls\":[\"https://example.invalid/b\"],\"sha256\":\"" SHA_B
+	    "\"}],\"requires\":{},\"capabilities\":[],\"locks\":[{\"kind\":\"cargo\",\"source\":"
+	    "\"more\",\"file\":\"x/Cargo.lock\",\"into\":\"build/vendor\"},{\"kind\":\"cargo\","
+	    "\"source\":\"gone\",\"file\":\"y\",\"into\":\"build/v2\"}]}";
+	static const char older[] =
+	    "{\"name\":\"app\",\"version\":\"1.0\",\"release\":1,\"format\":\"cixpkg\","
+	    "\"sources\":[],\"requires\":{},\"capabilities\":[]}";
+	static const char good[] =
+	    LOCK_DOC(LOCK_ENTRY("one-1.0.0", "https://example.invalid/1", "sha256", SHA_A) ","
+	             LOCK_ENTRY("two-2.0.0+x", "https://example.invalid/2", "sha256", SHA_B));
+	struct cbs_explain *ex;
+	struct cbs_lock_list l;
+	char err[256] = "";
+
+	ex = cbs_explain_parse(declared, strlen(declared), err, sizeof(err));
+	if (ex == NULL) {
+		fail(err);
+	} else {
+		expect_int("ADR-0430: two locks are declared", cbs_explain_lock_count(ex), 2);
+		expect_int("ADR-0430: a lock finds its source by name", cbs_explain_lock_source(ex, 0), 1);
+		expect_int("ADR-0430: a lock naming no source", cbs_explain_lock_source(ex, 1), -1);
+		expect_int("ADR-0430: past the last lock", cbs_explain_lock_source(ex, 2), -1);
+		expect_str("ADR-0430: a source's name", cbs_explain_source_name(ex, 0), "app");
+		cbs_explain_free(ex);
+	}
+	ex = cbs_explain_parse(older, strlen(older), err, sizeof(err));
+	if (ex != NULL)
+		expect_int("ADR-0430: an older engine's document declares none",
+		           cbs_explain_lock_count(ex), 0);
+	cbs_explain_free(ex);
+
+	if (cbs_lock_parse(good, strlen(good), 2, &l, err, sizeof(err)) != 0) {
+		fail(err);
+	} else {
+		expect_int("ADR-0430: both crates are listed", l.count, 2);
+		if (l.count == 2) {
+			expect_str("ADR-0430: the name", l.entries[1].name, "two-2.0.0+x");
+			expect_str("ADR-0430: the checksum", l.entries[1].sha256, SHA_B);
+			expect_int("ADR-0430: the url count", l.entries[0].url_count, 1);
+			expect_str("ADR-0430: the url", l.entries[0].urls[0], "https://example.invalid/1");
+		}
+		cbs_lock_free(&l);
+	}
+
+	expect_lock_refused("ADR-0430: more than fit", good, 1, "pin 2 sources");
+	expect_lock_refused("ADR-0430: another schema", "{\"schema\":\"cbs.lock/v2\",\"locks\":[]}", 9,
+	                    "cbs.lock/v2");
+	expect_lock_refused("ADR-0430: not JSON", "nonsense", 9, "(none)");
+	expect_lock_refused("ADR-0430: another checksum kind",
+	                    LOCK_DOC(LOCK_ENTRY("npm-1", "https://e.invalid/1", "sha512", SHA_A)), 9,
+	                    "npm-1 has a checksum of kind sha512");
+	expect_lock_refused("ADR-0430: a short digest",
+	                    LOCK_DOC(LOCK_ENTRY("bad-1", "https://e.invalid/1", "sha256", "abc")), 9,
+	                    "bad-1");
+	expect_lock_refused("ADR-0430: a url that is not https",
+	                    LOCK_DOC(LOCK_ENTRY("web-1", "http://e.invalid/1", "sha256", SHA_A)), 9,
+	                    "web-1");
+}
+
 int main(void)
 {
 	printf("=== CBS recipe identity (ADR-0305) ===\n");
@@ -813,6 +906,7 @@ int main(void)
 	test_truncation_is_refused();
 	test_null_safety();
 	test_declared_format();
+	test_locks();
 
 	if (g_failures != 0) {
 		printf("CBS RECIPE TEST: FAIL (%d failure(s))\n", g_failures);

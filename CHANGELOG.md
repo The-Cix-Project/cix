@@ -6,6 +6,12 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A recipe names a project's own lockfile (ADR-0430, stage 1)
+
+- **A Rust application's recipe no longer repeats every crate of its `Cargo.lock`.** It says `lock "cargo" { source "app" file "app-${version}/Cargo.lock" into "${build}/vendor" }`, and builds with `cargo build --locked --config "${build}/vendor.config.toml"`. The crates move with the project's version, so such a package can follow its releases.
+- cixd asks `cbs lock` for the list once the archive is verified, fetches each crate through the source cache, and checks each against the lockfile's checksum. It never reads a lockfile itself. A dependency from git, another registry or without a checksum stops the package, named.
+- Needs cbs v0.1.140.
+
 ### The source cache keeps to its limit, and swap says whether it is on
 
 - **A source cache of more than 4096 files was neither counted nor emptied beyond them,** so it grew past `source_max_bytes` without end (#848). The walk now holds every file, for sources and artifacts alike. A box over its limit removes the least recently used sources at its first walk.

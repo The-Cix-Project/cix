@@ -212,6 +212,30 @@ static int stage_source_tarball(const char *scratch_dir, const char *name, const
 	return compute_file_sha256(out_tarball_path, out_sha256, sha256_size);
 }
 
+/* ADR-0430: a project named `name`, version 1.0, whose Cargo.lock holds its
+ * own entry (no source, so nothing to fetch) and `entry`. */
+static int stage_lock_project(const char *scratch_dir, const char *name, const char *entry,
+                              char *out_path, size_t out_path_size, char *out_sha256,
+                              size_t sha256_size)
+{
+	char path[PATH_MAX];
+	FILE *f;
+
+	if (run_cmd("mkdir -p '%s/%s-1.0'", scratch_dir, name) != 0)
+		return -1;
+	snprintf(path, sizeof(path), "%s/%s-1.0/Cargo.lock", scratch_dir, name);
+	f = fopen(path, "w");
+	if (f == NULL)
+		return -1;
+	fprintf(f, "version = 3\n\n[[package]]\nname = \"%s\"\nversion = \"1.0.0\"\n\n%s", name, entry);
+	if (fclose(f) != 0)
+		return -1;
+	snprintf(out_path, out_path_size, "%s/%s-1.0.tarball", scratch_dir, name);
+	if (run_cmd("tar -cf '%s' -C '%s' '%s-1.0'", out_path, scratch_dir, name) != 0)
+		return -1;
+	return compute_file_sha256(out_path, out_sha256, sha256_size);
+}
+
 /*
  * ADR-0309 clause 3: the fixtures that BUILD are CPDL.
  *
@@ -235,7 +259,8 @@ static int stage_source_tarball(const char *scratch_dir, const char *name, const
  */
 static int publish_cpdl_recipe(const struct cix_client *c, const char *name, const char *version,
                                const char *source_url, const char *sha256,
-                               const char *build_body, const char *install_body)
+                               const char *items, const char *build_body,
+                               const char *install_body)
 {
 	char content[4096];
 	struct json_writer w;
@@ -254,6 +279,7 @@ static int publish_cpdl_recipe(const struct cix_client *c, const char *name, con
 	         "            sha256 \"%s\"\n"
 	         "        }\n"
 	         "    }\n"
+	         "%s"
 	         "\n"
 	         "    requires {\n"
 	         "        build {\n"
@@ -273,7 +299,7 @@ static int publish_cpdl_recipe(const struct cix_client *c, const char *name, con
 	         "%s"
 	         "    }\n"
 	         "}\n",
-	         name, version, name, source_url, sha256, build_body, install_body);
+	         name, version, name, source_url, sha256, items, build_body, install_body);
 
 	jw_init(&w);
 	jw_obj_open(&w);
@@ -405,7 +431,7 @@ static int publish_hello_recipe(const struct cix_client *c, const char *name, co
 	         "        mkdir \"${dest}/usr/bin\" chmod 0755\n"
 	         "        copy \"${src}/%s/%s-%s/hello\" to \"${dest}/usr/bin/%s\"\n",
 	         name, name, version, name);
-	return publish_cpdl_recipe(c, name, version, source_url, sha256, build_body, install_body);
+	return publish_cpdl_recipe(c, name, version, source_url, sha256, "", build_body, install_body);
 }
 
 /*
@@ -1110,6 +1136,97 @@ int main(void)
 		cix_response_free(&r);
 	}
 
+	/* --- scenario 6e (ADR-0430): a recipe that names its project's own
+	 * lockfile. cixd asks cbs what the lockfile pins, takes the crate from
+	 * the source cache (a build container's daemon has no network), and
+	 * the build finds it unpacked. A git dependency is refused by name. --- */
+	if (geteuid() != 0) {
+		printf("scenario 6e (ADR-0430): skipped: needs root\n");
+	} else {
+		static const char lock_item[] = "    lock \"cargo\" {\n"
+		                                "        source \"%s\"\n"
+		                                "        file \"%s-${version}/Cargo.lock\"\n"
+		                                "        into \"${build}/vendor\"\n"
+		                                "    }\n";
+		static const char lock_install[] =
+		    "        mkdir \"${dest}/usr/share/locked\" parents\n"
+		    "        copy \"${build}/vendor/onecrate-1.0.0/Cargo.toml\" to "
+		    "\"${dest}/usr/share/locked/crate.toml\"\n"
+		    "        copy \"${build}/vendor.config.toml\" to "
+		    "\"${dest}/usr/share/locked/config.toml\"\n";
+		char crate[PATH_MAX], crate_sha[128], project[PATH_MAX], project_sha[128];
+		char item[512], entry[512], locked_url[600];
+		const char *err;
+
+		snprintf(crate, sizeof(crate), "%s/onecrate-1.0.0.crate", scratch_dir);
+		CHECK(run_cmd("mkdir -p '%s/onecrate-1.0.0' && echo '[package]' > "
+		              "'%s/onecrate-1.0.0/Cargo.toml' && tar -cf '%s' -C '%s' onecrate-1.0.0",
+		              scratch_dir, scratch_dir, crate, scratch_dir) == 0 &&
+		              compute_file_sha256(crate, crate_sha, sizeof(crate_sha)) == 0 &&
+		              run_cmd("mkdir -p '%s/source-cache' && cp '%s' '%s/source-cache/%s'",
+		                      g_pkg_state_dir, crate, g_pkg_state_dir, crate_sha) == 0,
+		      "ADR-0430: a crate archive in the source cache");
+
+		snprintf(entry, sizeof(entry),
+		         "[[package]]\nname = \"onecrate\"\nversion = \"1.0.0\"\n"
+		         "source = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
+		         "checksum = \"%s\"\n",
+		         crate_sha);
+		CHECK(stage_lock_project(scratch_dir, "lockproj", entry, project, sizeof(project),
+		                         project_sha, sizeof(project_sha)) == 0,
+		      "ADR-0430: a project whose lockfile pins that crate");
+		snprintf(item, sizeof(item), lock_item, "lockproj", "lockproj");
+		snprintf(locked_url, sizeof(locked_url), "%s", test_http_src(project));
+		CHECK(publish_cpdl_recipe(&client, "lockproj", "1.0", locked_url, project_sha, item,
+		                          "        run \"true\" {\n        }\n", lock_install) == 0,
+		      "ADR-0430: publish a recipe that names the lockfile");
+		memset(&r, 0, sizeof(r));
+		CHECK(cix_client_request(&client, "POST", "/v1/pkg/install",
+		                         "{\"name\":\"lockproj\",\"image\":\"imgF\"}", &r) == 0 &&
+		              r.status == 202,
+		      "ADR-0430: install it");
+		cix_response_free(&r);
+		CHECK(wait_for_pkg_state(&client, "lockproj", "imgF", "installed", 300) == 0,
+		      "ADR-0430: it builds with the crate its lockfile pins, unpacked for it");
+		memset(&r, 0, sizeof(r));
+		CHECK(cix_client_request(&client, "GET",
+		                         "/v1/system/logs?source=cixd&regex=its%20lockfile%20pins", NULL,
+		                         &r) == 0 &&
+		              r.status == 200 && r.body != NULL &&
+		              strstr(r.body, "1 crate(s) its lockfile pins are here and verified, 1 of "
+		                             "them from the source cache") != NULL,
+		      "ADR-0430: the log says how many crates came, and from where");
+		cix_response_free(&r);
+
+		CHECK(stage_lock_project(scratch_dir, "lockgit",
+		                         "[[package]]\nname = \"gitdep\"\nversion = \"1.0.0\"\n"
+		                         "source = \"git+https://example.invalid/g.git?rev=abc#abc\"\n",
+		                         project, sizeof(project), project_sha,
+		                         sizeof(project_sha)) == 0,
+		      "ADR-0430: a project whose lockfile pins a git dependency");
+		snprintf(item, sizeof(item), lock_item, "lockgit", "lockgit");
+		snprintf(locked_url, sizeof(locked_url), "%s", test_http_src(project));
+		CHECK(publish_cpdl_recipe(&client, "lockgit", "1.0", locked_url, project_sha, item,
+		                          "        run \"true\" {\n        }\n", lock_install) == 0,
+		      "ADR-0430: publish its recipe");
+		memset(&r, 0, sizeof(r));
+		CHECK(cix_client_request(&client, "POST", "/v1/pkg/install",
+		                         "{\"name\":\"lockgit\",\"image\":\"imgF\"}", &r) == 0 &&
+		              r.status == 202,
+		      "ADR-0430: install it too");
+		cix_response_free(&r);
+		CHECK(wait_for_pkg_state(&client, "lockgit", "imgF", "failed", 60) == 0,
+		      "ADR-0430: a git dependency stops the package");
+		memset(&r, 0, sizeof(r));
+		CHECK(cix_client_request(&client, "GET", "/v1/pkg/lockgit@imgF", NULL, &r) == 0 &&
+		              r.status == 200 && (err = json_str_field(r.json, "error")) != NULL &&
+		              strstr(err, "gitdep") != NULL,
+		      "ADR-0430: and its error names that dependency");
+		if (r.body != NULL && strstr(r.body, "gitdep") == NULL)
+			fprintf(stderr, "      it said: %.400s\n", r.body);
+		cix_response_free(&r);
+	}
+
 	/* --- scenario 6: cache-clear, both caches (ADR-0382) --- */
 	memset(&r, 0, sizeof(r));
 	CHECK(cix_client_request(&client, "DELETE", "/v1/pkg/cache", NULL, &r) == 0 && r.status == 204,
@@ -1511,7 +1628,7 @@ int main(void)
 					 * root of the staged tree, not under usr/bin, so
 					 * this one does not use publish_hello_recipe(). */
 					hb_ok = publish_cpdl_recipe(
-					                &client, "hbpush", "1.0", test_http_src(hb_tarball), hb_sha256,
+					                &client, "hbpush", "1.0", test_http_src(hb_tarball), hb_sha256, "",
 					                "        cd \"${src}/hbpush/hbpush-1.0\" {\n"
 					                "            run \"tcc\" {\n"
 					                "                \"-o\" \"hello\" \"hello.c\"\n"
