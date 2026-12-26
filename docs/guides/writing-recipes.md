@@ -116,6 +116,31 @@ sources {
 - **`{{REPO_TOKEN}}` in a url** (#60). The literal string is replaced at fetch time with the token of the source that owns the package (`cixctl pkg source set NAME --token=`, ADR-0324; never another source's). A recipe that fetches from a private forge can then be committed in its final, working form with no credential in it. An absent token leaves the url unchanged.
 - **A source that needs preparing first** — vendored Go modules, a submodule merged in, a generated file — is assembled once and published to cix-cache as `<name>-src-<version>-<release>`; the source's `url` names it and its `sha256` approves the exact bytes, with the assembly steps written out in the recipe's header comment. See the [cix-recipes README](https://github.com/The-Cix-Project/cix-recipes) for the convention (#262), and `glauth@2.4.0-7.cbs` for a worked example.
 
+### A project's own lockfile
+
+A Rust application pins every crate it builds with, and its checksum, in its `Cargo.lock`. Name that file instead of repeating it ([ADR-0430](../adr/0430-a-recipe-reads-a-projects-own-lockfile.md)):
+
+```cbs
+lock "cargo" {
+    source "app"
+    file "app-${version}/Cargo.lock"
+    into "${build}/vendor"
+}
+```
+
+`source` is one of the recipe's sources, `file` is the lockfile's path inside that archive, and `into` is a directory under `${build}`. The build then finds each crate unpacked there, and a cargo configuration beside it that points at them and turns the network off:
+
+```cbs
+run "cargo" {
+    "build" "--release" "--locked"
+    "--config" "${build}/vendor.config.toml"
+}
+```
+
+- cixd fetches the crates before the build, through the source cache, and checks each against the lockfile's checksum. When the package follows its releases, the crates move with it.
+- Only crates from crates.io with a checksum are read. A dependency from git or another registry, or one with no checksum, stops the package, and the error names it. A project that has any of those still declares its crates as sources ([ADR-0400](../adr/0400-a-crate-is-a-declared-source.md)).
+- The artifact's manifest lists every crate it was built from.
+
 ### Upstream: how a package rolls
 
 A recipe that declares `upstream` can be discovered and rolled automatically ([ADR-0323](../adr/0323-every-package-can-roll-discovery-authentication-and-a-green-build.md)); one that declares none is updated by a person. Two shapes from the corpus:
