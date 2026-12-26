@@ -102,6 +102,9 @@ static pid_t start_daemon(void)
 		return -1;
 	}
 	if (pid == 0) {
+		/* As on an installed host, whose control-plane root has no /tmp:
+		 * whatever cixd runs must be given its scratch space (ADR-0430). */
+		setenv("TMPDIR", "/no-such-directory", 1);
 		execve("build/cixd", dargv, environ);
 		perror("execve build/cixd");
 		_exit(127);

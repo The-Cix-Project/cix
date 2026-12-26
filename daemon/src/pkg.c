@@ -12633,7 +12633,7 @@ static int lock_sources_fetch(int chain_idx, const struct pkg_recipe *recipe,
 {
 	static char pair[PKG_LOCKS_MAX][PATH_MAX + PKG_NAME_MAX];
 	char *argv[2 * PKG_LOCKS_MAX + 5];
-	char answer_path[PATH_MAX], why[384];
+	char answer_path[PATH_MAX], scratch[PATH_MAX], why[384];
 	struct cbs_explain *ex;
 	struct cbs_lock_list list;
 	char *buf = NULL;
@@ -12693,7 +12693,24 @@ static int lock_sources_fetch(int chain_idx, const struct pkg_recipe *recipe,
 		snprintf(err, err_size, "out of memory");
 		return -1;
 	}
-	if (run_cbs(argv, "lock", buf, PKG_LOCK_ANSWER_MAX, &len, why, sizeof(why)) != 0) {
+	/*
+	 * `cbs lock` unpacks the lockfile into a scratch directory under
+	 * TMPDIR, or /tmp, and the control-plane root has no /tmp: the first
+	 * real recipe failed with "cannot make a scratch directory" (site box,
+	 * 2026-12-26). It gets one of this slot's own, removed before it is
+	 * made, so what a killed fetch left goes too. setenv() reaches only
+	 * this fetch child.
+	 */
+	snprintf(scratch, sizeof(scratch), "%s/c%d-lock-scratch", g_sources_dir, chain_idx);
+	cix_btrfs_subvol_delete_or_rmtree(scratch);
+	if (persist_mkdir_p(scratch) != 0 || setenv("TMPDIR", scratch, 1) != 0) {
+		snprintf(err, err_size, "could not make %s: %s", scratch, strerror(errno));
+		free(buf);
+		return -1;
+	}
+	k = run_cbs(argv, "lock", buf, PKG_LOCK_ANSWER_MAX, &len, why, sizeof(why));
+	cix_btrfs_subvol_delete_or_rmtree(scratch);
+	if (k != 0) {
 		snprintf(err, err_size, "the project's lockfile: %s", why);
 		free(buf);
 		return -1;
