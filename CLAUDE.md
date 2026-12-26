@@ -325,6 +325,8 @@ Stated by the owner on 2026-09-26: *"I think it's 0.2.57 release 358, right? But
 
   The recipe passes `${version}-${release}` and not `${version}`, because the latter reports `0.3.0` for every release in the line and makes two builds indistinguishable in `cixctl boot`.
 
+- **Worca may publish Cix releases by itself** (the owner, 2026-12-26: *"yep!"*), on the terms this session has: the full suite passed on that exact commit, the box is healthy before, and it is checked afterwards (the switch, the containers, the vpns, and what the release changed). The login that publishes is Worca's own and never its workers'. It covers releases only: moving the version, stopping the vpns, a reboot by hand and who has access stay the owner's. Until Worca can make the check afterwards, this session makes it.
+
 - **A release is tagged, then its recipe names that tag's public archive, whoever writes the recipe, Worca included.** The order is: compile probe green, tag pushed, recipe with `https://github.com/The-Cix-Project/cix/archive/<version>-<release>.tar.gz`. 0.3.0-5 and 0.3.0-6 were published on 2026-12-19 with no tag and a private forge's url, so nobody outside could rebuild them; both were tagged afterwards. `test_release_source` in cix-recipes refuses it now.
 - **A commit subject and a CHANGELOG entry here are public.** An automated landing copies its ticket's title into both, so a ticket on this repository never names a network, container, disk UUID or person of a site. Entries go at the top of CHANGELOG.md, whole, never cut to a length.
 
