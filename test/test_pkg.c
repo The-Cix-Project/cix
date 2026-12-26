@@ -519,7 +519,7 @@ static int write_recipe(const struct cix_client *c, const char *name, const char
 	          * coreutils is in the declared build tools above, so
 	          * `sleep` is genuinely present rather than assumed.
 	          */
-	         (strcmp(name, "slowhold") == 0 || strcmp(name, "hbconcurrent") == 0)
+	         (strcmp(name, "slowhold") == 0 || strcmp(name, "slowdep") == 0 || strcmp(name, "hbconcurrent") == 0)
 	                 ? "            run \"sleep\" {\n"
 	                   "                \"5\"\n"
 	                   "            }\n"
@@ -7567,20 +7567,24 @@ skip_hostbuild:
 
 	/*
 	 * #701 and ADR-0393 (#711): two installs into one image that share a
-	 * dependency. The first chain installs slowhold (it sleeps) before
-	 * its target; the second, sent while it does, used to queue slowhold
+	 * dependency. The first chain installs slowdep (it sleeps) before
+	 * its target; the second, sent while it does, used to queue slowdep
 	 * again in a second build slot (#701), then was refused with a 409
 	 * the operator had to re-issue. Now it waits in the install queue,
 	 * answered 202 with its position, and starts by itself when the
 	 * first ends. Ten slots are free here, so a full slot table is not
-	 * what holds it.
+	 * what holds it. slowdep is this case's own, so that it is really
+	 * built: slowhold is in the cache by now, installs in a moment, and on
+	 * a busy host was done before the last request below (0.3.0-45's own
+	 * build, 2026-12-26: 202 where 409 was expected).
 	 */
 	{
 		char st701[32];
 
 		if (create_image(&client, "img701") != 0 ||
-		    write_recipe(&client, "uses701a", "1.0", tarball_path, sha256, "slowhold") != 0 ||
-		    write_recipe(&client, "uses701b", "1.0", tarball_path, sha256, "slowhold") != 0) {
+		    write_recipe(&client, "slowdep", "1.0", tarball_path, sha256, "") != 0 ||
+		    write_recipe(&client, "uses701a", "1.0", tarball_path, sha256, "slowdep") != 0 ||
+		    write_recipe(&client, "uses701b", "1.0", tarball_path, sha256, "slowdep") != 0) {
 			fprintf(stderr, "FAIL: #701 setup\n");
 			ok = 0;
 		} else {
@@ -7596,10 +7600,10 @@ skip_hostbuild:
 			if (cix_client_request(&client, "POST", "/v1/pkg/install",
 			                       "{\"name\":\"uses701b\",\"image\":\"img701\"}", &r) != 0 ||
 			    r.status != 202 || r.body == NULL || strstr(r.body, "\"queued\":true") == NULL ||
-			    strstr(r.body, "slowhold") == NULL) {
+			    strstr(r.body, "slowdep") == NULL) {
 				fprintf(stderr,
-				        "FAIL: #711 a second install sharing slowhold answered %d (%s), "
-				        "expected 202 queued, naming slowhold\n",
+				        "FAIL: #711 a second install sharing slowdep answered %d (%s), "
+				        "expected 202 queued, naming slowdep\n",
 				        r.status, r.body != NULL ? r.body : "");
 				ok = 0;
 			}
@@ -7625,12 +7629,12 @@ skip_hostbuild:
 			/* The first finishes, and the queued second then starts with no
 			 * further request. A chain's target has no record while its
 			 * dependency builds, so its GET answers 404 until then, which
-			 * poll_pkg_state() takes as the end: wait for slowhold in this
+			 * poll_pkg_state() takes as the end: wait for slowdep in this
 			 * image first, then for each target's record (probe 795). */
 			st701[0] = '\0';
-			if (poll_pkg_state(&client, "slowhold@img701", st701, sizeof(st701), 300) != 0 ||
+			if (poll_pkg_state(&client, "slowdep@img701", st701, sizeof(st701), 300) != 0 ||
 			    strcmp(st701, "installed") != 0) {
-				fprintf(stderr, "FAIL: #701 slowhold@img701 ended '%s'\n", st701);
+				fprintf(stderr, "FAIL: #701 slowdep@img701 ended '%s'\n", st701);
 				ok = 0;
 			}
 			{
