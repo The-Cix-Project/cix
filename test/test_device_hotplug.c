@@ -310,6 +310,26 @@ static int check_reapply_of_a_holder(struct cix_client *client, const char *devi
 	memset(&r, 0, sizeof(r));
 	cix_client_request(client, "DELETE", "/v1/containers/devheld", NULL, &r);
 	cix_response_free(&r);
+	/*
+	 * The delete is answered while the container is still stopping, and it
+	 * holds the device until it has gone: the caller gives that device to
+	 * another container next. On a busy host that was a 409 (compile probe
+	 * 0.3.0-97, load 20). Longer than the 15 s a container is given to stop.
+	 */
+	for (i = 0; i < 300; i++) {
+		memset(&r, 0, sizeof(r));
+		status = cix_client_request(client, "GET", "/v1/containers/devheld", NULL, &r) == 0
+		                 ? r.status
+		                 : 0;
+		cix_response_free(&r);
+		if (status == 404 && held_by_says(client, device, NULL) == 1)
+			break;
+		usleep(100000);
+	}
+	if (i == 300) {
+		fprintf(stderr, "FAIL: #817: devheld still holds %s 30 s after its delete\n", device);
+		ok = 0;
+	}
 	return ok;
 }
 
