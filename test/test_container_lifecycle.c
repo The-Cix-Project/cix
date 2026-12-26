@@ -739,6 +739,11 @@ int main(void)
 		memset(&r, 0, sizeof(r));
 		cix_client_request(&client, "DELETE", "/v1/containers/lc3", NULL, &r);
 		cix_response_free(&r);
+		/* The next case creates lc3 again, which waits for the name. */
+		if (!wait_status(&client, "/v1/containers/lc3", NULL, 404)) {
+			fprintf(stderr, "FAIL: lc3 was not gone after its delete\n");
+			ok = 0;
+		}
 	}
 
 	/* 8. cpu_max (Part 1 of the bare-metal-readiness plan): a real

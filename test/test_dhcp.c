@@ -480,11 +480,12 @@ int main(void)
 		int i;
 
 		/* Stop is asynchronous -- wait for it to actually be gone
-		 * before asking for it back. */
-		for (i = 0; i < 60; i++) {
+		 * before asking for it back: gone, or a definition that reads
+		 * stopped. Twenty seconds, since a stop is given fifteen. */
+		for (i = 0; i < 100; i++) {
 			memset(&r, 0, sizeof(r));
 			if (cix_client_request(&client, "GET", "/v1/containers/dhcpsrv", NULL, &r) == 0 &&
-			    r.status == 404) {
+			    (r.status == 404 || (r.body != NULL && strstr(r.body, "\"status\":\"stopped\"") != NULL))) {
 				cix_response_free(&r);
 				break;
 			}

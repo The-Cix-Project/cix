@@ -768,11 +768,25 @@ int main(void)
 			memset(&r, 0, sizeof(r));
 			cix_client_request(&client, "POST", "/v1/containers/aliastls/stop", NULL, &r);
 			cix_response_free(&r);
-			sleep(2);
-			memset(&r, 0, sizeof(r));
-			if (cix_client_request(&client, "POST", "/v1/containers/aliastls/start", NULL, &r) !=
-			        0 ||
-			    (r.status != 200 && r.status != 201)) {
+			/* The start is refused until the stop has finished, which on a
+			 * busy host takes longer than any fixed wait (compile probe
+			 * 0.3.0-99: a 409 two seconds after the stop, load 20). A
+			 * container is given 15 s to stop. */
+			{
+				int tries;
+
+				for (tries = 0; tries < 300; tries++) {
+					memset(&r, 0, sizeof(r));
+					if (cix_client_request(&client, "POST", "/v1/containers/aliastls/start", NULL,
+					                       &r) == 0 &&
+					    r.status != 409)
+						break;
+					if (tries < 299)
+						cix_response_free(&r);
+					usleep(100000);
+				}
+			}
+			if (r.status != 200 && r.status != 201) {
 				fprintf(stderr, "FAIL: #778 restart aliastls, status=%d: %s\n", r.status,
 				        err_of(&r));
 				ok = 0;
