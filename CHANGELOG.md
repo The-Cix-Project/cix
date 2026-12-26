@@ -6,6 +6,10 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### Reading a lockfile works on an installed host
+
+- `cbs lock` needs a scratch directory, and an installed host has no `/tmp`, so every recipe that names a lockfile failed at its fetch on 0.3.0-43. cixd now gives it one of its own and removes it afterwards (ADR-0430).
+
 ### A recipe names a project's own lockfile (ADR-0430, stage 1)
 
 - **A Rust application's recipe no longer repeats every crate of its `Cargo.lock`.** It says `lock "cargo" { source "app" file "app-${version}/Cargo.lock" into "${build}/vendor" }`, and builds with `cargo build --locked --config "${build}/vendor.config.toml"`. The crates move with the project's version, so such a package can follow its releases.
