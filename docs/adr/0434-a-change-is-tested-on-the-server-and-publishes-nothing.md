@@ -4,6 +4,8 @@
 
 Proposed on 2026-12-27, and changed the same day after the ticket system's architect had read it (decisions 2, 4, 5 and 6). The owner wants Cix worked on through tickets instead of in a terminal (2026-12-26), and asked for that move. Nothing here is built. It becomes Accepted when the owner says so.
 
+**Not accepted as it stands.** The owner's answer on 2026-12-27, by way of the site's operator: *"I'm unsure, did we raise the bar sufficiently? Raise that bar!"* The weak point is that the wall, decision 10, comes last. It moves to the front: code that has not landed runs only in a virtual machine with its own kernel, no network and a disk that is thrown away. This text is rewritten once that has been measured on the site's hardware. [ADR-0435](0435-a-container-can-be-given-the-hosts-virtualisation.md) is what the measurement needs first.
+
 ## Context
 
 A change to Cix can be tested only on a Cix host. Today that is done by publishing a probe recipe and installing it, which needs `packages:write`. That permission also publishes Cix's own recipe, and publishing it changes the running host ([ADR-0380](0380-cix-is-followed-in-cix-root-and-a-release-is-a-publish.md)). So nobody can be given "may test" without "may change the host".
