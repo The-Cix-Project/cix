@@ -7774,3 +7774,19 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
 - On the site box, vaultwarden 1.37.5 built from a 98-line recipe with its 654 crates, first under a probe's name and then as `vaultwarden@1.37.5-5`, which is in service since 2026-12-27.
 - Compile probe `0.3.0-101` (876ec238) passed the full suite. Three runs before it failed on a busy host, two of them on tests that waited a fixed time for a container to stop; the first one's log was lost. The release's own build failed once more, on a test that needed an install to be still running, and passed the second time. All of those tests are corrected, the last one after the release.
 - The box switched in place on 2026-12-27, after the 30 minutes it waits for running builds had passed once.
+
+## Part 434: a container can be given `/dev/kvm` (0.3.0-46)
+
+**What shipped.** `misc:kvm` is a device record while the host has virtualisation, and a container that names it in `devices` gets the node (ADR-0435).
+
+**How it was verified.** The box switched in place on 2026-12-27 at 10:17 UTC. Containers holding only that device, with no network and no volumes, ran guests with a kernel of their own. A harmful test and one that wrecked its network, both inside a guest, left the host's networks, routes and devices as they were.
+
+## Part 435: a share of the processors, and two faults only a host's full rights show (0.3.0-47)
+
+**What shipped.** `cpu_weight`, a container's share of the processors while they are short. A program started by an exec session is an out-of-memory candidate again (#278 had missed it). A clean exit of cixd ends its procfuse server and mount.
+
+**How it was verified.**
+- `test_container_lifecycle`: a weight of 1000 reaches the container's own cgroup and reads back, and 0 is a 400 naming the field.
+- Cix's 167 release tests passed twice in a row on that exact commit (30ae0ce4), in four guests of one processor each: 16 min 10 s and 15 min 37 s. A first run of the same commit passed as well, in 12 min 23 s. The guests ran over the ordinary API, which is why ADR-0434, an operation for that, was withdrawn unbuilt.
+- The release's own build ran the suite once more in a build container. The box switched in place on 2026-12-27 at 18:16 UTC with 50 containers running, and 50 of them read `cpu_weight` 100.
+- An earlier trial with eight guests and no processor limit slowed every service on the box for about ten minutes the same day. A script had read a failed name lookup as "none running".
