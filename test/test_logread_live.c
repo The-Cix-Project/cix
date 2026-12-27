@@ -284,16 +284,32 @@ int main(void)
 		       now_ms() - tr);
 	}
 
-	/* 3. A client that leaves: its read is killed, and says so. */
-	fd = send_raw(NOMATCH);
-	if (fd < 0) {
-		fail("a filtered read can be sent", "");
-	} else {
-		int i, seen = 0;
+	/*
+	 * 3. A client that leaves: its read is killed, and says so.
+	 *
+	 * The pauses here and below are only there to let the daemon start.
+	 * On a busy host they last long enough for the read itself to finish,
+	 * and then there is nothing to kill and nobody waiting (2026-12-27, in
+	 * a virtual machine on a full server). So each case first makes sure
+	 * that it has what it is about, and tries again when it has not; how
+	 * long an effect takes is not what is claimed, so it may take long.
+	 */
+	{
+		int attempt, i, left = 0, seen = 0;
 
-		usleep(100000);
-		close(fd);
-		for (i = 0; i < 30 && !seen; i++) {
+		for (attempt = 0; attempt < 20 && !left; attempt++) {
+			fd = send_raw(NOMATCH);
+			if (fd < 0) {
+				fail("a filtered read can be sent", "");
+				break;
+			}
+			usleep(20000);
+			left = !answered_yet(fd);
+			close(fd);
+		}
+		if (!left)
+			fail("a read still runs when its client leaves", "it had answered, 20 times over");
+		for (i = 0; left && i < 300 && !seen; i++) {
 			usleep(100000);
 			memset(&r, 0, sizeof(r));
 			if (cix_client_request(&client, "GET", "/v1/system/logs?tail=40", NULL, &r) == 0 &&
@@ -302,33 +318,54 @@ int main(void)
 				seen = 1;
 			cix_response_free(&r);
 		}
-		if (!seen)
-			fail("a read whose client left is killed", "no helper end logged within 3 s");
+		if (left && !seen)
+			fail("a read whose client left is killed", "no helper end logged within 30 s");
 	}
 
-	/* 4. Two run, sixteen wait, and the nineteenth is told to retry. */
+	/* 4. Two run, sixteen wait, and the nineteenth is told to retry. An
+	 * attempt in which a read has already answered 200 had a free place,
+	 * so it says nothing, and is made again. */
 	{
-		int fds[19], i, answered = 0, busy = 0;
+		int attempt, held = 0, answered = 0, busy = 0, done = 0;
 
-		for (i = 0; i < 19; i++)
-			fds[i] = send_raw(NOMATCH);
-		usleep(300000);
-		for (i = 0; i < 19; i++) {
-			if (fds[i] < 0 || !answered_yet(fds[i]))
-				continue;
-			answered++;
-			status = read_raw(fds[i], buf, sizeof(buf), 1000, &body);
-			if (status == 503 && strstr(buf, "Retry-After: 1") != NULL)
-				busy++;
+		for (attempt = 0; attempt < 20 && !held; attempt++) {
+			int fds[19], i;
+
+			answered = busy = done = 0;
+			for (i = 0; i < 19; i++)
+				fds[i] = send_raw(NOMATCH);
+			for (i = 0; i < 100 && busy == 0 && done == 0; i++) {
+				int k;
+
+				usleep(10000);
+				for (k = 0; k < 19; k++) {
+					if (fds[k] < 0 || !answered_yet(fds[k]))
+						continue;
+					answered++;
+					status = read_raw(fds[k], buf, sizeof(buf), 5000, &body);
+					close(fds[k]);
+					fds[k] = -1;
+					if (status == 503 && strstr(buf, "Retry-After: 1") != NULL)
+						busy++;
+					else if (status == 200)
+						done++;
+				}
+			}
+			held = busy == 1 && done == 0 && answered == 1;
+			for (i = 0; i < 19; i++)
+				if (fds[i] >= 0)
+					close(fds[i]);
+			if (!held && done == 0)
+				break; /* nothing finished early: this answer is the daemon's */
+			if (!held)
+				usleep(500000); /* the abandoned reads end first */
 		}
-		if (answered != 1 || busy != 1) {
-			snprintf(detail, sizeof(detail), "%d answered at once, %d of them 503", answered,
-			         busy);
-			fail("the read past 2 running and 16 waiting is answered 503 at once", detail);
+		if (!held) {
+			snprintf(detail, sizeof(detail),
+			         "the last attempt: %d answered, %d of them 503, %d already done", answered,
+			         busy, done);
+			fail("the read past 2 running and 16 waiting is answered 503", detail);
 		}
-		for (i = 0; i < 19; i++)
-			if (fds[i] >= 0)
-				close(fds[i]);
 	}
 
 	/* After all that: health, at once. */
