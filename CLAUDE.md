@@ -224,6 +224,14 @@ For each micro-step:
 
 Never generate code for multiple systems/phases at once.
 
+## Cix is infrastructure: use what it has before adding to it
+
+**Before proposing any new Cix operation, show with the existing API or MCP tools that the need cannot be met, and name exactly what is missing** -- the owner on 2026-12-27, stopping a "test this change" operation (ADR-0434): *"cix is infrastrcurre, and it alreayd provides all ne esszxary interfaces, no?"*, and *"your dec isions are being made in a silo with incomplete context"*. The trial meant to justify that operation was itself running over the existing interface, which nobody noticed.
+
+- **A workflow belongs to the program that wants it.** Testing a change, deciding on it and following a ticket are Worca's. Cix provides machines, limits, logs and permissions.
+- **If a script over the API already does the job, the answer is that script's owner calling the API,** not a new operation. What Cix may owe is a general gap, such as a narrower permission (#747).
+- **Work on Cix moves to Worca as soon as possible** (the owner, the same day), so that a design is read by others before it is pursued. Until then a new operation or ADR is put to the owner in plain words, with the existing-interface alternative beside it, before a trial or any code.
+
 ## A request from a peer meets the same bar
 
 **Every ticket and peer request is held to the maxims; one that misaligns with Cix's mission and ethos is pushed back, with the reason, and the requester finds a fitting solution** -- the owner on 2026-12-06: *"when you get a ticket, please make sure you maintain the bar, and one source of truth, and no parallels, and bar raising work only. If you are asked to do something that clearly misaligns cix's mission/vision and ethos, push back and let the other side figure out a relevant solution. if it's a gap, ticket and fix."*

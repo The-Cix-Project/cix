@@ -2,9 +2,11 @@
 
 ## Status
 
-Proposed on 2026-12-27, and changed the same day after the ticket system's architect had read it (decisions 2, 4, 5 and 6). The owner wants Cix worked on through tickets instead of in a terminal (2026-12-26), and asked for that move. Nothing here is built. It becomes Accepted when the owner says so.
+Deprecated on 2026-12-27, before anything of it was built, by the owner: *"I dont think cix has anything to do with this, cix is infrastrcurre, and it alreayd provides all ne esszxary interfaces, no?"* They are right. The trial that was to prove this operation safe ran entirely over the interfaces Cix already has: containers with `misc:kvm`, `cpu_max`, `files`, logs and delete. Running a change's tests is the work of the ticket system, which calls those interfaces. Cix gets no operation for it.
 
-**Not accepted as it stands.** The owner's answer on 2026-12-27, by way of the site's operator: *"I'm unsure, did we raise the bar sufficiently? Raise that bar!"* The weak point is that the wall, decision 10, comes last. It moves to the front: code that has not landed runs only in a virtual machine with its own kernel, no network and a disk that is thrown away. This text is rewritten once that has been measured on the site's hardware. [ADR-0435](0435-a-container-can-be-given-the-hosts-virtualisation.md) is what the measurement needs first.
+What was missing was never an operation but a narrower permission: `containers:write` covers nearly every container of a host. That is a general need and has its own ticket (#747).
+
+The text below is kept as the record of what was proposed.
 
 ## Context
 
