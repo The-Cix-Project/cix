@@ -7764,3 +7764,13 @@ Verified: full clean rebuild (`-Wall -Werror`, zero warnings across 67 build tar
 - `test_pkg_cache`: a project whose lockfile pins one crate builds with that crate, unpacked by cbs in the build. One that pins a git dependency stops, and its error names the dependency.
 - Compile probe `0.3.0-91` (91108d4b) passed the full suite, and the release switched the site box in place on 2026-12-26. Swap still read as on after that switch (#849).
 - Not in it: the author stage does not yet resolve a new release's lockfile before it commits the recipe (decision 4). Such a release fails at its fetch instead, and nothing installed changes.
+
+## Part 433: Rust packages can follow their releases (0.3.0-44, 0.3.0-45)
+
+**What shipped.** `cbs lock` works on an installed host, which has no `/tmp` (0.3.0-44). A new release whose lockfile cannot be resolved is not written (0.3.0-45, ADR-0430 decision 4). An install served from the cache leaves no build log (#851).
+
+**How it was verified.**
+- `test_pkg_cache` runs its daemon without a usable temporary directory, as a host is. `test_pkg`: a release that pins a git dependency stops with the dependency named, and the next one, which resolves, is written.
+- On the site box, vaultwarden 1.37.5 built from a 98-line recipe with its 654 crates, first under a probe's name and then as `vaultwarden@1.37.5-5`, which is in service since 2026-12-27.
+- Compile probe `0.3.0-101` (876ec238) passed the full suite. Three runs before it failed on a busy host, two of them on tests that waited a fixed time for a container to stop; the first one's log was lost. The release's own build failed once more, on a test that needed an install to be still running, and passed the second time. All of those tests are corrected, the last one after the release.
+- The box switched in place on 2026-12-27, after the 30 minutes it waits for running builds had passed once.
