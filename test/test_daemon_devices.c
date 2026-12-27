@@ -307,8 +307,10 @@ int main(void)
 						if (*p == ':')
 							colons++;
 					}
-					if (colons != 2 || dev_path == NULL ||
-					    strncmp(dev_path, "/dev/dri/", 9) != 0) {
+					/* gpu:kfd is the one that is not a card's (ADR-0344). */
+					if (!str_eq(id, "gpu:kfd") &&
+					    (colons != 2 || dev_path == NULL ||
+					     strncmp(dev_path, "/dev/dri/", 9) != 0)) {
 						fprintf(stderr,
 						        "FAIL: gpu device entry %zu malformed (id=%s "
 						        "dev_path=%s)\n",
@@ -335,10 +337,10 @@ int main(void)
 	}
 	cix_response_free(&r);
 
-	/* 2b. Phase 14 part 1 (ADR-0028): a bare "gpu:0" logical id, with no
-	 * GPU discovered on this host at all, is a real, deterministic
+	/* 2b. Phase 14 part 1 (ADR-0028): a bare "gpu:99" logical id, with no such
+	 * GPU on this host (no host has a hundred), is a deterministic
 	 * exercise of device_find_group()'s own empty-expansion fallback
-	 * path (no exact match, no "gpu:0:*" prefix matches either) --
+	 * path (no exact match, no "gpu:99:*" prefix matches either) --
 	 * fully provable here regardless of hardware, unlike the positive
 	 * "grouped id expands into real grants" path (see ADR-0028's own
 	 * Consequences for why that part isn't testable in this sandbox). */
@@ -346,10 +348,10 @@ int main(void)
 	if (cix_client_request(&client, "POST", "/v1/containers",
 	                       "{\"name\":\"devgpubad\",\"image\":\"devicestest\","
 	                       "\"services\":[{\"name\":\"main\",\"on_exit\":\"fail-container\",\"cmd\":[\"/bin/daemon_child\",\"0\",\"0\"]}],"
-	                       "\"devices\":[\"gpu:0\"]}",
+	                       "\"devices\":[\"gpu:99\"]}",
 	                       &r) != 0 ||
 	    r.status != 400) {
-		fprintf(stderr, "FAIL: devices:[\"gpu:0\"] with no GPU discovered expected 400, got "
+		fprintf(stderr, "FAIL: devices:[\"gpu:99\"] with no such GPU expected 400, got "
 		                "%d\n",
 		        r.status);
 		ok = 0;

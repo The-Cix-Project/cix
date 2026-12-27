@@ -206,6 +206,7 @@ DAEMON_SELFTESTS_2 = \
 	$(BUILD)/test_container_stats \
 	$(BUILD)/test_handover \
 	$(BUILD)/test_daemon \
+	$(BUILD)/test_daemon_devices \
 	$(BUILD)/test_daemon_net \
 	$(BUILD)/test_device_hotplug \
 	$(BUILD)/test_devices \
