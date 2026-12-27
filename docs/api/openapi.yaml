@@ -23707,6 +23707,7 @@ components:
             (an NVMe controller's own char node), "disk:{name}" for a
             disk or a partition, "gpu:{index}:{node-name}" for a DRM
             node, "gpu:kfd" for the one host-wide ROCm compute node,
+            "misc:kvm" for the processor's virtualisation, /dev/kvm (ADR-0435),
             "phy:{name}" for a wireless PHY, and "net:{ifname}" for a
             network interface. The kernel gives an interface's name to the
             next card once a container has taken it, so one held by a
@@ -23718,13 +23719,15 @@ components:
             parent devices).
         bus:
           type: string
-          enum: [usb, pci, disk, gpu, phy, net]
+          enum: [usb, pci, disk, gpu, phy, net, misc]
           description: >
             Which walk reported the record. "net" entries are real,
             physically-backed interfaces only; an interface the kernel
             creates (bridges, veths, Cix's own networks) is never
             listed. "phy" is a wireless PHY, the unit a radio moves into
-            a container as (ADR-0265).
+            a container as (ADR-0265). "misc" is
+            a host-wide node that belongs to no hardware of its own; the
+            one there is, is "misc:kvm".
         parent:
           type: string
           description: >

@@ -640,6 +640,7 @@
 				<button type="button" class="tab-button" data-tab="disk" id="dev-tab-disk">Disk</button>
 				<button type="button" class="tab-button" data-tab="net" id="dev-tab-net">Network</button>
 				<button type="button" class="tab-button" data-tab="gpu" id="dev-tab-gpu">GPU</button>
+				<button type="button" class="tab-button" data-tab="misc" id="dev-tab-misc">Host</button>
 			</div>
 			<div class="tab-panel" id="dev-panel-usb" data-tab="usb">
 				<h3>Automatic mode switching</h3>
@@ -670,6 +671,12 @@
 			<div class="tab-panel" id="dev-panel-gpu" data-tab="gpu" hidden>
 				<p class="hint">A GPU is granted to a container by its group id, <code>gpu:N</code>, which grants every node listed with it.</p>
 				<table id="dev-gpu">
+					<tbody><tr><td colspan="6" class="empty">Reading&hellip;</td></tr></tbody>
+				</table>
+			</div>
+			<div class="tab-panel" id="dev-panel-misc" data-tab="misc" hidden>
+				<p class="hint">What the host offers as a whole rather than as a piece of hardware. A container given <code>misc:kvm</code> can run virtual machines.</p>
+				<table id="dev-misc">
 					<tbody><tr><td colspan="6" class="empty">Reading&hellip;</td></tr></tbody>
 				</table>
 			</div>

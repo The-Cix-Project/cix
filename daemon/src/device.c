@@ -21,6 +21,8 @@
 /* The one shared, system-wide ROCm/HSA compute device -- see
  * enumerate_gpu()'s own comment on why this isn't a per-card DRM node. */
 #define KFD_CLASS_DEV "/sys/class/kfd/kfd"
+/* The one host-wide virtualisation device (enumerate_misc()). */
+#define KVM_CLASS_DEV "/sys/class/misc/kvm"
 /* A generous fixed bound on distinct physical GPUs in one host --
  * mirrors CONTAINER_MAX_DEVICES's own "generous fixed bound" reasoning
  * (container.h), not a real hardware limit. */
@@ -915,6 +917,36 @@ static void enumerate_gpu(struct discovered_device *out, int cap, int *count)
 }
 
 /*
+ * /dev/kvm (ADR-0435): the processor's virtualisation, one node for the
+ * whole host and no hardware of its own, so "misc:kvm" has no parent. A
+ * container given it can run virtual machines at the processor's speed.
+ * Every machine is its opener's own, so any number of containers may hold
+ * it at once, like gpu:kfd. Absent while no kvm module is loaded.
+ */
+static void enumerate_misc(struct discovered_device *out, int cap, int *count)
+{
+	struct discovered_device *e;
+	char devbuf[32];
+	unsigned int major, minor;
+
+	if (*count >= cap || read_sysfs_attr(KVM_CLASS_DEV "/dev", devbuf, sizeof(devbuf)) != 0 ||
+	    sscanf(devbuf, "%u:%u", &major, &minor) != 2)
+		return;
+	e = &out[(*count)++];
+	memset(e, 0, sizeof(*e));
+	snprintf(e->bus, sizeof(e->bus), "misc");
+	snprintf(e->id, sizeof(e->id), "misc:kvm");
+	snprintf(e->description, sizeof(e->description),
+	         "Virtualisation (KVM), host-wide and shared");
+	e->type = DEVICE_NODE_CHAR;
+	e->major = major;
+	e->minor = minor;
+	snprintf(e->dev_path, sizeof(e->dev_path), "/dev/kvm");
+	e->always_shared = 1;
+	canonical_sysfs(KVM_CLASS_DEV, e->sysfs, sizeof(e->sysfs));
+}
+
+/*
  * ADR-0142 raw disk passthrough, reshaped by ADR-0344. EVERY disk and
  * partition disk_enumerate() reports is a record, "disk:<name>", with
  * the facts that decide whether the host is using it: the OS layout,
@@ -1102,6 +1134,7 @@ int device_enumerate(struct discovered_device *out, int cap, const char *os_cont
 	enumerate_net(out, cap, &count);
 	enumerate_gpu(out, cap, &count);
 	enumerate_disk(out, cap, &count, os_containers_dir);
+	enumerate_misc(out, cap, &count);
 	count = drop_pci_duplicates(out, count);
 	assign_parents(out, count);
 	return count;

@@ -43,7 +43,7 @@ struct usb_interface_info {
  */
 struct discovered_device {
 	char id[DEVICE_ID_MAX];
-	char bus[8];		/* "usb", "pci", "disk", "gpu", "phy" or "net" */
+	char bus[8];		/* "usb", "pci", "disk", "gpu", "phy", "net" or "misc" */
 	char parent[DEVICE_ID_MAX]; /* nearest ancestor that is a record; "" for none */
 	char vendor_id[16];
 	char product_id[16];
@@ -59,7 +59,7 @@ struct discovered_device {
 
 	/* Facts devicestate.c decides from. */
 	int requires_driver;	/* usb and DRM nodes: nothing works without one */
-	int always_shared;	/* gpu:kfd, host-wide by design (ADR-0029) */
+	int always_shared;	/* gpu:kfd (ADR-0029) and misc:kvm (ADR-0435), host-wide by design */
 	int is_partition;	/* disk records only */
 	int os_layout;		/* diskpart_os_layout_untouchable(): this record only */
 	int storage_role;	/* holds a storage role; reaches below, and above as any fact does */

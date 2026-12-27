@@ -7047,6 +7047,7 @@ const DEVICE_BUS_TABLES = {
 	disk: { table: "dev-disk", buses: ["disk"] },
 	net: { table: "dev-net", buses: ["phy", "net"] },
 	gpu: { table: "dev-gpu", buses: ["gpu"] },
+	misc: { table: "dev-misc", buses: ["misc"] },
 };
 
 /* Device.reason, in words a reader of the table needs. */

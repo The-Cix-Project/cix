@@ -197,6 +197,20 @@ int main(void)
 		return 1;
 	}
 
+	/* ADR-0435: /dev/kvm is one record, listed exactly while the host has
+	 * it, and free for anyone. */
+	{
+		int have_kvm = access("/sys/class/misc/kvm/dev", F_OK) == 0;
+		int listed = device_state_is(&client, "misc:kvm", "free", "");
+
+		if (listed != (have_kvm ? 1 : -1)) {
+			fprintf(stderr, "FAIL: ADR-0435: misc:kvm %s, and the host %s /dev/kvm\n",
+			        listed == 1 ? "is listed free" : listed == 0 ? "is listed otherwise" : "is not listed",
+			        have_kvm ? "has" : "has no");
+			ok = 0;
+		}
+	}
+
 	/* 1. GET /v1/devices: well-formed regardless of what hardware this
 	 * host actually has -- a "devices" array field must be present,
 	 * and every entry (if any) must carry the documented fields. Also
@@ -252,7 +266,8 @@ int main(void)
 				}
 				/* A grantable node: free, and a /dev node rather than an
 				 * interface, which this file's grants do not exercise. */
-				if (!have_assignable && str_eq(state, "free") && dev_path[0] != '\0') {
+				if (!have_assignable && str_eq(state, "free") && dev_path[0] != '\0' &&
+				    !str_eq(bus, "misc")) { /* shared by design: nothing to be exclusive about */
 					const char *vendor_id = json_str_field(d, "vendor_id");
 					const char *product_id = json_str_field(d, "product_id");
 

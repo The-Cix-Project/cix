@@ -6,6 +6,10 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A container can be given `/dev/kvm`
+
+- **`misc:kvm` is listed by `GET /v1/devices` while the host has virtualisation,** and a container that names it in `devices` can run virtual machines at the processor's speed (ADR-0435). Several containers may hold it at once. Nothing has it by default, because it opens one more part of the kernel to whoever holds it.
+
 ### A failed build's log is not pushed out by installs that built nothing
 
 - An install served from the cache left an empty build log. The store keeps 40, so one release installed into many images could delete the log of a build that had just failed. A cached install now leaves none (#851).
