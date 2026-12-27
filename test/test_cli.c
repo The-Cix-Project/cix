@@ -88,6 +88,16 @@ static int run_cli(char *const argv[], char *out, size_t out_size, int *exit_cod
 		total += (size_t)n;
 	}
 	out[total] = '\0';
+	/* The rest is read and dropped: closing a pipe that is still written to
+	 * kills cixctl, and `process ls` is longer than any buffer on a host
+	 * with its own kernel threads (2026-12-27, in a virtual machine). */
+	for (;;) {
+		char rest[4096];
+
+		n = read(pipefd[0], rest, sizeof(rest));
+		if (n == 0 || (n < 0 && errno != EINTR))
+			break;
+	}
 	close(pipefd[0]);
 
 	if (waitpid(pid, &status, 0) != pid) {

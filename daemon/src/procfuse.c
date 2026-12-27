@@ -2331,7 +2331,12 @@ int procfuse_replace_server(const char *load_top, char *err, size_t err_size)
 void procfuse_stop(void)
 {
 	if (g_server_pid > 0) {
-		kill(g_server_pid, SIGTERM);
+		/* Not SIGTERM: the server is a fork of cixd and keeps cixd's handler
+		 * for it, which sets a flag nothing there reads, so this waited for
+		 * ever (2026-12-27, in a virtual machine). It serves read-only files
+		 * and has nothing to save, and procfuse_replace_server() ends it the
+		 * same way. */
+		kill(g_server_pid, SIGKILL);
 		waitpid(g_server_pid, NULL, 0);
 		g_server_pid = -1;
 	}

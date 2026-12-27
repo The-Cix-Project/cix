@@ -6,6 +6,12 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### Two faults that only a host's full rights show
+
+- **A program started in a container by an exec session stayed exempt from the out-of-memory killer (#278),** so a container could run into its memory limit with nothing in it that may be ended. It is an ordinary candidate now.
+- **A clean exit of cixd left its procfuse server and mount behind.** It ends both.
+- Both were found by running the tests in a virtual machine as true root. A build container has neither right, so there the tests passed.
+
 ### A container can be given `/dev/kvm`
 
 - **`misc:kvm` is listed by `GET /v1/devices` while the host has virtualisation,** and a container that names it in `devices` can run virtual machines at the processor's speed (ADR-0435). Several containers may hold it at once. Nothing has it by default, because it opens one more part of the kernel to whoever holds it.

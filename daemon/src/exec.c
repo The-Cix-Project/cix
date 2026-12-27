@@ -501,6 +501,20 @@ int exec_into_container(pid_t target_pid, int cgroup_procs_fd, char *const cmd_a
 		close(pipefd[0]);
 		close(master_fd); /* only the daemon-side relay ever touches the master */
 
+		/*
+		 * #278: an exec session runs workload code and must be an ordinary
+		 * OOM candidate, not inherit the control plane's exemption. Here,
+		 * before anything is joined, and inherited by the grandchild. It
+		 * was written there, after become_container_root(), and did not
+		 * take: test_console_exec, run in a virtual machine as true root on
+		 * 2026-12-27 (ADR-0434's trial), found the exec'd process still
+		 * exempt. A build container cannot set the exemption at all, so
+		 * there the test passed for nothing. Probably the process does not
+		 * own its /proc/self files after that change of identity; that
+		 * part is not proven.
+		 */
+		cix_oom_unprotect_self();
+
 		if (join_namespaces(user_fd, mnt_fd, uts_fd, ipc_fd, net_fd, pid_fd) != 0)
 			exec_step_fail(pipefd[1], EXEC_STEP_JOIN_NS, errno);
 		if (user_fd >= 0 && become_container_root() != 0)
@@ -530,10 +544,6 @@ int exec_into_container(pid_t target_pid, int cgroup_procs_fd, char *const cmd_a
 			 * new session's controlling terminal regardless of whether
 			 * it was already open before or after the session was
 			 * formed -- more robust than relying on open-order alone. */
-			/* #278: an exec session runs workload code and must be
-			 * an ordinary OOM candidate, not inherit the control
-			 * plane's exemption. */
-			cix_oom_unprotect_self();
 			/*
 			 * Join the container's cgroup before running anything.
 			 *

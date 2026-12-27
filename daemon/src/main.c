@@ -48646,6 +48646,11 @@ static int cixd_main(int argc, char **argv)
 	 * when the box went down" is exactly the history an operator looks
 	 * for afterwards. Written once, here, where it becomes true. */
 	pkg_runs_close_open_at_shutdown();
+	/* Its server and its mount: a clean exit used to leave both, since
+	 * nothing called this, and a data directory that still holds a mount
+	 * cannot be removed or reset (2026-12-27, ADR-0434's trial). A
+	 * handover does not come this way: it execs. */
+	procfuse_stop();
 	printf("cixd shutting down\n");
 	fflush(stdout);
 
