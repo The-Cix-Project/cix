@@ -35,6 +35,10 @@ struct cgroup_limits {
 	 * means no CPU affinity restriction (every online CPU, the
 	 * default cpuset.cpus already inherits from the root). */
 	const char *cpuset_cpus;
+	/* cgroup v2 cpu.weight, 1 to 10000: this group's share of the
+	 * processors against its siblings while they are short, and nothing
+	 * while they are not. 0 leaves the kernel's 100. */
+	long long cpu_weight;
 };
 
 /*

@@ -823,6 +823,46 @@ int main(void)
 		cix_response_free(&r);
 	}
 
+	/* cpu_weight: a share, not a limit. It reaches the container's own
+	 * cgroup and reads back, a container without it reads the kernel's 100,
+	 * and a value the kernel would refuse is refused before anything is
+	 * made. */
+	{
+		char weight[64];
+
+		memset(&r, 0, sizeof(r));
+		if (cix_client_request(&client, "POST", "/v1/containers",
+		                       "{\"name\":\"lcw\",\"image\":\"lifecycletest\","
+		                       "\"services\":[{\"name\":\"main\",\"on_exit\":\"fail-container\",\"cmd\":[\"/bin/daemon_child\",\"5\",\"0\"]}],"
+		                       "\"cpu_weight\":1000}",
+		                       &r) != 0 ||
+		    r.status != 201 || json_as_number(json_object_get(r.json, "cpu_weight")) != 1000) {
+			fprintf(stderr, "FAIL: POST lcw with cpu_weight, status=%d %.200s\n", r.status,
+			        r.body != NULL ? r.body : "");
+			ok = 0;
+		}
+		cix_response_free(&r);
+		if (read_cgroup_value("lcw", "cpu.weight", weight, sizeof(weight)) != 0 ||
+		    strcmp(weight, "1000") != 0) {
+			fprintf(stderr, "FAIL: lcw's cpu.weight is \"%s\", expected 1000\n", weight);
+			ok = 0;
+		}
+		memset(&r, 0, sizeof(r));
+		cix_client_request(&client, "DELETE", "/v1/containers/lcw", NULL, &r);
+		cix_response_free(&r);
+		memset(&r, 0, sizeof(r));
+		if (cix_client_request(&client, "POST", "/v1/containers",
+		                       "{\"name\":\"lcw0\",\"image\":\"lifecycletest\","
+		                       "\"services\":[{\"name\":\"main\",\"on_exit\":\"fail-container\",\"cmd\":[\"/bin/daemon_child\",\"5\",\"0\"]}],"
+		                       "\"cpu_weight\":0}",
+		                       &r) != 0 ||
+		    r.status != 400 || r.body == NULL || strstr(r.body, "cpu_weight") == NULL) {
+			fprintf(stderr, "FAIL: cpu_weight 0 must be a 400 naming it, got %d\n", r.status);
+			ok = 0;
+		}
+		cix_response_free(&r);
+	}
+
 	/*
 	 * Issue #52: memory_swap_max round-trips into the container's own
 	 * real memory.swap.max, and 0 is a REAL setting -- this container

@@ -18897,6 +18897,18 @@ components:
             Passed through verbatim, not reinterpreted -- same
             convention as memory_max's bytes and pids_max's raw count.
             Omit for no limit.
+        cpu_weight:
+          title: CPU share
+          type: integer
+          minimum: 1
+          maximum: 10000
+          description: >
+            This container's share of the processors against the other
+            containers, cgroup v2 cpu.weight. It counts only while the
+            processors are short: a container with 1000 then gets ten
+            times what one with 100 gets, and on an idle host both run
+            at full speed. Without it a container has 100. cpu_max is a
+            limit and holds on an idle host too; the two can be combined.
         cpuset_cpus:
           title: CPUs
           type: string
@@ -21136,6 +21148,13 @@ components:
           description: >
             The pids.max cgroup limit, read live the same way as
             memory_max above. null means unlimited.
+        cpu_weight:
+          type: integer
+          nullable: true
+          description: >
+            The container's share of the processors, cpu.weight read live
+            like the limits above. 100 for a container that sets none; null
+            only when the kernel does not say.
         cpuset_cpus:
           type: string
           nullable: true

@@ -314,7 +314,7 @@ container run --name=NAME --image=IMAGE
     [--on-exit=NAME:restart|stop|fail-container ...]
     [--console=NAME=/path [args] ...]
     [--memory-max=BYTES] [--memory-swap-max=BYTES] [--pids-max=N]
-    [--cpu-max="QUOTA PERIOD"] [--cpuset=0-1,3]
+    [--cpu-max="QUOTA PERIOD"] [--cpu-weight=N] [--cpuset=0-1,3]
     [--disk-quota=BYTES] [--volume=NAME:/path[:ro] ...]
     [--network=NAME[:IP] ...] [--ip-forward] [--route=DEST/PREFIX:VIA ...]
     [--interface=NAME ...] [--dns-register] [--dns-server=A.B.C.D ...]

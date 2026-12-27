@@ -1402,6 +1402,18 @@ static void registry_write_json_one_unredacted(const struct registry_entry *entr
 			jw_str(w, cpu_max);
 		else
 			jw_null(w);
+		{
+			long long weight;
+			int unlimited = 0;
+
+			jw_key(w, "cpu_weight");
+			if (cgroup_read_single_value(entry->handle.cgroup_fd, "cpu.weight", &weight,
+			                              &unlimited) == 0 &&
+			    !unlimited)
+				jw_int(w, weight);
+			else
+				jw_null(w);
+		}
 		jw_key(w, "pids_max");
 		if (pids_unlimited)
 			jw_null(w);

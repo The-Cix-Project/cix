@@ -83,7 +83,7 @@ static const char USAGE_TEXT[] =
 	        "  container run --name=NAME --image=IMAGE [--memory-max=BYTES] [--pids-max=N]\n"
 	        "      [--memory-swap-max=BYTES]  -- 0 means this container may not swap at all;\n"
 	        "                                    omit it to leave swap unlimited\n"
-	        "      [--cpu-max=\"Q P\"] [--cpuset=0-1,3] [--disk-quota=BYTES] [--network=NAME[:IP] ...]\n"
+	        "      [--cpu-max=\"Q P\"] [--cpu-weight=N] [--cpuset=0-1,3] [--disk-quota=BYTES] [--network=NAME[:IP] ...]\n"
 	        "      [--ip-forward] [--ksm] [--dns-register] [--userns] [--ldap-client] [--capture-output]\n"
 	        "      [--rootfs=ephemeral|persistent]  -- ephemeral starts from its image every time\n"
 	        "      [--ldap-allow-group=NAME ...]  -- with --ldap-client, restricts login to\n"

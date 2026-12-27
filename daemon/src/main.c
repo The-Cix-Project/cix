@@ -15878,7 +15878,7 @@ static const char *container_body_unknown_key(const struct json_value *root)
 		"category",
 		/* ADR-0421: whether each start begins from a new snapshot. */
 		"rootfs",
-		"cpu_max", "pids_max", "cpuset_cpus", "disk_quota_bytes", "ldap_client",
+		"cpu_max", "cpu_weight", "pids_max", "cpuset_cpus", "disk_quota_bytes", "ldap_client",
 		"ldap_allow_groups", "ldap_deny_groups",
 		/* ADR-0415: the shell and home this container gives a directory user. */
 		"ldap_login_shell", "ldap_login_home",
@@ -18266,6 +18266,18 @@ static int create_or_check_container(const char *body, size_t body_len,
 		return 400;
 	}
 
+	{
+		const struct json_value *jw = json_object_get(root, "cpu_weight");
+		double cw = jw != NULL && jw->type == JSON_NUMBER ? json_as_number(jw) : 0;
+
+		if (jw != NULL && (cw < 1 || cw > 10000 || cw != (double)(long long)cw)) {
+			json_free(root);
+			snprintf(err_msg, err_msg_size,
+			         "cpu_weight must be an integer from 1 to 10000; 100 is what a container "
+			         "without it has");
+			return 400;
+		}
+	}
 	/* ADR-0399: read from the body by every container read. */
 	if (!container_category_ok(json_object_get(root, "category"))) {
 		json_free(root);
@@ -20377,6 +20389,9 @@ static int create_or_check_container(const char *body, size_t body_len,
 	spec.cg.cpu_max = json_as_string(jcpu);
 	jcpuset = json_object_get(root, "cpuset_cpus");
 	spec.cg.cpuset_cpus = json_as_string(jcpuset);
+	spec.cg.cpu_weight = json_object_get(root, "cpu_weight") != NULL
+	                             ? (long long)json_as_number(json_object_get(root, "cpu_weight"))
+	                             : 0;
 	/*
 	 * A disk quota is a btrfs qgroup limit on the rootfs snapshot
 	 * (ADR-0207, ADR-0359): EXCLUSIVE bytes, not referenced, because a

@@ -136,6 +136,7 @@ required. Everything else is optional:
 | `--dns-register` | Register the container's name in the platform's DNS records |
 | `--interface=IFNAME` | Move a host NIC (or a radio's whole PHY) into the container, exclusively |
 | `--memory-max=BYTES` `--memory-swap-max=BYTES` `--pids-max=N` `--cpu-max="QUOTA PERIOD"` `--cpuset=0-1,3` | cgroup v2 limits. `--memory-swap-max=0` forbids swap |
+| `--cpu-weight=N` | Its share of the processors while they are short, 1 to 10000; 100 without it. Not a limit: on an idle host it changes nothing |
 | `--disk-quota=BYTES` | Kernel-enforced limit on its own storage |
 | `--volume=NAME:/path[:ro]` | Mount a [volume](#volumes), up to 8 |
 | `--file=CONTAINER_PATH=LOCAL_PATH[:MODE]` | Stage a local file into the container before it starts; `--file-owner=CONTAINER_PATH:UID:GID` sets its owner |

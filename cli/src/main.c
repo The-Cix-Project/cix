@@ -9270,6 +9270,7 @@ static int cmd_run(const struct cix_client *c, int json_mode, int argc, char **a
 	long pids_max = -1;
 	const char *cpu_max = NULL;
 	const char *cpuset_cpus = NULL;
+	long cpu_weight = -1;
 	long long disk_quota_bytes = -1;
 	const char *dns_servers[CLI_MAX_DNS_SERVERS];
 	int dns_server_count = 0;
@@ -9290,6 +9291,8 @@ static int cmd_run(const struct cix_client *c, int json_mode, int argc, char **a
 			pids_max = atol(argv[i] + 11);
 		else if (strncmp(argv[i], "--cpu-max=", 10) == 0)
 			cpu_max = argv[i] + 10;
+		else if (strncmp(argv[i], "--cpu-weight=", 13) == 0)
+			cpu_weight = atol(argv[i] + 13);
 		else if (strncmp(argv[i], "--cpuset=", 9) == 0)
 			cpuset_cpus = argv[i] + 9;
 		else if (strncmp(argv[i], "--disk-quota=", 13) == 0)
@@ -9559,7 +9562,8 @@ static int cmd_run(const struct cix_client *c, int json_mode, int argc, char **a
 	if (name == NULL || image == NULL || service_count == 0) {
 		fprintf(stderr,
 		        "usage: cixctl container run --name=NAME --image=IMAGE [--memory-max=N] "
-		        "[--pids-max=N] [--cpu-max=\"QUOTA PERIOD\"] [--cpuset=0-1,3] "
+		        "[--pids-max=N] [--cpu-max=\"QUOTA PERIOD\"] [--cpu-weight=N] "
+		        "[--cpuset=0-1,3] "
 		        "[--disk-quota=BYTES] "
 		        "[--network=NAME[:IP] ...] [--ip-forward] [--dns-register] "
 		        "[--pki-issue | --pki-cert=NAME] [--pki-cert-dir=PATH] [--pki-days=N] "
@@ -9637,6 +9641,10 @@ static int cmd_run(const struct cix_client *c, int json_mode, int argc, char **a
 	if (cpu_max != NULL) {
 		jw_key(&w, "cpu_max");
 		jw_str(&w, cpu_max);
+	}
+	if (cpu_weight >= 0) {
+		jw_key(&w, "cpu_weight");
+		jw_int(&w, cpu_weight);
 	}
 	if (cpuset_cpus != NULL) {
 		jw_key(&w, "cpuset_cpus");

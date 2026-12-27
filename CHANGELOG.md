@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A container can have a larger or smaller share of the processors
+
+- **`cpu_weight`, 1 to 10000, says what a container gets while the processors are short.** One with 1000 gets ten times what one with 100 gets, and 100 is what every container has without it. On an idle host it changes nothing, unlike `cpu_max`. For a name server that must answer when the host is full, or for work that may wait.
+- `cixctl container run --cpu-weight=N`, the create form, and every container read show it.
+
 ### Two faults that only a host's full rights show
 
 - **A program started in a container by an exec session stayed exempt from the out-of-memory killer (#278),** so a container could run into its memory limit with nothing in it that may be ended. It is an ordinary candidate now.

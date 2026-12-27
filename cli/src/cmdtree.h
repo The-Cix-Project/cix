@@ -773,6 +773,7 @@ static const char *const n_container_run_flags[] = {
 	"--capture-output",
 	"--console=",
 	"--cpu-max=",
+	"--cpu-weight=",
 	"--cpuset=",
 	"--depends-on=",
 	"--device=",

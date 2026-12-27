@@ -5551,6 +5551,9 @@ function renderContainerDetail(name) {
 			fieldBlock("Process limit", c.pids_max === null || c.pids_max === undefined ? "unlimited" : String(c.pids_max))
 		);
 		hw.appendChild(
+			fieldBlock("CPU share", c.cpu_weight === null || c.cpu_weight === undefined ? "-" : c.cpu_weight + (c.cpu_weight === 100 ? " (default)" : ""))
+		);
+		hw.appendChild(
 			fieldBlock("CPU pinning", c.cpuset_cpus === null || c.cpuset_cpus === undefined ? "unrestricted" : "cpus " + c.cpuset_cpus)
 		);
 		hw.appendChild(
@@ -12650,7 +12653,7 @@ function containerFormSections() {
 	return [
 		{ title: "Identity", fields: ["name", "image", "services"] },
 		{ title: "Resources", fields: ["memory_max", "memory_swap_max", "pids_max", "cpu_max",
-		                               "cpuset_cpus", "disk_quota_bytes", "ksm"] },
+		                               "cpu_weight", "cpuset_cpus", "disk_quota_bytes", "ksm"] },
 		{ title: "Networking", fields: ["networks", "routes", "dns_servers", "dns_register",
 		                                "ip_forward", "sysctls", "interfaces"] },
 		{ title: "Devices and access", fields: ["devices", "reserve_devices", "cap_add", "userns", "procfuse",

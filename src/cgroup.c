@@ -262,6 +262,15 @@ int cgroup_create(const struct cgroup_limits *lim, int *out_fd)
 		}
 	}
 
+	if (lim->cpu_weight > 0) {
+		snprintf(value, sizeof(value), "%lld", lim->cpu_weight);
+		if (write_cgroup_file(dir, "cpu.weight", value) != 0) {
+			perror("cgroup_create: write cpu.weight");
+			container_set_last_error_step("cgroup_create: write cpu.weight");
+			return -1;
+		}
+	}
+
 	if (lim->cpuset_cpus != NULL) {
 		if (write_cgroup_file(dir, "cpuset.cpus", lim->cpuset_cpus) != 0) {
 			perror("cgroup_create: write cpuset.cpus");
