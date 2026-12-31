@@ -6,7 +6,7 @@ cd /build/cbsws/src/cix/cix || exit 90
 find . -mindepth 1 -maxdepth 1 ! -name build-inputs -exec rm -rf {} +
 tar -xf /dev/vdd --exclude=./build-inputs --exclude=./build -C . && [ -f Makefile ] || { echo "JOB NOSOURCE"; exit 93; }
 V=CIX_VERSION=0.3.0-1
-built() { grep -aE 'error|Error|undefined' "$1" | tail -20 | cut -c1-400 | sed 's/^/JOB BUILDFAIL /'; echo "JOB BUILDFAIL end"; exit 91; }
+built() { grep -aE '(error|warning): |undefined|Error [0-9]+$|No rule' "$1" | tail -20 | cut -c1-400 | sed 's/^/JOB BUILDFAIL /'; echo "JOB BUILDFAIL end"; exit 91; }
 make -j8 $V build/cix-init build/cixd build/cixctl build/mkbootroot build/cix-install build/cix-recover build/mkinstalleriso build/cix-boot.efi build/cix-xorriso > /run/make.log 2>&1 || built /run/make.log
 printf 'include Makefile\nlist-them:\n\t@echo $(SELFTESTS)\nhelp-them:\n\t@echo $(SELFTEST_HELPERS)\n' > /run/l.mk
 ALL=" $(make -s -f /run/l.mk list-them) " || built /run/l.mk

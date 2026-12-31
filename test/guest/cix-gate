@@ -66,7 +66,7 @@ done
 wait
 
 cat "$W"/guest.[0-3] | tr -d '\r' | grep -a '^JOB ' > "$W/all"
-bad=$(grep -aE '^JOB (FAIL|MISSING|BUILDFAIL|NOSOURCE)' "$W/all" | head -60)
+bad=$(grep -aE '^JOB (FAIL|MISSING|BUILDFAIL|NOSOURCE)' "$W/all" | awk '!said[$0]++' | head -60)
 if [ -n "$bad" ]; then
 	verdict failed "$(grep -a '^JOB OUT' "$W/all" | head -c 15000)
 $bad"

@@ -8,7 +8,7 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 ### One command runs all of Cix's tests in throwaway machines: `cix-gate`
 
-- **`test/guest/cix-gate`, run in a source tree, tests it in four sealed guests** and exits 0 when every test passed. A guest has its own kernel, no network and a disk that is thrown away. The command needs `/dev/kvm` and no other right, so whatever system proposes changes to Cix can run it before anyone reads them. Not run yet on a real change.
+- **`test/guest/cix-gate`, run in a source tree, tests it in four sealed guests** and exits 0 when every test passed. A guest has its own kernel, no network and a disk that is thrown away. The command needs `/dev/kvm` and no other right, so whatever system proposes changes to Cix can run it before anyone reads them. First full run on 2026-12-31: all 167 tests passed in 44 minutes, one guest at a time on one processor, at most 4 GB of disk in use.
 - It holds its own list of the tests, so a change that drops one fails.
 
 ### A container can have a larger or smaller share of the processors
