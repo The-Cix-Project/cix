@@ -32,6 +32,7 @@
 #include "test_image_fixture.h"
 #include "test_drift.h"
 
+#include <dirent.h>
 #include <limits.h>
 #include <signal.h>
 #include <stdio.h>
@@ -56,6 +57,8 @@ extern char **environ;
 #define FREEZE_SECONDS 14
 
 static char g_data_dir[PATH_MAX];
+/* Where the next daemon's stderr goes; empty for the test's own. */
+static char g_stderr_path[PATH_MAX];
 
 /*
  * How many entries of GET /v1/pipeline/approvals name `target`, across
@@ -127,6 +130,9 @@ static pid_t start_daemon(void)
 		return -1;
 	}
 	if (pid == 0) {
+		if (g_stderr_path[0] != '\0' &&
+		    freopen(g_stderr_path, "w", stderr) == NULL)
+			_exit(126);
 		execve("build/cixd", dargv, environ);
 		perror("execve build/cixd");
 		_exit(127);
@@ -142,6 +148,137 @@ static int stop_daemon(pid_t pid)
 	if (waitpid(pid, &status, 0) != pid)
 		return -1;
 	return (WIFEXITED(status) && WEXITSTATUS(status) == 0) ? 0 : -1;
+}
+
+/*
+ * #859: a helper that crashes ends alone, and a crash says where it was.
+ * Until 0.3.0-49 the crash handler, which every fork of cixd inherits,
+ * rebooted the host for either.
+ */
+/* A child of pid that is still cixd's own program: a helper that never
+ * exec'd. 0 when there is none. */
+static pid_t helper_of(pid_t pid)
+{
+	char path[64], want[PATH_MAX], got[PATH_MAX], stat[512];
+	struct dirent *de;
+	pid_t found = 0;
+	ssize_t n;
+	DIR *d;
+
+	snprintf(path, sizeof(path), "/proc/%d/exe", (int)pid);
+	n = readlink(path, want, sizeof(want) - 1);
+	if (n <= 0 || (d = opendir("/proc")) == NULL)
+		return 0;
+	want[n] = '\0';
+	while (found == 0 && (de = readdir(d)) != NULL) {
+		int child = atoi(de->d_name), parent = 0;
+		const char *p;
+		FILE *fp;
+		size_t len;
+
+		if (child <= 0)
+			continue;
+		snprintf(path, sizeof(path), "/proc/%d/stat", child);
+		fp = fopen(path, "re");
+		if (fp == NULL)
+			continue;
+		len = fread(stat, 1, sizeof(stat) - 1, fp);
+		fclose(fp);
+		stat[len] = '\0';
+		p = strrchr(stat, ')'); /* the name before it can hold anything */
+		if (p == NULL || sscanf(p + 1, " %*c %d", &parent) != 1 || parent != (int)pid)
+			continue;
+		snprintf(path, sizeof(path), "/proc/%d/exe", child);
+		n = readlink(path, got, sizeof(got) - 1);
+		if (n <= 0)
+			continue;
+		got[n] = '\0';
+		if (strcmp(got, want) == 0)
+			found = child;
+	}
+	closedir(d);
+	return found;
+}
+
+/* The line of the daemon's stderr that starts with `start`, or 0. */
+static int stderr_line(const char *start, char *line, size_t size)
+{
+	FILE *fp = fopen(g_stderr_path, "re");
+	int found = 0;
+
+	if (fp == NULL)
+		return 0;
+	while (!found && fgets(line, (int)size, fp) != NULL)
+		found = strncmp(line, start, strlen(start)) == 0;
+	fclose(fp);
+	return found;
+}
+
+static int check_crashes(const struct cix_client *c)
+{
+	char line[2048];
+	struct cix_response r;
+	int ok = 1, status = 0, i;
+	pid_t pid, helper;
+
+	snprintf(g_stderr_path, sizeof(g_stderr_path), "%.4000s/cixd-stderr", g_data_dir);
+	pid = start_daemon();
+	if (pid < 0 || wait_for_daemon(c, 50) != 0) {
+		fprintf(stderr, "FAIL: #859 -- the daemon did not start for the crash checks\n");
+		if (pid > 0) {
+			kill(pid, SIGKILL);
+			waitpid(pid, NULL, 0);
+		}
+		return 0;
+	}
+
+	helper = helper_of(pid);
+	if (helper == 0) {
+		fprintf(stderr, "FAIL: #859 -- no helper of the daemon to crash\n");
+		ok = 0;
+	} else {
+		for (i = 0; i < 50 && !stderr_line("cixd helper: FATAL SIGSEGV", line, sizeof(line)); i++) {
+			/* Asked again each second: a helper with little to do can
+			 * have ended before the signal reached it. */
+			if (i % 10 == 0 && (helper = helper_of(pid)) != 0)
+				kill(helper, SIGSEGV);
+			usleep(100000);
+		}
+		if (i == 50) {
+			fprintf(stderr, "FAIL: #859 -- a crashed helper left no line\n");
+			ok = 0;
+		} else if (strstr(line, "rebooting") != NULL || strstr(line, " ip=0x") == NULL) {
+			fprintf(stderr, "FAIL: #859 -- a crashed helper's line is wrong: %s", line);
+			ok = 0;
+		}
+		memset(&r, 0, sizeof(r));
+		if (waitpid(pid, &status, WNOHANG) != 0 ||
+		    cix_client_request(c, "GET", "/v1/health", NULL, &r) != 0 || r.status != 200) {
+			fprintf(stderr, "FAIL: #859 -- a crashed helper took cixd with it\n");
+			cix_response_free(&r);
+			return 0;
+		}
+		cix_response_free(&r);
+	}
+
+	/* cixd itself: it says where it was, and ends by the signal. */
+	kill(pid, SIGSEGV);
+	if (waitpid(pid, &status, 0) != pid || !WIFSIGNALED(status) || WTERMSIG(status) != SIGSEGV) {
+		fprintf(stderr, "FAIL: #859 -- cixd did not end by its own SIGSEGV (status 0x%x)\n",
+		        (unsigned)status);
+		ok = 0;
+	}
+	if (!stderr_line("cixd: FATAL SIGSEGV", line, sizeof(line))) {
+		fprintf(stderr, "FAIL: #859 -- a crashed cixd left no line\n");
+		ok = 0;
+	} else if (strstr(line, " ip=0x") == NULL || strstr(line, " doing=") == NULL ||
+	           strstr(line, " stack=0x") == NULL || strstr(line, "rebooting") != NULL) {
+		fprintf(stderr, "FAIL: #859 -- a crash line does not say where: %s", line);
+		ok = 0;
+	} else {
+		printf("a crash says where: %s", line);
+	}
+	return ok;
 }
 
 /*
@@ -1012,6 +1149,8 @@ int main(void)
 	if (test_assert_no_drift(&client, NULL) != 0)
 		ok = 0;
 	stop_daemon(daemon_pid);
+	if (!check_crashes(&client))
+		ok = 0;
 	test_data_dir_cleanup(g_data_dir);
 
 	printf("STALLWATCH RESULT: %s\n", ok ? "PASS" : "FAIL");

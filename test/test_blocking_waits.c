@@ -1076,6 +1076,26 @@ static int check_quota_look_never_waits(void)
 	return failures;
 }
 
+/*
+ * #859: a conn is freed only by drain_pending_free(), after the whole
+ * batch of events. One freed where it is torn down can still have an
+ * event later in the same batch, and handling that event reads freed
+ * memory in PID 1.
+ */
+static int check_conn_frees_are_deferred(void)
+{
+	int n = count_calls("daemon/src/main.c", "free(cc)");
+
+	if (n == 0)
+		return 0;
+	fprintf(stderr,
+	        "FAIL: daemon/src/main.c has %d line(s) with free(cc). A conn is torn down with\n"
+	        "      conn_retire(cc): an event for it can still be waiting in the same batch\n"
+	        "      (#859).\n",
+	        n);
+	return 1;
+}
+
 int main(void)
 {
 	int i, ok = 1, total = 0, source_files = 0;
@@ -1127,6 +1147,8 @@ int main(void)
 	if (check_walk_budgets() != 0)
 		ok = 0;
 	if (check_quota_look_never_waits() != 0)
+		ok = 0;
+	if (check_conn_frees_are_deferred() != 0)
 		ok = 0;
 	for (i = 0; i < CALL_SET_COUNT; i++)
 		if (check_call_set(&g_call_sets[i], &source_files) != 0)

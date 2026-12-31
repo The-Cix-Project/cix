@@ -209,6 +209,7 @@
 #include <sys/vfs.h>
 #include <sys/wait.h>
 #include <time.h>
+#include <ucontext.h> /* the crash line's registers (#859) */
 #include <unistd.h>
 
 extern char **environ;
@@ -1496,7 +1497,7 @@ enum conn_kind {
 	                          * registration shape, not rtnetlink.c's synchronous open/request/close one */
 	/*
 	 * A conn already torn down mid-batch (console_session_teardown()
-	 * below) but not yet free()'d -- see g_pending_free's own comment
+	 * below) but not yet free()'d -- see conn_retire()'s own comment
 	 * for why the free is deferred. The event loop skips these
 	 * immediately rather than dispatching on any of their other,
 	 * already-invalid fields.
@@ -1753,6 +1754,7 @@ struct conn {
 	size_t out_sent;
 	time_t out_progress_at;
 	struct conn *out_next;                  /* g_out_pending list linkage */
+	struct conn *retired_next;              /* g_retired list linkage, once CONN_DEAD */
 	/*
 	 * #755: while CONN_CLIENT, on g_clients, so client_stall_sweep() can
 	 * name the phase of a request that has gone unanswered. accepted_at
@@ -1836,7 +1838,7 @@ struct conn {
  * side noticing the other has gone away can tear down the whole pair.
  * The first time this daemon has needed two independently-epoll-
  * registered fds to represent one logical session -- see
- * console_session_teardown() and g_pending_free below for the real
+ * console_session_teardown() and conn_retire() below for the real
  * hazard that shape introduces and how it's handled.
  */
 /*
@@ -1962,40 +1964,42 @@ static struct conn g_lo_https_listener_conn;
 
 
 /*
- * conns torn down mid-batch are queued here instead of free()'d
- * immediately. A single cix_epoll_wait() call can report BOTH halves of
- * one console session's fd pair as ready in the same batch; freeing
- * the first one processed would leave the second event's own `struct
- * conn *` dangling for the rest of that same batch's for-loop. Drained
- * (actually freed) once the whole batch has been dispatched -- see the
- * main loop below. Sized to MAX_EVENTS since a batch can never report
- * more events than that, and console_session_teardown() is itself
- * idempotent (guarded by torn_down), so it can never queue more than
- * one free per conn regardless of how many events reference it.
+ * A conn is never free()'d where it is torn down: conn_retire() marks it
+ * CONN_DEAD and lists it here, and drain_pending_free() frees it once the
+ * whole batch has been dispatched. One cix_epoll_wait() can return events
+ * for several conns, and a handler may tear down a conn other than its
+ * own: a console's other half, a build's log watchers when the build
+ * ends, an event stream whose session is over, a health probe. Freed at
+ * once, a later event of the same batch would read freed memory; marked,
+ * the loop skips it. Until 0.3.0-49 only some of the teardowns did this
+ * (#859). test_blocking_waits refuses a direct free(cc) in this file.
+ *
+ * A list through the conn itself, so there is no bound to exceed, and
+ * retiring twice does nothing.
  */
-#define MAX_PENDING_FREE MAX_EVENTS
-static struct conn *g_pending_free[MAX_PENDING_FREE];
-static int g_pending_free_count;
+static struct conn *g_retired;
 
 /* #755: defined with client_stall_sweep(); a client leaves the list when
  * it stops being CONN_CLIENT. */
 static void client_list_unlink(struct conn *cc);
 
-static void queue_conn_free(struct conn *cc)
+static void conn_retire(struct conn *cc)
 {
-	if (g_pending_free_count < MAX_PENDING_FREE)
-		g_pending_free[g_pending_free_count++] = cc;
-	else
-		free(cc); /* unreachable per MAX_PENDING_FREE's own bound -- fail safe rather than leak */
+	if (cc == NULL || cc->kind == CONN_DEAD)
+		return;
+	cc->kind = CONN_DEAD;
+	cc->retired_next = g_retired;
+	g_retired = cc;
 }
 
 static void drain_pending_free(void)
 {
-	int i;
+	while (g_retired != NULL) {
+		struct conn *next = g_retired->retired_next;
 
-	for (i = 0; i < g_pending_free_count; i++)
-		free(g_pending_free[i]);
-	g_pending_free_count = 0;
+		free(g_retired);
+		g_retired = next;
+	}
 }
 
 /*
@@ -2077,13 +2081,11 @@ static void console_session_teardown(struct console_exec_session *sess)
 	}
 	close_client_socket(sess->ws_conn->fd);
 	ws_conn_free(&sess->ws_conn->ws);
-	sess->ws_conn->kind = CONN_DEAD;
-	queue_conn_free(sess->ws_conn);
+	conn_retire(sess->ws_conn);
 
 	cix_epoll_ctl(g_epfd, EPOLL_CTL_DEL, sess->pty_conn->fd, NULL);
 	close(sess->pty_conn->fd);
-	sess->pty_conn->kind = CONN_DEAD;
-	queue_conn_free(sess->pty_conn);
+	conn_retire(sess->pty_conn);
 
 	free(sess);
 }
@@ -2354,6 +2356,11 @@ static void rootslot_announce(void)
 static int g_fatal_note_on;
 static int g_fatal_fd = -1; /* open while the crash handler writes its line */
 
+/* The same bytes, kept so a helper can send them to the kernel log as
+ * one record, which holds less than 1024 bytes. */
+static char g_crash_buf[960];
+static size_t g_crash_len;
+
 /* Async-signal-safe: to the console, and to the note while it is open. */
 static void crash_write_bytes(const char *s, size_t n)
 {
@@ -2364,6 +2371,10 @@ static void crash_write_bytes(const char *s, size_t n)
 		w = write(g_fatal_fd, s, n);
 		(void)w;
 	}
+	if (n > sizeof(g_crash_buf) - g_crash_len)
+		n = sizeof(g_crash_buf) - g_crash_len;
+	memcpy(g_crash_buf + g_crash_len, s, n);
+	g_crash_len += n;
 }
 
 static void crash_write_str(const char *s)
@@ -2439,14 +2450,72 @@ static void fatal_note_report(void)
 	unlink(FATAL_NOTE_PATH);
 }
 
+/*
+ * What the reactor is handling, for the crash line: the kind of the event
+ * being served, or the part of the pass. A static string, always.
+ */
+static const char *volatile g_reactor_doing = "starting";
+/* An address in main()'s own frame: the crash handler reads the stack no
+ * further than this, since reading past its end would fault again. */
+static const unsigned long *g_stack_top;
+extern char _etext[]; /* the linker's: where cixd's own code ends */
+
+/*
+ * #859: where it crashed. The instruction pointer, and the values on the
+ * stack that point into cixd's own code, innermost first: the calls that
+ * led there, with some stale ones among them. The addresses are this
+ * build's; `nm build/cixd` of the same release names the functions.
+ */
+static void crash_write_where(const void *uc)
+{
+	const ucontext_t *ctx = uc;
+	const unsigned long *sp;
+	unsigned long end = (unsigned long)_etext;
+	unsigned long start = end > 0x1000000UL ? end - 0x1000000UL : 0x1000UL;
+	int written = 0, i;
+
+	if (ctx == NULL)
+		return;
+	crash_write_str(" ip=");
+	crash_write_hex((unsigned long)ctx->uc_mcontext.gregs[REG_RIP]);
+	crash_write_str(" doing=");
+	crash_write_str(g_reactor_doing);
+	sp = (const unsigned long *)ctx->uc_mcontext.gregs[REG_RSP];
+	if (g_stack_top == NULL || ((unsigned long)sp & 7UL) != 0 || sp >= g_stack_top ||
+	    (unsigned long)g_stack_top - (unsigned long)sp > 8UL * 1024UL * 1024UL)
+		return;
+	crash_write_str(" stack=");
+	for (i = 0; i < 16384 && sp + i < g_stack_top && written < 24; i++) {
+		if (sp[i] < start || sp[i] >= end)
+			continue;
+		if (written++ > 0)
+			crash_write_str(",");
+		crash_write_hex(sp[i]);
+	}
+}
+
+/* cixd's own process id, set first thing in main(). A helper is forked
+ * from cixd and inherits this handler, and is not cixd. */
+static pid_t g_reactor_pid;
+
+/*
+ * A fatal signal, in cixd or in a helper forked from it.
+ *
+ * In cixd as PID 1 the host reboots, since a kernel whose init is gone
+ * panics. In a helper only the helper dies: its parent sees the signal
+ * and fails that one job. Until 0.3.0-49 a helper's crash rebooted the
+ * host too, and left a note saying cixd had crashed (#859). A helper's
+ * line goes to the kernel log, which cixd reads into its own.
+ */
 static void crash_handler(int sig, siginfo_t *si, void *uc)
 {
+	int is_reactor = getpid() == g_reactor_pid;
 	const char *nm;
 	const char *act;
 
-	(void)uc;
+	g_crash_len = 0;
 	/* #686: the same line goes into the note the next boot logs. */
-	if (g_fatal_note_on)
+	if (is_reactor && g_fatal_note_on)
 		g_fatal_fd = open(FATAL_NOTE_PATH, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
 	nm = sig == SIGSEGV ? "SIGSEGV"
 	   : sig == SIGBUS  ? "SIGBUS"
@@ -2454,24 +2523,46 @@ static void crash_handler(int sig, siginfo_t *si, void *uc)
 	   : sig == SIGFPE  ? "SIGFPE"
 	   : sig == SIGILL  ? "SIGILL"
 	                    : "signal";
-	crash_write_str("\ncixd: FATAL ");
+	crash_write_str(is_reactor ? "cixd: FATAL " : "cixd helper: FATAL ");
 	crash_write_str(nm);
 	crash_write_str(" at ");
 	crash_write_hex((unsigned long)(si != NULL ? si->si_addr : (void *)0));
 	act = stallwatch_current_activity();
-	if (act != NULL && act[0] != '\0') {
+	if (is_reactor && act != NULL && act[0] != '\0') {
 		crash_write_str(" activity=");
 		crash_write_strn(act, STALLWATCH_ACTIVITY_MAX);
 	}
-	crash_write_str(" -- cixd is PID 1; syncing and rebooting (#303)\n");
+	if (is_reactor && getpid() == 1)
+		crash_write_str(" -- cixd is PID 1; syncing and rebooting (#303)");
+	else if (!is_reactor)
+		crash_write_str(" -- only this helper ends (#859)");
+	/* Last, so a fault in here still leaves what is above. */
+	crash_write_where(uc);
+	crash_write_str("\n");
 	if (g_fatal_fd >= 0) {
 		fsync(g_fatal_fd);
 		close(g_fatal_fd);
 		g_fatal_fd = -1;
 	}
-	sync();
-	reboot(RB_AUTOBOOT);
-	_exit(139);
+	if (is_reactor && getpid() == 1) {
+		sync();
+		reboot(RB_AUTOBOOT);
+		_exit(139);
+	}
+	if (!is_reactor) {
+		int kfd = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
+
+		/* One write is one record. */
+		if (kfd >= 0) {
+			ssize_t w = write(kfd, g_crash_buf, g_crash_len);
+
+			(void)w;
+			close(kfd);
+		}
+	}
+	/* SA_RESETHAND put the default back: this ends the process by the
+	 * same signal as soon as the handler returns. */
+	raise(sig);
 }
 
 static int ensure_dir(const char *path)
@@ -6818,7 +6909,7 @@ static void arm_bind_ip_cleanup_timer(const char *ifname, uint32_t addr_be, int 
 	if (cix_epoll_ctl(g_epfd, EPOLL_CTL_ADD, tfd, &ev) != 0) {
 		perror("epoll_ctl ADD bind_ip cleanup timer");
 		close(tfd);
-		free(cc);
+		conn_retire(cc);
 	}
 }
 
@@ -6845,7 +6936,7 @@ static void handle_bind_ip_cleanup_timer_event(struct conn *cc)
 	 * failure here leaves a harmless leftover address on the bridge,
 	 * never persisted or bound to by cixd itself. */
 
-	free(cc);
+	conn_retire(cc);
 }
 
 /*
@@ -6856,7 +6947,7 @@ static void handle_bind_ip_cleanup_timer_event(struct conn *cc)
  * tears down BOTH. Same batch-safety hazard console_session_teardown()
  * already solves (both could be EPOLLIN-ready in the same epoll_wait()
  * batch): torn-down conns are marked CONN_DEAD and queued via
- * queue_conn_free(), never free()'d directly.
+ * conn_retire(), never free()'d directly.
  */
 #define PING_TIMEOUT_MS 2000
 
@@ -6868,15 +6959,13 @@ static void ping_job_teardown(void)
 	if (g_ping_sock_conn != NULL) {
 		cix_epoll_ctl(g_epfd, EPOLL_CTL_DEL, g_ping_sock_conn->fd, NULL);
 		close(g_ping_sock_conn->fd);
-		g_ping_sock_conn->kind = CONN_DEAD;
-		queue_conn_free(g_ping_sock_conn);
+		conn_retire(g_ping_sock_conn);
 		g_ping_sock_conn = NULL;
 	}
 	if (g_ping_timer_conn != NULL) {
 		cix_epoll_ctl(g_epfd, EPOLL_CTL_DEL, g_ping_timer_conn->fd, NULL);
 		close(g_ping_timer_conn->fd);
-		g_ping_timer_conn->kind = CONN_DEAD;
-		queue_conn_free(g_ping_timer_conn);
+		conn_retire(g_ping_timer_conn);
 		g_ping_timer_conn = NULL;
 	}
 }
@@ -7074,15 +7163,13 @@ static void ntp_job_teardown(void)
 	if (g_ntp_sync_conn != NULL) {
 		cix_epoll_ctl(g_epfd, EPOLL_CTL_DEL, g_ntp_sync_conn->fd, NULL);
 		close(g_ntp_sync_conn->fd);
-		g_ntp_sync_conn->kind = CONN_DEAD;
-		queue_conn_free(g_ntp_sync_conn);
+		conn_retire(g_ntp_sync_conn);
 		g_ntp_sync_conn = NULL;
 	}
 	if (g_ntp_timer_conn != NULL) {
 		cix_epoll_ctl(g_epfd, EPOLL_CTL_DEL, g_ntp_timer_conn->fd, NULL);
 		close(g_ntp_timer_conn->fd);
-		g_ntp_timer_conn->kind = CONN_DEAD;
-		queue_conn_free(g_ntp_timer_conn);
+		conn_retire(g_ntp_timer_conn);
 		g_ntp_timer_conn = NULL;
 	}
 	arm_ntp_periodic_timer(ntp_next_attempt_seconds());
@@ -7329,7 +7416,7 @@ static void serverhealth_probe_teardown(struct conn *cc)
 	serverhealth_inflight_remove(cc);
 	cix_epoll_ctl(g_epfd, EPOLL_CTL_DEL, cc->fd, NULL);
 	close(cc->fd);
-	free(cc);
+	conn_retire(cc);
 }
 
 /* Fails every probe that has been outstanding too long -- called at the
@@ -7426,7 +7513,7 @@ static void serverhealth_start_tcp_probe(const char *kind, const char *container
 	ev.data.ptr = cc;
 	if (cix_epoll_ctl(g_epfd, EPOLL_CTL_ADD, fd, &ev) != 0) {
 		close(fd);
-		free(cc);
+		conn_retire(cc);
 		serverhealth_record_result(kind, container, desc, 0, "epoll registration failed");
 		return;
 	}
@@ -9933,7 +10020,7 @@ static void handle_container_init_event(struct conn *cc)
 		close(cc->fd);
 		if (entry->init_report_fd == cc->fd)
 			entry->init_report_fd = -1;
-		free(cc);
+		conn_retire(cc);
 	}
 }
 
@@ -10113,7 +10200,7 @@ static void arm_stop_escalation_timer(struct registry_entry *entry)
 	if (cix_epoll_ctl(g_epfd, EPOLL_CTL_ADD, tfd, &ev) != 0) {
 		perror("epoll_ctl ADD stop escalation timer");
 		close(tfd);
-		free(cc);
+		conn_retire(cc);
 	}
 }
 
@@ -10135,7 +10222,7 @@ static void handle_stop_escalation_timer_event(struct conn *cc)
 		fprintf(stderr, "%s: did not stop within its grace -- SIGKILL to pid 1\n", e->name);
 		sys_pidfd_send_signal(e->handle.pidfd, SIGKILL);
 	}
-	free(cc);
+	conn_retire(cc);
 }
 
 /*
@@ -10562,7 +10649,7 @@ static void build_log_ws_broadcast(int chain_idx, const void *data, size_t len)
 			close_client_socket(cc->fd);
 			g_build_log_ws_conns[i] = g_build_log_ws_conns[g_build_log_ws_conn_count - 1];
 			g_build_log_ws_conn_count--;
-			free(cc);
+			conn_retire(cc);
 			continue;
 		}
 		i++;
@@ -10591,7 +10678,7 @@ static void build_log_ws_teardown_all(int chain_idx)
 		cix_epoll_ctl(g_epfd, EPOLL_CTL_DEL, cc->fd, NULL);
 		ws_conn_free(&cc->ws);
 		close_client_socket(cc->fd);
-		free(cc);
+		conn_retire(cc);
 		g_build_log_ws_conns[i] = g_build_log_ws_conns[g_build_log_ws_conn_count - 1];
 		g_build_log_ws_conn_count--;
 	}
@@ -10622,7 +10709,7 @@ static void handle_pkg_build_output_event(struct conn *cc)
 		cix_epoll_ctl(g_epfd, EPOLL_CTL_DEL, cc->fd, NULL);
 		pkg_build_output_close(cc->pkg_chain_idx);
 		build_log_ws_teardown_all(cc->pkg_chain_idx);
-		free(cc);
+		conn_retire(cc);
 	}
 }
 
@@ -10885,7 +10972,7 @@ static void handle_container_output_event(struct conn *cc)
 			cc->entry->services[cc->service_index].output_fd = -1;
 		}
 		output_conn_unlink(cc);
-		free(cc);
+		conn_retire(cc);
 	}
 }
 
@@ -11005,7 +11092,7 @@ static void handle_bootroot_output_event(struct conn *cc)
 	if (child_output_readable(&g_bootroot_output)) {
 		cix_epoll_ctl(g_epfd, EPOLL_CTL_DEL, cc->fd, NULL);
 		child_output_close(&g_bootroot_output);
-		free(cc);
+		conn_retire(cc);
 	}
 }
 
@@ -11057,7 +11144,7 @@ static void handle_iso_output_event(struct conn *cc)
 	if (child_output_readable(&g_iso_output)) {
 		cix_epoll_ctl(g_epfd, EPOLL_CTL_DEL, cc->fd, NULL);
 		child_output_close(&g_iso_output);
-		free(cc);
+		conn_retire(cc);
 	}
 }
 
@@ -12902,7 +12989,7 @@ static void handle_artifact_push_event(struct conn *cc)
 	cix_epoll_ctl(g_epfd, EPOLL_CTL_DEL, cc->fd, NULL);
 	waitpid(cc->pkg_fetch_pid, &status, 0);
 	close(cc->fd);
-	free(cc);
+	conn_retire(cc);
 	pkg_artifact_push_completed(status);
 	/* Serialized queue -- one finishing is what lets the next start. */
 	artifact_push_pump();
@@ -12976,7 +13063,7 @@ static void handle_artifact_export_event(struct conn *cc)
 	events_announce(EV_getPkgArtifactExport);
 	pkg_announce_cache();
 	close(cc->fd);
-	free(cc);
+	conn_retire(cc);
 	/* #648: the next export a push waits for, and the push this one
 	 * made possible. */
 	hostbuild_export_drive();
@@ -14522,13 +14609,13 @@ static void handle_iso_publish_event(struct conn *cc)
 		         (unsigned)status,
 		         http);
 		logstore_write("cixd", "error", "iso publish: %s", g_iso_publish_error);
-		free(cc);
+		conn_retire(cc);
 		return;
 	}
 
 	if (g_iso_publish_step == ISO_PUBLISH_SIG) {
 		/* Signature is up; the ISO may now follow. */
-		free(cc);
+		conn_retire(cc);
 		if (start_iso_publish_upload(ISO_PUBLISH_IMAGE) != 0) {
 			iso_publish_set(ISO_PUB_FAILED);
 			logstore_write("cixd", "error", "iso publish: %s", g_iso_publish_error);
@@ -14555,7 +14642,7 @@ static void handle_iso_publish_event(struct conn *cc)
 			iso_published_record(pkgrepo_at(g_iso_publish_repo)->name);
 		if (next >= 0) {
 			g_iso_publish_repo = next;
-			free(cc);
+			conn_retire(cc);
 			if (start_iso_publish_upload(ISO_PUBLISH_SIG) != 0) {
 				iso_publish_set(ISO_PUB_FAILED);
 				logstore_write("cixd", "error", "iso publish: %s", g_iso_publish_error);
@@ -14565,7 +14652,7 @@ static void handle_iso_publish_event(struct conn *cc)
 	}
 	iso_publish_set(ISO_PUB_DONE);
 	g_iso_publish_error[0] = '\0';
-	free(cc);
+	conn_retire(cc);
 }
 
 /*
@@ -14649,7 +14736,7 @@ static void handle_iso_assemble_event(struct conn *cc)
 		logstore_write("cixd", "error", "iso assembly: %s", g_iso_build_error);
 	}
 	close(cc->fd);
-	free(cc);
+	conn_retire(cc);
 }
 
 /* ADR-0121: one epoll-tracked conn per in-flight pkg_sync_start() curl
@@ -14746,7 +14833,7 @@ static void handle_pkg_sync_fetch_event(struct conn *cc)
 	else
 		exit_status = -1;
 	close(cc->fd);
-	free(cc);
+	conn_retire(cc);
 
 	if (!pkg_sync_fetch_done(exit_status))
 		return;
@@ -15020,7 +15107,7 @@ static void handle_disk_format_event(struct conn *cc)
 	else
 		exit_status = -1;
 	close(cc->fd);
-	free(cc);
+	conn_retire(cc);
 
 	diskformat_completed(exit_status);
 	/* The job's end is a change the daemon makes by itself: the status
@@ -15154,7 +15241,7 @@ static void handle_storage_migrate_event(struct conn *cc)
 	else
 		exit_status = -1;
 	close(cc->fd);
-	free(cc);
+	conn_retire(cc);
 
 	storagemigrate_completed(kind, exit_status);
 	/*
@@ -21303,7 +21390,7 @@ static void handle_delete(int fd, const char *name)
 		if (e->reactor_conn != NULL) {
 			cc = e->reactor_conn;
 			cix_epoll_ctl(g_epfd, EPOLL_CTL_DEL, cc->fd, NULL);
-			free(cc);
+			conn_retire(cc);
 			e->reactor_conn = NULL;
 		}
 
@@ -24224,7 +24311,7 @@ static void handle_stop(int fd, const char *name)
 		if (e->reactor_conn != NULL) {
 			cc = e->reactor_conn;
 			cix_epoll_ctl(g_epfd, EPOLL_CTL_DEL, cc->fd, NULL);
-			free(cc);
+			conn_retire(cc);
 			e->reactor_conn = NULL;
 		}
 		registry_remove(name);
@@ -27239,11 +27326,11 @@ static void kernel_releases_fetch_finish(struct conn *cc)
 			         KERNEL_RELEASES_URL, WIFEXITED(status) ? WEXITSTATUS(status) : -1);
 		fprintf(stderr, "kernel releases: %s\n", g_kernel_releases_error);
 		close(cc->fd);
-		free(cc);
+		conn_retire(cc);
 		return;
 	}
 	close(cc->fd);
-	free(cc);
+	conn_retire(cc);
 	if (kernelpolicy_ingest_releases(KERNEL_RELEASES_PATH, (long)time(NULL)) != 0) {
 		snprintf(g_kernel_releases_error, sizeof(g_kernel_releases_error),
 		         "fetched %s but it named no usable release -- the previous answer is kept",
@@ -36604,7 +36691,7 @@ static void handle_console_exec_reap_event(struct conn *cc)
 		snprintf(how, sizeof(how), "ended with raw status 0x%x", (unsigned)status);
 	close(cc->fd);
 	cc->exec_session = NULL;
-	free(cc);
+	conn_retire(cc);
 
 	if (sess != NULL && !sess->torn_down) {
 		sess->reap_conn = NULL; /* this conn is gone; do not signal it */
@@ -37311,7 +37398,7 @@ static enum console_route_result try_pkg_build_log_upgrade(struct conn *cc, cons
 		cix_epoll_ctl(g_epfd, EPOLL_CTL_DEL, cc->fd, NULL);
 		ws_conn_free(&cc->ws);
 		close(cc->fd);
-		free(cc);
+		conn_retire(cc);
 	}
 
 	return CONSOLE_HANDLED;
@@ -37363,7 +37450,7 @@ gone:
 	cix_epoll_ctl(g_epfd, EPOLL_CTL_DEL, cc->fd, NULL);
 	ws_conn_free(&cc->ws);
 	close(cc->fd);
-	free(cc);
+	conn_retire(cc);
 }
 
 /*
@@ -39877,8 +39964,7 @@ static void client_conn_teardown(struct conn *cc)
 	 * arrangement console_session_teardown() has always needed for a
 	 * session's two fds.
 	 */
-	cc->kind = CONN_DEAD;
-	queue_conn_free(cc);
+	conn_retire(cc);
 }
 
 /*
@@ -39988,7 +40074,7 @@ static int g_events_masks_stale; /* a grant may have changed: recompute every ma
 static void events_subs_reauthorize(struct conn *cc);
 static int events_subs_any_pending(const struct conn *cc);
 static int events_subs_queue_data(struct conn *cc);
-static void events_subs_free(struct conn *cc);
+static void events_subs_release(struct conn *cc);
 static int events_ws_client_message(struct conn *cc, const unsigned char *payload, size_t len);
 static struct conn g_events_timer_conn = { .fd = -1 };
 
@@ -40198,7 +40284,7 @@ static void events_ws_teardown(struct conn *cc)
 	conn_out_unlink(cc);
 	free(cc->out_buf);
 	cc->out_buf = NULL;
-	events_subs_free(cc);
+	events_subs_release(cc);
 	ws_conn_free(&cc->ws);
 	cix_epoll_ctl(g_epfd, EPOLL_CTL_DEL, cc->fd, NULL);
 	if (cc->ssl != NULL) {
@@ -40206,7 +40292,7 @@ static void events_ws_teardown(struct conn *cc)
 		SSL_free(cc->ssl);
 	}
 	close_client_socket(cc->fd);
-	free(cc);
+	conn_retire(cc);
 }
 
 /*
@@ -40742,7 +40828,7 @@ static void events_sub_clear(struct events_sub *s)
 	memset(s, 0, sizeof(*s));
 }
 
-static void events_subs_free(struct conn *cc)
+static void events_subs_release(struct conn *cc)
 {
 	int i;
 
@@ -43374,7 +43460,7 @@ static void arm_restart_timer(const char *name, int delay_seconds)
 	if (cix_epoll_ctl(g_epfd, EPOLL_CTL_ADD, tfd, &ev) != 0) {
 		perror("epoll_ctl ADD restart timer");
 		close(tfd);
-		free(cc);
+		conn_retire(cc);
 	}
 }
 
@@ -43484,7 +43570,7 @@ static void handle_restart_timer_event(struct conn *cc)
 		 * own pidfd -- no separate call needed here either. */
 	}
 
-	free(cc);
+	conn_retire(cc);
 }
 
 /*
@@ -43542,7 +43628,7 @@ static void arm_rolling_restart_timer(const char *name, int delay_seconds)
 	if (cix_epoll_ctl(g_epfd, EPOLL_CTL_ADD, tfd, &ev) != 0) {
 		perror("epoll_ctl ADD rolling restart timer");
 		close(tfd);
-		free(cc);
+		conn_retire(cc);
 	}
 }
 
@@ -43834,7 +43920,7 @@ static void handle_rolling_restart_timer_event(struct conn *cc)
 			 */
 			if (roll_withdraw_if_blocked(def, live->image_version)) {
 				live->tls_restart_armed = 0; /* ADR-0431: asked again within the hour */
-				free(cc);
+				conn_retire(cc);
 				return;
 			}
 			/*
@@ -43850,7 +43936,7 @@ static void handle_rolling_restart_timer_event(struct conn *cc)
 				if (containerdef_set_roll_held(def->name, why))
 					logstore_write_container(def->name, "info", "restart waits: %s", why);
 				arm_rolling_restart_timer(def->name, ROLL_GROUP_RECHECK_SECONDS);
-				free(cc);
+				conn_retire(cc);
 				return;
 			}
 			if (containerdef_set_roll_held(def->name, ""))
@@ -43858,7 +43944,7 @@ static void handle_rolling_restart_timer_event(struct conn *cc)
 				                         "nothing in its roll group holds it now: restarting "
 				                         "(ADR-0385)");
 			begin_container_stop(live, REGISTRY_TEARDOWN_RESTART);
-			free(cc);
+			conn_retire(cc);
 			return;
 		}
 		/* Down already: brought back by the replay below. */
@@ -43882,7 +43968,7 @@ static void handle_rolling_restart_timer_event(struct conn *cc)
 				                "%s: rolling restart could not release the registry slot (%s) "
 				                "-- not replaying",
 				                cc->restart_name, strerror(errno));
-				free(cc);
+				conn_retire(cc);
 				return;
 			}
 		}
@@ -43897,7 +43983,7 @@ static void handle_rolling_restart_timer_event(struct conn *cc)
 		rolling_restart_replay(cc->restart_name, def);
 	}
 
-	free(cc);
+	conn_retire(cc);
 }
 
 /*
@@ -44386,7 +44472,7 @@ static void arm_roll_watch_timer(const char *name, int delay_seconds)
 	cc = calloc(1, sizeof(*cc));
 	if (cc == NULL || timerfd_settime(tfd, 0, &its, NULL) != 0) {
 		logstore_write("cixd", "error", "%s: could not arm the roll watch", name);
-		free(cc);
+		conn_retire(cc);
 		close(tfd);
 		return;
 	}
@@ -44399,7 +44485,7 @@ static void arm_roll_watch_timer(const char *name, int delay_seconds)
 	if (cix_epoll_ctl(g_epfd, EPOLL_CTL_ADD, tfd, &ev) != 0) {
 		logstore_write("cixd", "error", "%s: could not watch the roll timer", name);
 		close(tfd);
-		free(cc);
+		conn_retire(cc);
 	}
 }
 
@@ -44439,18 +44525,18 @@ static void handle_roll_watch_timer_event(struct conn *cc)
 	close(cc->fd);
 	def = containerdef_find(cc->restart_name);
 	if (def == NULL || def->roll_to[0] == '\0' || def->roll_deadline == 0) {
-		free(cc);
+		conn_retire(cc);
 		return; /* confirmed or rolled back already */
 	}
 	if (now < def->roll_deadline) {
 		/* A timer from an earlier incarnation; the current window runs on. */
 		arm_roll_watch_timer(def->name, (int)(def->roll_deadline - now));
-		free(cc);
+		conn_retire(cc);
 		return;
 	}
 	if (def->stopped) {
 		containerdef_clear_roll(def->name);
-		free(cc);
+		conn_retire(cc);
 		return;
 	}
 	live = registry_find(def->name);
@@ -44458,7 +44544,7 @@ static void handle_roll_watch_timer_event(struct conn *cc)
 		logstore_write("cixd", "info", "%s: roll to image version %.12s confirmed (ADR-0323)",
 		               def->name, def->roll_to);
 		containerdef_clear_roll(def->name);
-		free(cc);
+		conn_retire(cc);
 		return;
 	}
 	snprintf(reason, sizeof(reason), "not ready %d s after rolling",
@@ -44466,7 +44552,7 @@ static void handle_roll_watch_timer_event(struct conn *cc)
 	roll_back(def, reason);
 	if (registry_find(def->name) != NULL)
 		arm_rolling_restart_timer(def->name, 0);
-	free(cc);
+	conn_retire(cc);
 }
 
 /*
@@ -44914,7 +45000,7 @@ static void handle_container_event(struct conn *cc)
 		container_init_pump(entry, entry->init_report_fd);
 	registry_mark_exited(entry);
 	entry->reactor_conn = NULL;
-	free(cc);
+	conn_retire(cc);
 
 	container_exit_finalize(entry);
 }
@@ -45031,7 +45117,7 @@ static void handle_pkg_fetch_event(struct conn *cc)
 	else
 		exit_status = -1;
 	close(cc->fd);
-	free(cc);
+	conn_retire(cc);
 
 	r = pkg_fetch_completed(chain_idx, exit_status, &spec, &stdio_write_fd, &compose_pid,
 	                        &compose_pidfd);
@@ -45074,7 +45160,7 @@ static void handle_pkg_buildenv_event(struct conn *cc)
 	else
 		exit_status = -1;
 	close(cc->fd);
-	free(cc);
+	conn_retire(cc);
 
 	r = pkg_buildenv_completed(chain_idx, exit_status, &spec, &stdio_write_fd, &compose_pid,
 	                           &compose_pidfd);
@@ -45116,7 +45202,7 @@ static void handle_pkg_unpack_event(struct conn *cc)
 	else
 		exit_status = -1;
 	close(cc->fd);
-	free(cc);
+	conn_retire(cc);
 
 	r = pkg_unpack_completed(chain_idx, exit_status, &spec, &stdio_write_fd, &compose_pid,
 	                          &compose_pidfd);
@@ -45157,7 +45243,7 @@ static void handle_pkg_produce_event(struct conn *cc)
 	else
 		exit_status = -1;
 	close(cc->fd);
-	free(cc);
+	conn_retire(cc);
 
 	stallwatch_step("pkg produce: finish the install or uninstall"); /* #619 */
 	next = pkg_produce_completed(chain_idx, exit_status, &pkg_pid, &pkg_pidfd, &pkg_chain_idx,
@@ -45341,7 +45427,7 @@ static void handle_bootroot_assemble_event(struct conn *cc)
 	else
 		hostroll_assembly_done(g_bootroot_assembly_completed == g_bootroot_assembly_started);
 	close(cc->fd);
-	free(cc);
+	conn_retire(cc);
 }
 
 /*
@@ -45397,7 +45483,7 @@ static void register_console_shell_pidfd(pid_t pid, int pidfd, const char *tty_p
 	if (cix_epoll_ctl(g_epfd, EPOLL_CTL_ADD, cc->fd, &ev) != 0) {
 		perror("epoll_ctl ADD console shell pidfd");
 		close(pidfd);
-		free(cc);
+		conn_retire(cc);
 	}
 }
 
@@ -45518,7 +45604,7 @@ static void arm_console_respawn_timer(const char *tty_path, int delay_seconds)
 	if (cix_epoll_ctl(g_epfd, EPOLL_CTL_ADD, tfd, &ev) != 0) {
 		perror("epoll_ctl ADD console respawn timer");
 		close(tfd);
-		free(cc);
+		conn_retire(cc);
 	}
 }
 
@@ -45535,7 +45621,7 @@ static void handle_console_shell_event(struct conn *cc)
 	waitpid(cc->console_pid, &status, 0);
 	close(cc->fd);
 	snprintf(tty_path, sizeof(tty_path), "%s", cc->console_tty);
-	free(cc);
+	conn_retire(cc);
 
 	console_shell_note(tty_path, 0);
 	arm_console_respawn_timer(tty_path, 2);
@@ -45555,7 +45641,7 @@ static void handle_console_respawn_timer_event(struct conn *cc)
 	cix_epoll_ctl(g_epfd, EPOLL_CTL_DEL, cc->fd, NULL);
 	close(cc->fd);
 	snprintf(tty_path, sizeof(tty_path), "%s", cc->console_tty);
-	free(cc);
+	conn_retire(cc);
 
 	spawn_console_shell(tty_path);
 }
@@ -45775,7 +45861,7 @@ static void accept_loop(struct conn *listener)
 				if (cc->ssl != NULL)
 					SSL_free(cc->ssl);
 				close(client_fd);
-				free(cc);
+				conn_retire(cc);
 				continue;
 			}
 			SSL_set_accept_state(cc->ssl);
@@ -45792,7 +45878,7 @@ static void accept_loop(struct conn *listener)
 				SSL_free(cc->ssl);
 			}
 			close(client_fd);
-			free(cc);
+			conn_retire(cc);
 			continue;
 		}
 		/* #755: watched until it answers. */
@@ -48411,13 +48497,17 @@ static int cixd_main(int argc, char **argv)
 		 * A wakeup per second costs nothing next to the per-2s polling
 		 * every dashboard client already does.
 		 */
-		int n = cix_epoll_wait(g_epfd, events, MAX_EVENTS, 1000);
+		int n;
 		int j;
 		struct conn *cc;
 		enum conn_kind handled_kind;
 		long long handler_started;
 
+		g_reactor_doing = "waiting";
+		n = cix_epoll_wait(g_epfd, events, MAX_EVENTS, 1000);
+
 		stallwatch_heartbeat();
+		g_reactor_doing = "before-events";
 
 		/*
 		 * Start a queued rolling rebuild here rather than in the
@@ -48463,11 +48553,12 @@ static int cixd_main(int argc, char **argv)
 		for (j = 0; j < n; j++) {
 			cc = events[j].data.ptr;
 			if (cc->kind == CONN_DEAD)
-				continue; /* torn down earlier in this same batch -- see g_pending_free's own comment */
+				continue; /* torn down earlier in this same batch -- see conn_retire()'s own comment */
 			/* #608: timed, and named by kind -- read now, since a
 			 * handler may free cc. */
 			handled_kind = cc->kind;
 			handler_started = stallwatch_handler_start();
+			g_reactor_doing = conn_kind_name(handled_kind);
 			if (cc->kind == CONN_LISTENER || cc->kind == CONN_LISTENER_TLS)
 				accept_loop(cc);
 			else if (cc->kind == CONN_CONTAINER)
@@ -48602,6 +48693,7 @@ static int cixd_main(int argc, char **argv)
 			stallwatch_activity_clear();
 		}
 
+		g_reactor_doing = "after-events";
 		/*
 		 * After the batch, never before: this frees connections, and
 		 * one still sitting unhandled in events[] would then be read
@@ -48745,6 +48837,10 @@ static int cixd_main(int argc, char **argv)
 int main(int argc, char **argv)
 {
 	int rc;
+
+	/* #859: what the crash handler needs, before anything can crash. */
+	g_reactor_pid = getpid();
+	g_stack_top = (const unsigned long *)(((unsigned long)&rc) & ~7UL);
 
 	/* Record the argv area before anything forks, so procfuse and the
 	 * watchdog can set their own /proc/<pid>/cmdline (#456). */

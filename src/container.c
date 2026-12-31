@@ -786,6 +786,17 @@ int container_create(const struct container_spec *spec, struct container_handle 
 			close(net_pipe[1]);
 
 		/*
+		 * cixd's crash handler is not a container's (#859): a fault
+		 * before the exec below ends this child alone, and here pid 1
+		 * is this child, so the handler could not tell it from cixd.
+		 */
+		signal(SIGSEGV, SIG_DFL);
+		signal(SIGBUS, SIG_DFL);
+		signal(SIGABRT, SIG_DFL);
+		signal(SIGFPE, SIG_DFL);
+		signal(SIGILL, SIG_DFL);
+
+		/*
 		 * ADR-0179 phase 2: with CLONE_NEWUSER in the clone flags,
 		 * block until the parent has written our uid/gid maps. Until
 		 * then this process holds no valid mapped identity, and every

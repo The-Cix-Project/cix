@@ -6,6 +6,13 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A crashed helper no longer reboots the host, and a crash says where it was (#859)
+
+- **cixd starts many short helpers from itself, and each inherited its crash handler, which reboots the host.** So one faulting helper took every container down, and left a note saying cixd had crashed. Now a helper that crashes ends alone, its job fails, and the kernel log names it.
+- **A connection is freed only after the whole batch of events is served.** The watchers of a build's log, an event stream whose session was over and a health probe were freed at once, while an event for them could still be waiting. That event then read freed memory.
+- A crash of cixd itself still reboots the host, and its note now gives the instruction, what the loop was doing and the calls that led there.
+- One host rebooted on a crash like these. Its note could not say which of the two it was, and nothing here claims to know.
+
 ### The test runs say how long each test took (#858)
 
 - `make selftest` prints the seconds beside each PASS, and `cix-gate` ends a passed run with its twenty slowest tests. Until now neither kept them, so nobody could say where half an hour went.
