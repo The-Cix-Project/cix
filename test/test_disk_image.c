@@ -411,13 +411,13 @@ enum qemu_boot_outcome qemu_boot_capture(const struct qemu_boot_opts *opts, char
 	size_t total = 0;
 	struct timespec deadline, now;
 	/*
-	 * 35 entries is the current maximum, counted: 16 fixed (through
+	 * 39 entries is the current maximum, counted: 20 fixed (through
 	 * -vga none and -no-reboot), 2 for secure_boot, 4 for the two
 	 * pflash drives, 2 for the disk, 2 for a second disk, 4 for a
 	 * NIC, 4 for a direct kernel, and the NULL. Sized above that so a
 	 * future argument is an edit here rather than a stack overrun.
 	 */
-	char *qemu_argv[40];
+	char *qemu_argv[48];
 	int argc = 0;
 	int next_input = 0;
 	size_t match_search_from = 0;
@@ -437,6 +437,12 @@ enum qemu_boot_outcome qemu_boot_capture(const struct qemu_boot_opts *opts, char
 	qemu_argv[argc++] = (char *)QEMU_BIN;
 	qemu_argv[argc++] = "-machine";
 	qemu_argv[argc++] = "q35";
+	/* The processor itself where it may be used, else emulation: qemu
+	 * takes the first of the two that starts. */
+	qemu_argv[argc++] = "-accel";
+	qemu_argv[argc++] = "kvm";
+	qemu_argv[argc++] = "-accel";
+	qemu_argv[argc++] = "tcg";
 	qemu_argv[argc++] = "-m";
 	qemu_argv[argc++] = mem_arg;
 	qemu_argv[argc++] = "-cpu";

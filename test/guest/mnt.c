@@ -1,5 +1,6 @@
-/* mount(8) and pivot_root(8) for the guest: no package in it ships them. */
+/* mount(8), pivot_root(8) and insmod(8) for the guest: its root carries none. */
 #define _GNU_SOURCE
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/mount.h>
@@ -12,6 +13,15 @@ int main(int c, char **v)
 		if (chdir(v[1]) != 0 || syscall(SYS_pivot_root, ".", ".") != 0 ||
 			umount2(".", MNT_DETACH) != 0) {
 			perror("pivot");
+			return 1;
+		}
+		return 0;
+	}
+	if (c == 3 && strcmp(v[2], "module") == 0) {
+		int fd = open(v[1], O_RDONLY | O_CLOEXEC);
+
+		if (fd < 0 || syscall(SYS_finit_module, fd, "", 0) != 0) {
+			perror(v[1]);
 			return 1;
 		}
 		return 0;
