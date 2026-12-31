@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### Discovery writes no revision whose source is the previous version's file (#856)
+
+- **An upstream that served the old release's file under the new version** gave a revision with the old file's sha256. Its build then failed on every run, because the archive held the other version's folder. Before it writes a revision, discovery now compares the candidate's authenticated sha256 with the recipe's main source. When they are the same, no recipe is written; the catalogue row says that the new version serves the same file as the previous one, naming both, and the candidate is dropped.
+- The row stays at the authenticate stage, so the next run fetches the listing again and takes a corrected upload by itself. `test_pkg` first serves `giteapkg` v1.0's bytes under v1.1: no revision is written and its row names both versions. It then serves different bytes under v1.1, and the revision is written as before.
+
 ### A crashed helper no longer reboots the host, and a crash says where it was (#859)
 
 - **cixd starts many short helpers from itself, and each inherited its crash handler, which reboots the host.** So one faulting helper took every container down, and left a note saying cixd had crashed. Now a helper that crashes ends alone, its job fails, and the kernel log names it.

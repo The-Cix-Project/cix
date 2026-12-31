@@ -5113,6 +5113,37 @@ int pkg_upstream_refresh_work(void *params_arg)
 }
 
 /*
+ * Whether the candidate's authenticated source is byte for byte the main
+ * source of the recipe it would be written from: the same sha256 under a
+ * newer version. An upstream that serves the old file for the new release
+ * (a mislabelled upload) would give a revision whose archive holds the
+ * old version's folder, and a build that fails every run. 1 when it is
+ * (the row then says so, and the candidate is dropped so the next
+ * discovery run fetches and checks it afresh); 0 otherwise.
+ */
+static int candidate_repeats_source(const char *name, const char *prev,
+                                    const struct srcrecord_candidate *c)
+{
+	char path[PATH_MAX], sha[PKG_SHA256_MAX], prev_upstream[PKG_VERSION_MAX], why[512];
+	struct pkg_recipe recipe;
+
+	if (find_recipe_path(name, prev, path, sizeof(path)) != 0 ||
+	    parse_recipe(path, &recipe) != 0 || recipe.source_count < 1 ||
+	    pkg_recipe_source(&recipe, 0, 0, NULL, 0, sha, sizeof(sha)) != 0 ||
+	    strcmp(sha, c->sha256) != 0)
+		return 0;
+	srcresolve_upstream_of(prev, prev_upstream, sizeof(prev_upstream));
+	snprintf(why, sizeof(why),
+	         "%s %s serves the same file as %s %s (sha256 %s), so no revision is written: "
+	         "the new release's source is the previous version's. Discovery looks again at "
+	         "its next run",
+	         name, c->version, name, prev_upstream, sha);
+	srcrecord_store_candidate(name, NULL);
+	store_note(name, c->version, "authenticate", "blocked", why);
+	return 1;
+}
+
+/*
  * ADR-0323's author stage, driven by discovery: the first authenticated
  * candidate is written, committed and published through
  * pkg_recipe_revise_start(). One per discovery run, because a recipe
@@ -5148,6 +5179,10 @@ int pkg_discover_author_next(void)
 			srcrecord_store_candidate(names[i], NULL);
 			continue;
 		}
+		/* The same bytes under a newer version: no revision (cix#856). */
+		if (recipe_latest_version(names[i], newest, sizeof(newest)) == 0 &&
+		    candidate_repeats_source(names[i], newest, &c))
+			continue;
 		if (pkg_recipe_revise_start(names[i], c.version, c.url, c.sha256, c.verification, NULL,
 		                            err, sizeof(err)) == PKG_OK) {
 			srcrecord_store_candidate(names[i], NULL);

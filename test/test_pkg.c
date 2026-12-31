@@ -10738,7 +10738,8 @@ skip_resume:
 				char trust[256], vbody[PATH_MAX], decoded_g[8192];
 				struct json_value *sent;
 				const char *b64;
-				int dn = -1, published = 0;
+				int dn = -1, published = 0, same_seen = 0, started = 0;
+				char gtar2[PATH_MAX], gsha2[65];
 
 				snprintf(cmd, sizeof(cmd), "cp '%s' '%s/v1.1.tar.gz'", gtar, archive_dir);
 				snprintf(trust, sizeof(trust), "{\"origins\":[\"http://127.0.0.1:%d\"]}",
@@ -10755,6 +10756,72 @@ skip_resume:
 				memset(&r, 0, sizeof(r));
 				cix_client_request(&client, "POST", "/v1/schedules/discover-test/run", NULL, &r);
 				cix_response_free(&r);
+				/*
+				 * cix#856: the forge serves v1.0's bytes under v1.1, as a
+				 * mislabelled upload does. No giteapkg@1.1-1 is written, and
+				 * the row names both versions.
+				 */
+				for (waited = 0; waited < 120 && !same_seen; waited++) {
+					const struct json_value *pkgs;
+					size_t k;
+
+					memset(&r, 0, sizeof(r));
+					if (cix_client_request(&client, "GET", "/v1/pkg/sources/catalogue", NULL,
+					                       &r) == 0 &&
+					    r.json != NULL && (pkgs = json_object_get(r.json, "packages")) != NULL &&
+					    pkgs->type == JSON_ARRAY) {
+						for (k = 0; k < pkgs->u.array.count; k++) {
+							const struct json_value *e = pkgs->u.array.items[k];
+							const char *why = json_str_field(e, "reason");
+
+							if (str_eq(json_str_field(e, "name"), "giteapkg") && why != NULL &&
+							    strstr(why, "giteapkg 1.1 serves the same file as giteapkg 1.0") !=
+							        NULL &&
+							    strstr(why, gsha) != NULL)
+								same_seen = 1;
+						}
+					}
+					cix_response_free(&r);
+					if (!same_seen)
+						usleep(500000);
+				}
+				if (!same_seen) {
+					fprintf(stderr, "FAIL: cix#856 giteapkg's row must say that 1.1 serves "
+					                "the same file as 1.0\n");
+					ok = 0;
+				}
+				memset(&r, 0, sizeof(r));
+				if (cix_client_request(&client, "GET", "/v1/pkg/recipes/giteapkg", NULL, &r) != 0 ||
+				    !str_eq(json_str_field(r.json, "version"), "1.0-1")) {
+					fprintf(stderr, "FAIL: cix#856 giteapkg must still be at 1.0-1: %s\n",
+					        r.body != NULL ? r.body : "");
+					ok = 0;
+				}
+				cix_response_free(&r);
+				/* Then the forge serves different bytes under v1.1: it is written. */
+				if (stage_fixture_tarball(scratch_dir, "giteapkg", "1.1", gtar2, sizeof(gtar2),
+				                          gsha2, sizeof(gsha2)) != 0) {
+					fprintf(stderr, "FAIL: cix#856 could not stage giteapkg 1.1\n");
+					ok = 0;
+					snprintf(gtar2, sizeof(gtar2), "%s", gtar);
+					snprintf(gsha2, sizeof(gsha2), "%s", gsha);
+				}
+				snprintf(cmd, sizeof(cmd), "cp '%s' '%s/v1.1.tar.gz'", gtar2, archive_dir);
+				if (system(cmd) != 0) {
+					fprintf(stderr, "FAIL: cix#856 could not place the new v1.1 archive\n");
+					ok = 0;
+				}
+				for (waited = 0; waited < 120 && !started; waited++) {
+					memset(&r, 0, sizeof(r));
+					cix_client_request(&client, "POST", "/v1/schedules/discover-test/run", NULL,
+					                   &r);
+					if (r.status == 200 && r.body != NULL &&
+					    strstr(r.body, "discovery started") != NULL)
+						started = 1;
+					cix_response_free(&r);
+					if (!started)
+						usleep(500000);
+				}
 				for (waited = 0; waited < 120 && !published; waited++) {
 					memset(&r, 0, sizeof(r));
 					if (cix_client_request(&client, "GET", "/v1/pkg/recipes/giteapkg", NULL, &r) ==
@@ -10775,7 +10842,7 @@ skip_resume:
 				if (dn >= 0)
 					decoded_g[dn] = '\0';
 				if (!published || dn < 0 || strstr(decoded_g, "/archive/v1.1.tar.gz\"") == NULL ||
-				    strstr(decoded_g, gsha) == NULL || strstr(decoded_g, "version \"1.1\"") == NULL ||
+				    strstr(decoded_g, gsha2) == NULL || strstr(decoded_g, "version \"1.1\"") == NULL ||
 				    strstr(decoded_g, "verified by origin trust") == NULL) {
 					fprintf(stderr, "FAIL: ADR-0323 discovery did not author giteapkg@1.1-1 from "
 					                "the trusted origin (published=%d): %s\n",
