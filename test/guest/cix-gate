@@ -1,0 +1,80 @@
+#!/usr/bin/bash
+# cix-gate [GUESTS]: tests the Cix source tree in the current folder.
+#
+# Every test program runs as root in a sealed guest: its own kernel, no
+# network, a disk that is thrown away. The tests are spread over four
+# guests, GUESTS of them at once (2 unless given). Each needs 4 GB of
+# memory and up to 15 GB under TMPDIR, which must be on a disk.
+#
+# It needs no privilege beyond /dev/kvm. It prints what came of it, last
+# line last, and exits 0 passed, 1 failed, 2 not run (nothing is known).
+# The code under test is root in its guest and can print anything, so a
+# pass is evidence against mistakes, never against malice.
+#
+# The list of tests is this package's own (known-tests), so a change
+# that drops one fails here; one that adds one has it run as well.
+export PATH=/usr/bin:/bin LC_ALL=C
+H=/usr/share/cix-guest
+N=${1:-2}
+W=
+verdict() {
+	[ -z "$W" ] || rm -rf "$W"
+	echo "$2"
+	echo "cix-gate: $1"
+	case $1 in passed) exit 0 ;; failed) exit 1 ;; *) exit 2 ;; esac
+}
+case $N in 1|2|3|4) ;; *) verdict "not run" "usage: cix-gate [1-4]" ;; esac
+[ -f Makefile ] && [ -d daemon/src ] || verdict "not run" "$PWD is not a Cix source tree"
+[ -r /dev/kvm ] && [ -w /dev/kvm ] || verdict "not run" "/dev/kvm cannot be opened here"
+[ "$(stat -f -c %T "${TMPDIR:-/tmp}")" != tmpfs ] || verdict "not run" "${TMPDIR:-/tmp} is memory; the guests' disks need a real disk"
+W=$(mktemp -d "${TMPDIR:-/tmp}/cix-gate.XXXXXX") || verdict "not run" "no folder to work in"
+trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$W"; exit 2' TERM INT
+
+# tar stores a link as a link and never follows it.
+tar -cf "$W/src.img" --owner=0 --group=0 --exclude=./.git --exclude=./build --exclude=./build-inputs . ||
+	verdict "not run" "the source could not be packed"
+truncate -s %1M "$W/src.img" || verdict "not run" "the source could not be packed"
+
+guest() {
+	local d=$W/$1 want known= p=
+	mkdir "$d" || return 1
+	want=$(tr '\n' ' ' < "$H/tests.$1")
+	[ "$1" != 0 ] || known=$(tr '\n' ' ' < "$H/known-tests")
+	sed -e "s|@WANT@|$want|" -e "s|@KNOWN@|$known|" "$H/job.sh" > "$d/job.img"
+	truncate -s 1M "$d/job.img" && truncate -s 15G "$d/disk.img" || return 1
+	trap 'kill $p 2>/dev/null' TERM
+	timeout -k 10 3000 qemu-system-x86_64 -machine q35,accel=kvm -cpu host -smp 4 -m 4G \
+		-bios /usr/share/OVMF/OVMF.fd -display none -vga none -nic none -no-reboot \
+		-serial stdio -monitor none \
+		-drive file="$H/root.sqfs",format=raw,if=virtio,readonly=on \
+		-drive file="$d/disk.img",format=raw,if=virtio,cache=unsafe \
+		-drive file="$d/job.img",format=raw,if=virtio,readonly=on \
+		-drive file="$W/src.img",format=raw,if=virtio,readonly=on \
+		-kernel "$H/bzImage" \
+		-append "console=ttyS0 quiet root=/dev/vda rootfstype=squashfs ro init=/build/cbsws/build/guest/init panic=-1" \
+		< /dev/null > "$W/guest.$1" 2>&1 &
+	p=$!
+	wait $p
+	echo "guest $1: exit $?, $((SECONDS - T)) s after the start, $(du -m "$d/disk.img" | cut -f1) MB of disk"
+	rm -rf "$d"
+}
+T=$SECONDS
+for k in 0 1 2 3; do
+	while [ "$(jobs -rp | wc -l)" -ge "$N" ]; do wait -n; done
+	guest $k &
+done
+wait
+
+cat "$W"/guest.[0-3] | tr -d '\r' | grep -a '^JOB ' > "$W/all"
+bad=$(grep -aE '^JOB (FAIL|MISSING|BUILDFAIL|NOSOURCE)' "$W/all" | head -60)
+if [ -n "$bad" ]; then
+	verdict failed "$(grep -a '^JOB OUT' "$W/all" | head -c 15000)
+$bad"
+fi
+awk '$2 == "PASS" { print $4 }' "$W/all" | sort -u > "$W/ok"
+gone=$(sort -u "$H/known-tests" | comm -23 - "$W/ok" | tr '\n' ' ')
+if [ -n "$gone" ] || [ "$(grep -ac '^JOB END' "$W/all")" != 4 ]; then
+	verdict "not run" "$(tail -q -n 5 "$W"/guest.[0-3] | tr -d '\r' | cut -c1-300)
+no verdict for: ${gone:-a guest that did not end}"
+fi
+verdict passed "$(wc -l < "$W/ok") tests, $((SECONDS - T)) s"

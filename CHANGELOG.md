@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### One command runs all of Cix's tests in throwaway machines: `cix-gate`
+
+- **`test/guest/cix-gate`, run in a source tree, tests it in four sealed guests** and exits 0 when every test passed. A guest has its own kernel, no network and a disk that is thrown away. The command needs `/dev/kvm` and no other right, so whatever system proposes changes to Cix can run it before anyone reads them. Not run yet on a real change.
+- It holds its own list of the tests, so a change that drops one fails.
+
 ### A container can have a larger or smaller share of the processors
 
 - **`cpu_weight`, 1 to 10000, says what a container gets while the processors are short.** One with 1000 gets ten times what one with 100 gets, and 100 is what every container has without it. On an idle host it changes nothing, unlike `cpu_max`. For a name server that must answer when the host is full, or for work that may wait.

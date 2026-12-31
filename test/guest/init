@@ -1,0 +1,35 @@
+#!/usr/bin/bash
+# The first process of the guest that cix-gate starts. vda is the root,
+# read-only; vdb the disk that is thrown away; vdc the job; vdd the source.
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME=/build
+M=/build/cbsws/build/guest/mnt
+say() { echo "GUEST $(cat /proc/uptime | cut -d. -f1)s $*"; }
+$M proc /proc proc
+$M sysfs /sys sysfs
+say "up: kernel $(cat /proc/sys/kernel/osrelease)"
+$M tmpfs /run tmpfs
+mkdir -p /run/w
+mkfs.btrfs -q -f -O squota /dev/vdb && $M /dev/vdb /run/w btrfs || { say "no disk"; exit 1; }
+mkdir -p /run/w/up /run/w/work /run/w/tmp /run/root
+$M overlay /run/root overlay lowerdir=/,upperdir=/run/w/up,workdir=/run/w/work
+R=/run/root
+$M proc $R/proc proc
+$M sysfs $R/sys sysfs
+$M cgroup2 $R/sys/fs/cgroup cgroup2
+$M devtmpfs $R/dev devtmpfs
+mkdir -p $R/dev/pts $R/dev/shm
+$M devpts $R/dev/pts devpts
+$M tmpfs $R/dev/shm tmpfs
+$M tmpfs $R/run tmpfs
+$M tmpfs $R/tmp tmpfs
+mkdir -p $R/build/cbsws/build/selftest-tmp
+$M /run/w/tmp $R/build/cbsws/build/selftest-tmp bind
+ip link set lo up
+$M $R pivot; cd /
+say "memory: $(grep MemTotal /proc/meminfo) processors: $(nproc)"
+tr -d '\000' < /dev/vdc > /run/job
+/usr/bin/bash /run/job
+say "ended with $?"
+say "memory left: $(grep MemAvailable /proc/meminfo)"
+sync
+exit 0
