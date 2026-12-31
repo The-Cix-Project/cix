@@ -20093,6 +20093,18 @@ components:
             How long the probe may fail before the service is treated as
             ready anyway -- or, with required, before the timeout is
             reported while the service stays not ready.
+        interval_seconds:
+          type: integer
+          minimum: 1
+          maximum: 60
+          default: 1
+          title: Probe pause (seconds)
+          description: >
+            For a command probe: the pause between the end of one try and
+            the start of the next, so a command that fails at once is not
+            run again and again. The first try is at once, and
+            timeout_seconds ends the wait on time while a pause runs. TCP
+            and socket probes are not paused.
         required:
           type: boolean
           default: false

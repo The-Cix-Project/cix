@@ -1702,6 +1702,8 @@ static void registry_write_json_service(const struct registry_entry *entry, int 
 		jw_int(w, s->def.ready_timeout_seconds);
 		jw_key(w, "required"); /* ADR-0402 */
 		jw_bool(w, s->def.ready_required);
+		jw_key(w, "interval_seconds");
+		jw_int(w, s->def.ready_interval_seconds);
 		jw_obj_close(w);
 	}
 	jw_key(w, "on_exit");

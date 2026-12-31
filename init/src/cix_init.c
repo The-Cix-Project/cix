@@ -571,6 +571,7 @@ struct svc {
 	int probe_reported;   /* ADR-0402: a required probe's timeout has been reported */
 	long probe_pid;       /* a running CIXINIT_READY_COMMAND child, or 0 */
 	long probe_pid_deadline; /* monotonic ms */
+	long probe_next_ms;   /* COMMAND: no new try before this monotonic ms; 0 is at once */
 	int probe_fd;         /* CIXINIT_READY_TCP: the in-flight connect, or -1 (#413) */
 	/*
 	 * CIXINIT_READY_TCP: which candidate address the next attempt
@@ -801,6 +802,7 @@ static void read_table(void)
 		if (n != (long)sizeof(s->def))
 			die("a service record did not arrive, or arrived the wrong size");
 		validate_service(i, &s->def);
+		s->probe_next_ms = 0;
 		s->state = ST_PENDING;
 		s->pid = 0;
 		s->probe_pid = 0;
@@ -900,6 +902,7 @@ static void start_service(int idx)
 	s->stop_sent_at = 0;
 	s->killed = 0;
 	s->probe_pid = 0;
+	s->probe_next_ms = 0; /* the first try of a fresh start is at once */
 	/* Back to loopback for a fresh spawn, so the common case is
 	 * answered on the first attempt again rather than resuming
 	 * wherever the previous incarnation's rotation had reached (#477).
@@ -1133,9 +1136,16 @@ static void probe_service(int idx, long now)
 		 * a command probe that never passed was never timed out,
 		 * against what the contract says of every probe.
 		 */
-		if (s->probe_pid == 0)
-			probe_command_spawn(s);
-		else if (now >= s->probe_pid_deadline)
+		/*
+		 * A try that has ended is not repeated before the recipe's
+		 * ready.interval_seconds has passed since it ended (set where
+		 * it is reaped). The deadline below does not wait for the
+		 * pause, so ready.timeout holds while one is running.
+		 */
+		if (s->probe_pid == 0) {
+			if (now >= s->probe_next_ms)
+				probe_command_spawn(s);
+		} else if (now >= s->probe_pid_deadline)
 			sc2(SYS_kill, s->probe_pid, SIGKILL);
 	}
 
@@ -1378,6 +1388,7 @@ static void reap_all(long now)
 			}
 			if (s->probe_pid == pid) {
 				s->probe_pid = 0;
+				s->probe_next_ms = now + 1000L * s->def.ready_interval_seconds;
 				if (s->state == ST_STARTING && status == 0) {
 					s->state = ST_READY;
 					report(i, CIXINIT_EV_READY, 0, 0);

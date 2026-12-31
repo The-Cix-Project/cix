@@ -37,6 +37,8 @@
  *      pipe, and the EXITED report, not EOF, is how an exit is known.
  *  11. a service starts with SIGPIPE at its default disposition, so a
  *      self-sent SIGPIPE kills it (KILLED, 13)
+ *  15. a command probe that fails at once is run again only after its
+ *      ready_interval_seconds; ready.timeout still ends the wait on time
  */
 
 #include "cixinit.h"
@@ -1122,6 +1124,140 @@ static int test_required_probe(void)
 	return 0;
 }
 
+static int count_lines(const char *path)
+{
+	char buf[4096];
+	ssize_t n, i;
+	int lines = 0, fd = open(path, O_RDONLY);
+
+	if (fd < 0)
+		return 0;
+	n = read(fd, buf, sizeof(buf));
+	close(fd);
+	for (i = 0; i < n; i++)
+		lines += buf[i] == '\n';
+	return lines;
+}
+
+/*
+ * 15. A command probe that fails at once is not run again before its
+ * ready_interval_seconds have passed (issue #860). Three services start
+ * together:
+ *   pause: fails at once, interval 1 s, timeout 3 s. It is tried at 0, 1
+ *          and 2 s (a fourth try at the deadline is allowed), never at
+ *          the ten-a-second of before, and the timeout still ends the
+ *          wait on time.
+ *   long:  fails at once, interval 5 s, timeout 2 s. One try only: the
+ *          timeout ends the wait while the pause is still running.
+ *   now:   passes at once. Ready at the first try, as fast as before.
+ */
+static int test_probe_interval(void)
+{
+	struct cixinit_service svcs[3];
+	struct init_run r;
+	struct cixinit_report rep;
+	struct timespec t0, t1;
+	char dir[] = "/tmp/cix_test_probeint_XXXXXX";
+	char pause_file[64], long_file[64];
+	const char *pause_argv[6], *long_argv[6];
+	long ready_at[3] = { -1, -1, -1 };
+	int ready_a[3] = { -1, -1, -1 };
+	int status, i, tries_pause, tries_long;
+	static const char *const sleep_argv[] = { "/bin/sh", "-c", "exec sleep 60", NULL };
+	static const char *const true_argv[] = { "/bin/sh", "-c", "exit 0", NULL };
+
+	printf("15. a command probe that fails at once is run again only after its pause\n");
+	if (mkdtemp(dir) == NULL) {
+		perror("  mkdtemp");
+		return -1;
+	}
+	snprintf(pause_file, sizeof(pause_file), "%s/pause", dir);
+	snprintf(long_file, sizeof(long_file), "%s/long", dir);
+	pause_argv[0] = long_argv[0] = "/bin/sh";
+	pause_argv[1] = long_argv[1] = "-c";
+	pause_argv[2] = long_argv[2] = "echo x >> \"$0\"; exit 1";
+	pause_argv[3] = pause_file;
+	long_argv[3] = long_file;
+	pause_argv[4] = long_argv[4] = NULL;
+
+	svc_init(&svcs[0], "pause", CIXINIT_TYPE_DAEMON, sleep_argv);
+	svcs[0].ready_kind = CIXINIT_READY_COMMAND;
+	svcs[0].ready_timeout_seconds = 3;
+	svcs[0].ready_interval_seconds = 1;
+	argv_pack(svcs[0].ready_path, sizeof(svcs[0].ready_path), pause_argv);
+	svc_init(&svcs[1], "long", CIXINIT_TYPE_DAEMON, sleep_argv);
+	svcs[1].ready_kind = CIXINIT_READY_COMMAND;
+	svcs[1].ready_timeout_seconds = 2;
+	svcs[1].ready_interval_seconds = 5;
+	argv_pack(svcs[1].ready_path, sizeof(svcs[1].ready_path), long_argv);
+	svc_init(&svcs[2], "now", CIXINIT_TYPE_DAEMON, sleep_argv);
+	svcs[2].ready_kind = CIXINIT_READY_COMMAND;
+	svcs[2].ready_timeout_seconds = 5;
+	svcs[2].ready_interval_seconds = 1;
+	argv_pack(svcs[2].ready_path, sizeof(svcs[2].ready_path), true_argv);
+
+	if (init_spawn(&r, svcs, 3, 0) != 0)
+		return -1;
+	if (wait_for(&r, -1, CIXINIT_EV_UP, &rep) < 0)
+		return -1;
+	clock_gettime(CLOCK_MONOTONIC, &t0);
+	for (;;) {
+		clock_gettime(CLOCK_MONOTONIC, &t1);
+		if (elapsed_ms(&t0, &t1) > 6000 || (ready_at[0] >= 0 && ready_at[1] >= 0 && ready_at[2] >= 0))
+			break;
+		if (read_report(&r, &rep, 200) != 0)
+			continue;
+		if (rep.event == CIXINIT_EV_READY && rep.service >= 0 && rep.service < 3 &&
+		    ready_at[rep.service] < 0) {
+			clock_gettime(CLOCK_MONOTONIC, &t1);
+			ready_at[rep.service] = elapsed_ms(&t0, &t1);
+			ready_a[rep.service] = rep.a;
+		}
+	}
+	tries_pause = count_lines(pause_file);
+	tries_long = count_lines(long_file);
+	for (i = 0; i < 3; i++)
+		printf("    service %d: ready after %ld ms (a=%d)\n", i, ready_at[i], ready_a[i]);
+	printf("    tries: pause=%d long=%d\n", tries_pause, tries_long);
+
+	if (tries_pause < 2 || tries_pause > 4) {
+		fprintf(stderr, "  FAIL: with a 1 s pause and a 3 s timeout the command was run %d times, want 2 to 4\n",
+		        tries_pause);
+		return -1;
+	}
+	if (ready_a[0] != 1 || ready_at[0] < 2500 || ready_at[0] > 4500) {
+		fprintf(stderr, "  FAIL: the 3 s timeout did not end the wait on time (a=%d, %ld ms)\n", ready_a[0],
+		        ready_at[0]);
+		return -1;
+	}
+	if (tries_long != 1) {
+		fprintf(stderr, "  FAIL: a 5 s pause was broken: the command was run %d times in the 2 s timeout\n",
+		        tries_long);
+		return -1;
+	}
+	if (ready_a[1] != 1 || ready_at[1] < 1500 || ready_at[1] > 3500) {
+		fprintf(stderr, "  FAIL: the 2 s timeout did not end the wait while a pause ran (a=%d, %ld ms)\n",
+		        ready_a[1], ready_at[1]);
+		return -1;
+	}
+	if (ready_a[2] != 0 || ready_at[2] < 0 || ready_at[2] > 1000) {
+		fprintf(stderr, "  FAIL: a service that is ready at once was late or not a pass (a=%d, %ld ms)\n",
+		        ready_a[2], ready_at[2]);
+		return -1;
+	}
+
+	if (send_command(&r, CIXINIT_OP_SHUTDOWN, 0) != 0 || wait_exit(&r, &status) != 0 || !WIFEXITED(status) ||
+	    WEXITSTATUS(status) != 0) {
+		fprintf(stderr, "  FAIL: shutdown after the interval test\n");
+		return -1;
+	}
+	init_close(&r);
+	unlink(pause_file);
+	unlink(long_file);
+	rmdir(dir);
+	return 0;
+}
+
 int main(void)
 {
 	int fails = 0;
@@ -1148,6 +1284,7 @@ int main(void)
 	fails += test_sigterm_shutdown() != 0;
 	fails += test_shutdown_before_start() != 0;
 	fails += test_required_probe() != 0;
+	fails += test_probe_interval() != 0;
 
 	printf("CIX-INIT RESULT: %s (%d failure(s))\n", fails == 0 ? "PASS" : "FAIL", fails);
 	return fails == 0 ? 0 : 1;

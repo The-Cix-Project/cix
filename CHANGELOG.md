@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A ready command that fails at once is run again only after a pause (#860)
+
+- **A `ready.command` that failed quickly was started again on the next supervision turn,** about ten times a second, for as long as the service was not ready; for a slow start that took most of a small container's CPU. cix-init now waits `ready.interval_seconds` (1-60, default 1) from the end of one try to the start of the next. The first try is still at once, and `ready.timeout_seconds` is checked on every turn, so it ends the wait on time while a pause runs. TCP and socket probes are not paused. `CIXINIT_VERSION` is 6; the field uses one of the reserved ints of `struct cixinit_service`, whose size does not change.
+- `test_cix_init` runs a failing command with a 1 s pause and a 3 s timeout (2 to 4 tries, ready on time), one with a 5 s pause and a 2 s timeout (one try, ready on time), and one that passes at once (ready within a second). `test_cixinit_table` checks the field's default, its value and its range.
+
 ### Discovery writes no revision whose source is the previous version's file (#856)
 
 - **An upstream that served the old release's file under the new version** gave a revision with the old file's sha256. Its build then failed on every run, because the archive held the other version's folder. Before it writes a revision, discovery now compares the candidate's authenticated sha256 with the recipe's main source. When they are the same, no recipe is written; the catalogue row says that the new version serves the same file as the previous one, naming both, and the candidate is dropped.

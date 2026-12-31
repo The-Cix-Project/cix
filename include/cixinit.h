@@ -96,8 +96,12 @@
  * instead of treating it as ready (ADR-0402). Both sides ship in one
  * artifact and a container gets the cix-init of the cixd that starts it,
  * so the bump only makes a mismatch die with a message.
+ *
+ * 6: a service may declare ready_interval_seconds: a command probe that
+ * has ended is not started again before that many seconds have passed.
+ * The same reasoning as 5 applies to the bump.
  */
-#define CIXINIT_VERSION 5
+#define CIXINIT_VERSION 6
 /* The first version that understands CIXINIT_OP_RELOAD. */
 #define CIXINIT_VERSION_RELOAD 4
 
@@ -226,7 +230,11 @@ struct cixinit_service {
 	 * service not ready and keeps probing (ADR-0402); 0: it is treated as
 	 * ready. Meaningless without a probe. */
 	int ready_required;
-	int reserved[2];
+	/* COMMAND probe: the pause, in seconds, between the end of one try and
+	 * the start of the next; the first try is at once. 0: no pause. The
+	 * daemon always sends 1..60 (ready.interval_seconds). */
+	int ready_interval_seconds;
+	int reserved[1];
 };
 
 /* cixinit_command.op */

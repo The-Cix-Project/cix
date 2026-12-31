@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #define DEFAULT_READY_TIMEOUT 30
+#define DEFAULT_READY_INTERVAL 1
 #define DEFAULT_RESTART_DELAY 2
 #define DEFAULT_STOP_TIMEOUT 10
 
@@ -268,6 +269,10 @@ static int parse_one(const struct json_value *item,
 		              err_size) != 0)
 			return -1;
 		s->ready_timeout_seconds = v;
+		if (int_field(jready, "interval_seconds", 1, 60, DEFAULT_READY_INTERVAL, &v, name, err,
+		              err_size) != 0)
+			return -1;
+		s->ready_interval_seconds = v;
 		/* ADR-0402: a timeout keeps the service not ready. */
 		{
 			const struct json_value *jreq = json_object_get(jready, "required");
@@ -281,6 +286,7 @@ static int parse_one(const struct json_value *item,
 		}
 	} else {
 		s->ready_timeout_seconds = DEFAULT_READY_TIMEOUT;
+		s->ready_interval_seconds = DEFAULT_READY_INTERVAL;
 	}
 
 	if (on_exit == NULL) {
