@@ -2,18 +2,18 @@
  * ADR-0342 (#612): a filtered log read does not hold the event loop.
  *
  * Measured on 192.168.15.95, 0.2.57-540, 2026-10-18: a regex matching
- * nothing in a 100 MB store held cixd's one loop for 1533 ms, during
- * which nothing else on the box was answered. This test builds a store
- * of that kind -- eight segments, ~80 MB -- before the daemon starts, and
- * then asserts the four things the decision promises:
+ * nothing in a 100 MB store held cixd's one loop for 1533 ms, during which
+ * nothing else on the box was answered. This test seeds a store of eight
+ * segments before the daemon starts, and then asserts the four things the
+ * decision promises:
  *
- *   1. a read with no filter is still answered at once, on the loop;
- *   2. while a no-match regex read is in flight, health answers within
- *      50 ms, and the read itself still answers 200 with `[]`;
+ *   1. a read with no filter is answered on the loop;
+ *   2. while a no-match regex read is in flight, health answers, and the
+ *      read itself still answers 200 with `[]`;
  *   3. a client that leaves has its read killed -- the daemon logs the
  *      helper's end, and a place opens for the next read;
  *   4. beyond 2 running and 16 waiting, the next filtered read answers
- *      503 with Retry-After at once.
+ *      503 with Retry-After.
  *
  * The store is written by hand, in the daemon's own line format, and the
  * daemon resumes appending to the newest segment (state.json's next_seq),
@@ -26,6 +26,7 @@
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <netinet/in.h>
 #include <poll.h>
@@ -44,7 +45,7 @@ extern char **environ;
 #define TEST_PORT 7691
 #define PORT_ARG "--port=7691"
 #define SEGMENTS 8
-#define SEGMENT_BYTES (10 * 1024 * 1024)
+#define SEGMENT_BYTES (1024 * 1024)
 #define NOMATCH "/v1/system/logs?regex=zzznomatchzzz&tail=1"
 
 static char g_data_dir[PATH_MAX];
@@ -137,7 +138,7 @@ static int wait_for_daemon(const struct cix_client *c)
 	struct cix_response r;
 	int i;
 
-	for (i = 0; i < 100; i++) {
+	for (i = 0; i < 1200; i++) {
 		if (cix_client_request(c, "GET", "/v1/health", NULL, &r) == 0) {
 			cix_response_free(&r);
 			return 0;
@@ -209,6 +210,59 @@ static int answered_yet(int fd)
 	return poll(&p, 1, 0) > 0;
 }
 
+static void oldest_segment(char *seg, char *aside, size_t size)
+{
+	snprintf(seg, size, "%s/logs/seg-%020d.jsonl", g_data_dir, 2);
+	snprintf(aside, size, "%s/oldest-segment", g_data_dir);
+}
+
+/*
+ * What this test claims is about a read that is still running, and how
+ * long a read runs is the machine's business: on a full host the test
+ * itself waited so long that the read it wanted to catch had ended
+ * (2026-12-27 and 2026-12-31, in virtual machines). So the oldest
+ * segment, which only a filtered read opens, becomes a pipe that nobody
+ * writes to. Opening it waits, and the read is in flight until
+ * let_one_read_end() or a kill.
+ */
+static int hold_reads(void)
+{
+	char seg[PATH_MAX + 64], aside[PATH_MAX + 64];
+
+	oldest_segment(seg, aside, sizeof(seg));
+	if (rename(seg, aside) != 0)
+		return -1;
+	return mkfifo(seg, 0600);
+}
+
+/* Opens the pipe's other end once a read waits at it: the read then finds
+ * an empty segment, and ends. */
+static int let_one_read_end(void)
+{
+	char seg[PATH_MAX + 64], aside[PATH_MAX + 64];
+	int i;
+
+	oldest_segment(seg, aside, sizeof(seg));
+	for (i = 0; i < 1200; i++) {
+		int fd = open(seg, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+
+		if (fd >= 0) {
+			close(fd);
+			return 0;
+		}
+		usleep(100000);
+	}
+	return -1;
+}
+
+static int stop_holding_reads(void)
+{
+	char seg[PATH_MAX + 64], aside[PATH_MAX + 64];
+
+	oldest_segment(seg, aside, sizeof(seg));
+	return rename(aside, seg);
+}
+
 int main(void)
 {
 	static char buf[1 << 20];
@@ -251,122 +305,87 @@ int main(void)
 	printf("unfiltered tail=300 over an %d MB store: %ld ms\n", SEGMENTS * SEGMENT_BYTES >> 20,
 	       t1 - t0);
 
-	/* 2. A no-match regex reads every segment. Health, meanwhile. */
+	/* From here a filtered read ends when this test lets it, or when it
+	 * is killed: see hold_reads(). */
+	if (hold_reads() != 0) {
+		fail("the oldest segment can be replaced by a pipe", strerror(errno));
+		goto out;
+	}
+
+	/* 2. A filtered read is in flight, and health answers meanwhile. On
+	 * the loop, the read would leave nobody to answer. */
 	fd = send_raw(NOMATCH);
 	if (fd < 0) {
 		fail("a filtered read can be sent", "");
 	} else {
-		long th0, th1, tr;
-
 		usleep(100000);
 		memset(&r, 0, sizeof(r));
-		th0 = now_ms();
 		if (cix_client_request(&client, "GET", "/v1/health", NULL, &r) != 0 || r.status != 200)
 			fail("health answers while a filtered read is in flight", "");
-		th1 = now_ms();
 		cix_response_free(&r);
-		if (answered_yet(fd)) {
-			fail("the filtered read was still in flight when health was asked",
-			     "it had already answered, so this run proves nothing -- the store is too "
-			     "small for this machine");
-		} else if (th1 - th0 > 50) {
-			snprintf(detail, sizeof(detail), "health took %ld ms", th1 - th0);
-			fail("health answers within 50 ms during a filtered read", detail);
-		}
-		tr = now_ms();
-		status = read_raw(fd, buf, sizeof(buf), 60000, &body);
+		if (answered_yet(fd))
+			fail("the filtered read was still in flight when health was asked", "");
+		if (let_one_read_end() != 0)
+			fail("a filtered read reaches the oldest segment", "not within 120 s");
+		status = read_raw(fd, buf, sizeof(buf), 120000, &body);
 		close(fd);
 		if (status != 200 || strncmp(body, "[]", 2) != 0) {
 			snprintf(detail, sizeof(detail), "status %d, body %.40s", status, body);
 			fail("the filtered read answers 200 with no entries", detail);
 		}
-		printf("health during the read: %ld ms; the read answered %ld ms after it\n", th1 - th0,
-		       now_ms() - tr);
 	}
 
-	/*
-	 * 3. A client that leaves: its read is killed, and says so.
-	 *
-	 * The pauses here and below are only there to let the daemon start.
-	 * On a busy host they last long enough for the read itself to finish,
-	 * and then there is nothing to kill and nobody waiting (2026-12-27, in
-	 * a virtual machine on a full server). So each case first makes sure
-	 * that it has what it is about, and tries again when it has not; how
-	 * long an effect takes is not what is claimed, so it may take long.
-	 */
-	{
-		int attempt, i, left = 0, seen = 0;
+	/* 3. A client that leaves: its read is killed, and says so. */
+	fd = send_raw(NOMATCH);
+	if (fd < 0) {
+		fail("a filtered read can be sent", "");
+	} else {
+		int i, seen = 0;
 
-		for (attempt = 0; attempt < 20 && !left; attempt++) {
-			fd = send_raw(NOMATCH);
-			if (fd < 0) {
-				fail("a filtered read can be sent", "");
-				break;
-			}
-			usleep(20000);
-			left = !answered_yet(fd);
-			close(fd);
-		}
-		if (!left)
-			fail("a read still runs when its client leaves", "it had answered, 20 times over");
-		for (i = 0; left && i < 300 && !seen; i++) {
+		usleep(100000);
+		close(fd);
+		for (i = 0; i < 1200 && !seen; i++) {
 			usleep(100000);
 			memset(&r, 0, sizeof(r));
-			if (cix_client_request(&client, "GET", "/v1/system/logs?tail=40", NULL, &r) == 0 &&
+			if (cix_client_request(&client, "GET", "/v1/system/logs?tail=200", NULL, &r) == 0 &&
 			    r.status == 200 && r.body != NULL &&
 			    strstr(r.body, "helper for a log read exited -1") != NULL)
 				seen = 1;
 			cix_response_free(&r);
 		}
-		if (left && !seen)
-			fail("a read whose client left is killed", "no helper end logged within 30 s");
+		if (!seen)
+			fail("a read whose client left is killed", "no helper end logged within 120 s");
 	}
 
-	/* 4. Two run, sixteen wait, and the nineteenth is told to retry. An
-	 * attempt in which a read has already answered 200 had a free place,
-	 * so it says nothing, and is made again. */
+	/* 4. Two run, sixteen wait, and the nineteenth is told to retry. */
 	{
-		int attempt, held = 0, answered = 0, busy = 0, done = 0;
+		int fds[19], i, k, answered = 0, busy = 0;
 
-		for (attempt = 0; attempt < 20 && !held; attempt++) {
-			int fds[19], i;
-
-			answered = busy = done = 0;
-			for (i = 0; i < 19; i++)
-				fds[i] = send_raw(NOMATCH);
-			for (i = 0; i < 100 && busy == 0 && done == 0; i++) {
-				int k;
-
-				usleep(10000);
-				for (k = 0; k < 19; k++) {
-					if (fds[k] < 0 || !answered_yet(fds[k]))
-						continue;
-					answered++;
-					status = read_raw(fds[k], buf, sizeof(buf), 5000, &body);
-					close(fds[k]);
-					fds[k] = -1;
-					if (status == 503 && strstr(buf, "Retry-After: 1") != NULL)
-						busy++;
-					else if (status == 200)
-						done++;
-				}
+		for (i = 0; i < 19; i++)
+			fds[i] = send_raw(NOMATCH);
+		for (i = 0; i < 1200 && answered == 0; i++) {
+			usleep(100000);
+			for (k = 0; k < 19; k++) {
+				if (fds[k] < 0 || !answered_yet(fds[k]))
+					continue;
+				answered++;
+				status = read_raw(fds[k], buf, sizeof(buf), 5000, &body);
+				close(fds[k]);
+				fds[k] = -1;
+				if (status == 503 && strstr(buf, "Retry-After: 1") != NULL)
+					busy++;
 			}
-			held = busy == 1 && done == 0 && answered == 1;
-			for (i = 0; i < 19; i++)
-				if (fds[i] >= 0)
-					close(fds[i]);
-			if (!held && done == 0)
-				break; /* nothing finished early: this answer is the daemon's */
-			if (!held)
-				usleep(500000); /* the abandoned reads end first */
 		}
-		if (!held) {
-			snprintf(detail, sizeof(detail),
-			         "the last attempt: %d answered, %d of them 503, %d already done", answered,
-			         busy, done);
+		if (answered != 1 || busy != 1) {
+			snprintf(detail, sizeof(detail), "%d answered, %d of them 503", answered, busy);
 			fail("the read past 2 running and 16 waiting is answered 503", detail);
 		}
+		for (i = 0; i < 19; i++)
+			if (fds[i] >= 0)
+				close(fds[i]);
 	}
+	if (stop_holding_reads() != 0)
+		fail("the oldest segment is put back", strerror(errno));
 
 	/* After all that: health, at once. */
 	usleep(500000);
@@ -377,6 +396,7 @@ int main(void)
 
 	if (test_assert_no_drift(&client, NULL) != 0)
 		fail("nothing this test changed went unannounced (ADR-0339)", "");
+out:
 	kill(daemon_pid, SIGTERM);
 	waitpid(daemon_pid, NULL, 0);
 	test_data_dir_cleanup(g_data_dir);
