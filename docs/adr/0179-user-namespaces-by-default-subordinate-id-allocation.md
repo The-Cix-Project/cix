@@ -169,6 +169,10 @@ non-persistent (writes lost on restart); (c) keep userns opt-in/experimental
 and revisit (a future fuse-overlayfs recipe, or a kernel that relaxes this).
 The mount-from-inside code is correct and is the foundation for (b).
 
+**A range is not kept for ever (2026-12-31).** The table was append-only, so a
+host refused every new container name after 512 names. In a full table a new
+key now takes the range of the oldest key that is neither defined nor running.
+
 ## Context
 
 Issue #29 (raised 2026-08-17, still open): Cix's containers run as real host UID 0 with no `CLONE_NEWUSER` at all. ADR-0168 closed the single sharpest consequence of that (an untrimmed capability set, `CAP_SYS_MODULE` chief among them) but explicitly deferred the underlying gap: "Root UID inside a container is still real host UID 0 after this change... Full user-namespace support... remains open as issue #29's own original scope."

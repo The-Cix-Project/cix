@@ -37,6 +37,17 @@ static int ok = 1;
 		}                                                                                  \
 	} while (0)
 
+/* The keys a caller still uses: every one, except those from `gone_from`
+ * to `gone_to` of the "fill-N" keys. */
+static int gone_from = -1, gone_to = -1;
+
+static int in_use(const char *key)
+{
+	int n;
+
+	return sscanf(key, "fill-%d", &n) != 1 || n < gone_from || n > gone_to;
+}
+
 int main(void)
 {
 	char tmpl[] = "/tmp/cix_subid_test_XXXXXX";
@@ -53,21 +64,21 @@ int main(void)
 	CHECK(subid_init(tmpl) == 0, "subid_init on a fresh path");
 
 	/* First allocation lands exactly on the floor. */
-	CHECK(subid_lookup_or_assign("op-1000", &a) == 0, "assign op-1000");
+	CHECK(subid_lookup_or_assign("op-1000", in_use, &a) == 0, "assign op-1000");
 	CHECK(a == SUBID_FLOOR, "first range starts at the 100000 floor");
 
 	/* Idempotent per key. */
-	CHECK(subid_lookup_or_assign("op-1000", &a2) == 0, "re-lookup op-1000");
-	CHECK(a2 == a, "same key returns the same base forever");
+	CHECK(subid_lookup_or_assign("op-1000", in_use, &a2) == 0, "re-lookup op-1000");
+	CHECK(a2 == a, "same key returns the same base");
 
 	/* A distinct key gets a distinct, non-overlapping range. */
-	CHECK(subid_lookup_or_assign("op-2000", &b) == 0, "assign op-2000");
+	CHECK(subid_lookup_or_assign("op-2000", in_use, &b) == 0, "assign op-2000");
 	CHECK(b == a + SUBID_RANGE_LEN, "second key one full width past the first");
 	CHECK(b >= a + SUBID_RANGE_LEN && a + SUBID_RANGE_LEN <= b,
 	      "ranges do not overlap");
 
 	/* A third, keyed on a container name (host-auth-off path). */
-	CHECK(subid_lookup_or_assign("container:jump", &c) == 0, "assign by container name");
+	CHECK(subid_lookup_or_assign("container:jump", in_use, &c) == 0, "assign by container name");
 	CHECK(c == b + SUBID_RANGE_LEN, "third distinct range");
 
 	/* overlaps check reports membership correctly. */
@@ -83,10 +94,50 @@ int main(void)
 	{
 		long long a_reload, d;
 
-		CHECK(subid_lookup_or_assign("op-1000", &a_reload) == 0, "re-lookup after reload");
+		CHECK(subid_lookup_or_assign("op-1000", in_use, &a_reload) == 0, "re-lookup after reload");
 		CHECK(a_reload == a, "persisted base survives a reload");
-		CHECK(subid_lookup_or_assign("op-3000", &d) == 0, "assign a new key after reload");
+		CHECK(subid_lookup_or_assign("op-3000", in_use, &d) == 0, "assign a new key after reload");
 		CHECK(d == c + SUBID_RANGE_LEN, "new range continues past the reloaded ones");
+	}
+
+	/*
+	 * A full table (measured on a site host, 2026-12-31: 512 names ever
+	 * used, 53 containers, and every new name refused). With every key
+	 * in use a new one is refused; a key no longer used gives its range
+	 * to the next new one, oldest first, and no key in use is touched.
+	 */
+	{
+		char key[32];
+		long long base, f0 = 0, f3 = 0, f4 = 0, n1, n2, again;
+		int i;
+
+		for (i = 0; i < SUBID_MAX - 4; i++) {
+			snprintf(key, sizeof(key), "fill-%d", i);
+			CHECK(subid_lookup_or_assign(key, in_use, &base) == 0, "fill the table");
+			if (i == 0)
+				f0 = base;
+			if (i == 3)
+				f3 = base;
+			if (i == 4)
+				f4 = base;
+		}
+		CHECK(subid_lookup_or_assign("new-1", in_use, &n1) != 0,
+		      "a full table with every key in use refuses a new key");
+		gone_from = 3;
+		gone_to = 4;
+		CHECK(subid_lookup_or_assign("new-1", in_use, &n1) == 0 && n1 == f3,
+		      "a new key takes the oldest unused range");
+		CHECK(subid_lookup_or_assign("new-2", in_use, &n2) == 0 && n2 == f4,
+		      "the next new key takes the next unused range");
+		CHECK(subid_lookup_or_assign("new-3", in_use, &base) != 0,
+		      "and with none left it is refused again");
+		CHECK(subid_init(tmpl) == 0, "reload the full table");
+		CHECK(subid_lookup_or_assign("new-1", in_use, &again) == 0 && again == n1,
+		      "a range that changed hands survives a reload");
+		CHECK(subid_lookup_or_assign("fill-0", in_use, &again) == 0 && again == f0,
+		      "a key in use keeps its range");
+		CHECK(subid_lookup_or_assign("op-1000", in_use, &again) == 0 && again == a,
+		      "the first key keeps its range");
 	}
 
 	unlink(tmpl);

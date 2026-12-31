@@ -17820,6 +17820,13 @@ static int ldap_provision_refuses(const char *container, const char *user, const
 	return 0;
 }
 
+/* A container's name is in use while it is defined or its entry exists:
+ * a stopped one keeps its subordinate-ID range, a deleted one does not. */
+static int container_name_in_use(const char *name)
+{
+	return containerdef_find(name) != NULL || registry_find(name) != NULL;
+}
+
 /*
  * The create, and its checks alone (#775). With check_only set it makes
  * every refusal it would make up to its first write (ADR-0346's
@@ -20349,7 +20356,7 @@ static int create_or_check_container(const char *body, size_t body_len,
 	if (userns) {
 		long long base;
 
-		if (subid_lookup_or_assign(name, &base) != 0) {
+		if (subid_lookup_or_assign(name, container_name_in_use, &base) != 0) {
 			json_free(root);
 			snprintf(err_msg, err_msg_size, "failed to allocate a userns subordinate-ID range");
 			return 500;

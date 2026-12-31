@@ -6,6 +6,11 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A deleted container's user id range is used again (#857)
+
+- **After 512 container names a host refused every new one,** with "failed to allocate a userns subordinate-ID range", however few containers it had. Each name got its own range the first time and kept it for good. When all are taken, a new name now takes the range of the oldest name that is neither defined nor running. A stopped container keeps its own.
+- A name the host had seen before was never refused, so restarts, rolls and re-applies went on.
+
 ### One command runs all of Cix's tests in throwaway machines: `cix-gate`
 
 - **`test/guest/cix-gate`, run in a source tree, tests it in four sealed guests** and exits 0 when every test passed. A guest has its own kernel, no network and a disk that is thrown away. The command needs `/dev/kvm` and no other right, so whatever system proposes changes to Cix can run it before anyone reads them. First full run on 2026-12-31: all 167 tests passed in 44 minutes, one guest at a time on one processor, at most 4 GB of disk in use.

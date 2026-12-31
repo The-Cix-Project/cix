@@ -23,17 +23,18 @@
 
 #define SUBID_RANGE_LEN 65536LL
 #define SUBID_FLOOR 100000LL
+#define SUBID_MAX 512 /* twice REGISTRY_MAX_CONTAINERS */
 
 int subid_init(const char *state_path);
 void subid_repoint(const char *new_state_path);
 
 /*
  * Returns 0 and writes the (existing or freshly-committed) range base
- * for key; -1 on persist failure or table exhaustion. Idempotent per
- * key -- the first call allocates, every later call returns the same
- * base forever.
+ * for key; -1 on persist failure, or when all SUBID_MAX keys are in use.
+ * A key keeps its range while in_use() says it is used, and after that
+ * until the table is full and a new key needs the range.
  */
-int subid_lookup_or_assign(const char *key, long long *out_base);
+int subid_lookup_or_assign(const char *key, int (*in_use)(const char *key), long long *out_base);
 
 /*
  * 1 if uidnumber falls inside any already-committed range -- ldap.c
