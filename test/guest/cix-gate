@@ -77,4 +77,5 @@ if [ -n "$gone" ] || [ "$(grep -ac '^JOB END' "$W/all")" != 4 ]; then
 	verdict "not run" "$(tail -q -n 5 "$W"/guest.[0-3] | tr -d '\r' | cut -c1-300)
 no verdict for: ${gone:-a guest that did not end}"
 fi
+echo "slowest: $(awk '$2 == "PASS" { print $3, $4 }' "$W/all" | sort -rn | head -20 | awk '{ printf "%s%s %s s", (NR > 1 ? ", " : ""), $2, $1 }')"
 verdict passed "$(wc -l < "$W/ok") tests, $((SECONDS - T)) s"

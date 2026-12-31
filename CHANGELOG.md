@@ -6,6 +6,10 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### The test runs say how long each test took (#858)
+
+- `make selftest` prints the seconds beside each PASS, and `cix-gate` ends a passed run with its twenty slowest tests. Until now neither kept them, so nobody could say where half an hour went.
+
 ### A deleted container's user id range is used again (#857)
 
 - **After 512 container names a host refused every new one,** with "failed to allocate a userns subordinate-ID range", however few containers it had. Each name got its own range the first time and kept it for good. When all are taken, a new name now takes the range of the oldest name that is neither defined nor running. A stopped container keeps its own.

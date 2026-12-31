@@ -455,8 +455,9 @@ selftest: $(SELFTESTS) $(SELFTEST_HELPERS)
 	@fail=0; \
 	for t in $(SELFTESTS); do \
 		printf '  %-34s ' "$$(basename $$t)"; \
+		a=$$(date +%s); \
 		if $$t >/tmp/selftest.$$$$.log 2>&1; then \
-			echo PASS; \
+			echo "PASS ($$(($$(date +%s) - a)) s)"; \
 		else \
 			echo FAIL; \
 			sed 's/^/      /' /tmp/selftest.$$$$.log; \
