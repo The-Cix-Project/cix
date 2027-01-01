@@ -30,7 +30,7 @@ echo "+cpu +cpuset +io +memory +pids" > /sys/fs/cgroup/cgroup.subtree_control
 one() {
   local n=${1##*/} a=$SECONDS log=/run/log.${1##*/}
   if timeout -k 5 1200 /build/cbsws/build/guest/lane "$n" "$1" > "$log" 2>&1; then echo "JOB PASS $((SECONDS - a)) $n"; else
-    { echo "JOB FAIL $((SECONDS - a)) $n"; { grep -a FAIL "$log" | head -30; tail -20 "$log"; } | cut -c1-400 | sed "s|^|JOB OUT $n: |"; } > "$log.out"
+    { echo "JOB FAIL $((SECONDS - a)) $n"; { { grep -a "FAIL:" "$log" || grep -a FAIL "$log"; } | head -30; tail -20 "$log"; } | cut -c1-400 | sed "s|^|JOB OUT $n: |"; } > "$log.out"
     cat "$log.out"
   fi
 }
