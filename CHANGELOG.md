@@ -6,6 +6,14 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A withdrawn recipe version is discovered again (#863)
+
+Discovery authenticates a release again if its recipe was withdrawn or its
+commit failed. The catalogue used to keep reporting a pending commit until
+upstream changed versions. It now checks that the commit belongs to this
+package and release. The usual source checks still apply, including refusal
+of an archive identical to the previous release (#856).
+
 ### Discovery can publish a release while another upstream is slow
 
 The [discovery schedule](docs/api/README.md) checks two packages at a time

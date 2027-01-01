@@ -20878,6 +20878,19 @@ int pkg_recipe_commit_running(void)
 	return g_recipe_commit.state == RECIPE_COMMIT_RUNNING;
 }
 
+static const char *commit_version_in_flight(const char *kind, const char *name)
+{
+	if (!pkg_recipe_commit_running() || strcmp(g_recipe_commit.kind, kind) != 0 ||
+	    strcmp(g_recipe_commit.name, name) != 0)
+		return NULL;
+	return g_recipe_commit.version;
+}
+
+const char *pkg_recipe_commit_version(const char *name)
+{
+	return commit_version_in_flight("package", name);
+}
+
 /*
  * ADR-0396 (#740): a deployment changed on this host goes to git first,
  * as a package recipe does (ADR-0323). It is committed as
@@ -20891,10 +20904,11 @@ int pkg_recipe_commit_running(void)
  */
 int pkg_deployment_commit_in_flight(const char *name, char *version, size_t version_size)
 {
-	if (g_recipe_commit.state != RECIPE_COMMIT_RUNNING ||
-	    strcmp(g_recipe_commit.kind, "deployment") != 0 || strcmp(g_recipe_commit.name, name) != 0)
+	const char *held = commit_version_in_flight("deployment", name);
+
+	if (held == NULL)
 		return 0;
-	snprintf(version, version_size, "%s", g_recipe_commit.version);
+	snprintf(version, version_size, "%s", held);
 	return 1;
 }
 

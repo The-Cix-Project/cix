@@ -308,6 +308,17 @@ void srcresolve_one(const char *name, const char *kind, const char *line,
 		if (srcrecord_note(name, &note) == 0 && strcmp(note.version, out->resolved_version) == 0 &&
 		    pipeline_stage_from_name(note.stage, &st) == 0 &&
 		    pipeline_status_from_name(note.status, &ss) == 0) {
+			/* A published recipe returned above. Until publication, only
+			 * this release's own commit can keep author/ok live (#863). */
+			if (st == PIPELINE_AUTHOR && ss == PIPELINE_OK) {
+				const char *revision = pkg_recipe_commit_version(name);
+
+				if (revision == NULL)
+					return;
+				srcresolve_upstream_of(revision, upstream, sizeof(upstream));
+				if (strcmp(upstream, out->resolved_version) != 0)
+					return;
+			}
 			out->stage = st;
 			out->status = ss;
 			snprintf(out->reason, sizeof(out->reason), "%s %s: %s", note.stage,

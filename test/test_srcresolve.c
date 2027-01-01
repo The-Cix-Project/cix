@@ -78,6 +78,13 @@ int pkg_recipe_list_versions(const char *name, char versions[][PKG_VERSION_MAX],
 	return g_store_count;
 }
 
+static const char *g_commit_version;
+
+const char *pkg_recipe_commit_version(const char *name)
+{
+	return strcmp(name, "hibr") == 0 ? g_commit_version : NULL;
+}
+
 static int g_failures;
 static const char *g_line; /* the line the recipe under test names */
 static char g_pol_path[256];
@@ -310,6 +317,31 @@ int main(void)
 			}
 			expect("note for another version", "hibr", "gitea-tags", OLD, 1, PIPELINE_AUTHOR,
 			        PIPELINE_BLOCKED, "0.99.5", NULL);
+			/*
+			 * cix#863: author/ok for the release counts only while its
+			 * commit runs, or once a recipe of it exists. A withdrawn
+			 * revision has neither, and the row goes back to blocked.
+			 */
+			snprintf(note.version, sizeof(note.version), "0.99.5");
+			snprintf(note.stage, sizeof(note.stage), "author");
+			snprintf(note.status, sizeof(note.status), "ok");
+			snprintf(note.reason, sizeof(note.reason),
+			         "the next revision was written and is being committed");
+			if (srcrecord_store_note("hibr", &note) != 0) {
+				fprintf(stderr, "FAIL: could not store the author note\n");
+				return 1;
+			}
+			g_commit_version = "0.99.5-2";
+			expect("author ok, commit running", "hibr", "gitea-tags", OLD, 1, PIPELINE_AUTHOR,
+			        PIPELINE_OK, "0.99.5", "being committed");
+			g_commit_version = "0.99.4-2";
+			expect("author ok, other release committing", "hibr", "gitea-tags", OLD, 1,
+			        PIPELINE_AUTHOR, PIPELINE_BLOCKED, "0.99.5", "no recipe builds it");
+			g_commit_version = NULL;
+			expect("author ok, withdrawn", "hibr", "gitea-tags", OLD, 1, PIPELINE_AUTHOR,
+			        PIPELINE_BLOCKED, "0.99.5", "no recipe builds it");
+			expect("author ok, recipe exists", "hibr", "gitea-tags", CURRENT, 2, PIPELINE_AUTHOR,
+			        PIPELINE_OK, "0.99.5", "already builds");
 			/* #565: a held package reports the release and leaves it alone. */
 			if (srcpolicy_set_pinned("hibr", 1, err, sizeof(err)) != 0) {
 				fprintf(stderr, "  FAIL: could not hold hibr: %s\n", err);

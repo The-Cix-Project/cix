@@ -554,6 +554,8 @@ enum discover_result { DISCOVER_OK, DISCOVER_FAILED, DISCOVER_SKIPPED, DISCOVER_
 int pkg_upstream_refresh_work(void *params);
 void pkg_upstream_refresh_done(int failed);
 int pkg_recipe_commit_running(void);
+/* Borrowed revision of this package being committed, or NULL. */
+const char *pkg_recipe_commit_version(const char *name);
 
 /* Stage one authenticated candidate, or scan for the next when name is
  * NULL. A 1 means the caller must run the commit helper. */

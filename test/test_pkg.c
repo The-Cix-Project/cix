@@ -11111,6 +11111,57 @@ skip_resume:
 				free(posted);
 				posted = NULL;
 				/*
+				 * cix#863: the revision giteapkg@1.1-1 was written and published, and
+				 * its note says author/ok. Withdraw that version: discovery must then
+				 * authenticate 1.1 again and write it, not stay on the old note.
+				 */
+				{
+					int again = 0;
+
+					if (wait_discovery_finish(&client, NULL, 0) != 0)
+						ok = 0;
+					/* The forge refuses a second create while its copy exists. */
+					if (unlink(vbody) != 0) {
+						perror("FAIL: cix#863 withdrawing the forge recipe");
+						ok = 0;
+					}
+					memset(&r, 0, sizeof(r));
+					if (cix_client_request(&client, "DELETE", "/v1/pkg/recipes/giteapkg?version=1.1-1",
+					                       NULL, &r) != 0 ||
+					    r.status != 204) {
+						fprintf(stderr, "FAIL: cix#863 deleting giteapkg@1.1-1 got %d\n", r.status);
+						ok = 0;
+					}
+					cix_response_free(&r);
+					memset(&r, 0, sizeof(r));
+					if (cix_client_request(&client, "GET", "/v1/pkg/recipes/giteapkg", NULL, &r) != 0 ||
+					    !str_eq(json_str_field(r.json, "version"), "1.0-1")) {
+						fprintf(stderr, "FAIL: cix#863 giteapkg must be back at 1.0-1: %s\n",
+						        r.body != NULL ? r.body : "");
+						ok = 0;
+					}
+					cix_response_free(&r);
+					if (!start_discovery(&client))
+						ok = 0;
+					for (waited = 0; waited < 120 && !again; waited++) {
+						memset(&r, 0, sizeof(r));
+						if (cix_client_request(&client, "GET", "/v1/pkg/recipes/giteapkg", NULL,
+						                       &r) == 0 &&
+						    str_eq(json_str_field(r.json, "version"), "1.1-1"))
+							again = 1;
+						cix_response_free(&r);
+						if (!again)
+							usleep(500000);
+					}
+					if (!again) {
+						fprintf(stderr, "FAIL: cix#863 giteapkg 1.1 was not authenticated and written "
+						                "again after its recipe was withdrawn\n");
+						ok = 0;
+					}
+					if (wait_discovery_finish(&client, NULL, 0) != 0)
+						ok = 0;
+				}
+				/*
 				 * ADR-0430 decision 4: a release whose lockfile cannot be
 				 * resolved is never written. lockpkg names its own lockfile;
 				 * v1.1 of it pins a git dependency, so the row must stop at
