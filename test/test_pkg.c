@@ -27,6 +27,12 @@
 #include <errno.h>
 #include <limits.h>
 #include <signal.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+
+#define DISCOVERY_TEST_SECONDS 60
+#define DISCOVERY_CEILING_MS 120000
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -277,6 +283,12 @@ static pid_t start_daemon(void)
 		/* A stall is 10 minutes in production, which no test should
 		 * sit through to check that the reporting works. */
 		setenv("CIX_BUILD_STALL_SECONDS", "15", 1);
+		{
+			char seconds[16];
+
+			snprintf(seconds, sizeof(seconds), "%d", DISCOVERY_TEST_SECONDS);
+			setenv("CIX_DISCOVERY_SECONDS", seconds, 1);
+		}
 		execve("build/cixd", dargv, environ);
 		perror("execve build/cixd");
 		_exit(127);
@@ -2020,6 +2032,188 @@ static int get_schedule(const struct cix_client *c, const char *name, struct cix
 	snprintf(path, sizeof(path), "/v1/schedules/%s", name);
 	memset(r, 0, sizeof(*r));
 	return cix_client_request(c, "GET", path, NULL, r);
+}
+
+/* CBS requires the source template at the current version to match
+ * the main archive, including the listener's port and repository. */
+static void discovery_recipe(char *out, size_t size, const char *name, int port,
+                             const char *sha256)
+{
+	static const char archive[] = "http://127.0.0.1:%d/api/v1/repos/o/%s/archive/v%s.tar.gz";
+	char url[256], tmpl[256], decls[512];
+
+	snprintf(url, sizeof(url), archive, port, name, "1.0");
+	snprintf(tmpl, sizeof(tmpl), archive, port, name, "{version}");
+	snprintf(decls, sizeof(decls),
+	         "    upstream \"gitea-tags\" {\n"
+	         "        tag \"v{version}\"\n"
+	         "        source \"%s\"\n"
+	         "        verify origin\n"
+	         "    }\n",
+	         tmpl);
+	cpdl_upstream_recipe_text(out, size, name, url, sha256, decls);
+}
+
+static long long discovery_clock_ms(void)
+{
+	struct timespec now;
+
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return now.tv_sec * 1000LL + now.tv_nsec / 1000000;
+}
+
+static int listing_connected(struct pollfd *listener, int timeout_ms)
+{
+	long long until = discovery_clock_ms() + timeout_ms;
+
+	for (;;) {
+		int rc = poll(listener, 1, timeout_ms);
+
+		if (rc >= 0)
+			return rc == 1 && (listener->revents & POLLIN);
+		if (errno != EINTR)
+			return 0;
+		timeout_ms = (int)(until - discovery_clock_ms());
+		if (timeout_ms <= 0)
+			return 0;
+	}
+}
+
+static void discovery_failure(const struct cix_client *c, long long began, const char *what)
+{
+	struct cix_response r;
+	long long elapsed = discovery_clock_ms() - began;
+	const char *why;
+
+	get_schedule(c, "discover-test", &r);
+	why = r.json ? json_str_field(r.json, "last_reason") : NULL;
+	fprintf(stderr, "FAIL: %s after %lldms, last_reason=%s\n", what, elapsed,
+	        why ? why : "(unavailable)");
+	cix_response_free(&r);
+}
+
+/* What the daemon itself logged about discovery runs, oldest first: says how an
+ * earlier run ended when a later request finds no run active. */
+static void discovery_log_dump(const struct cix_client *c)
+{
+	struct cix_response r;
+	size_t i;
+
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(c, "GET", "/v1/system/logs?source=cixd&regex=discover&tail=20", NULL,
+	                       &r) == 0 && r.status == 200 && r.json && r.json->type == JSON_ARRAY) {
+		for (i = 0; i < r.json->u.array.count; i++) {
+			const char *msg = json_str_field(r.json->u.array.items[i], "msg");
+
+			fprintf(stderr, "    cixd log: %s\n", msg ? msg : "(no message)");
+		}
+	} else
+		fprintf(stderr, "    cixd log: unavailable (HTTP %d)\n", r.status);
+	cix_response_free(&r);
+}
+
+static int start_discovery(const struct cix_client *c)
+{
+	struct cix_response r;
+	int started;
+
+	memset(&r, 0, sizeof(r));
+	started = cix_client_request(c, "POST", "/v1/schedules/discover-test/run", NULL, &r) == 0 &&
+	          r.status == 200 && r.body && strstr(r.body, "discovery started") &&
+	          r.json && str_eq(json_str_field(r.json, "last_reason"), "discovery started");
+	if (!started)
+		fprintf(stderr, "FAIL: discovery did not start (HTTP %d)\n", r.status);
+	cix_response_free(&r);
+	return started;
+}
+
+static int discovery_refused(const struct cix_client *c, long long began, const char *phase)
+{
+	struct cix_response r;
+	long long sent = discovery_clock_ms() - began;
+	const char *why;
+	const struct json_value *success;
+	int ok = 1;
+
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(c, "POST", "/v1/schedules/discover-test/run", NULL, &r) != 0 ||
+	    r.status != 409 || !r.body || !strstr(r.body, "already in progress")) {
+		why = r.json ? json_str_field(r.json, "last_reason") : NULL;
+		fprintf(stderr, "FAIL: duplicate discovery %s sent at %lldms got HTTP %d at %lldms, "
+		                "last_reason=%s\n", phase, sent, r.status, discovery_clock_ms() - began,
+		        why ? why : "(unavailable)");
+		discovery_log_dump(c);
+		ok = 0;
+	}
+	cix_response_free(&r);
+	get_schedule(c, "discover-test", &r);
+	why = r.json ? json_str_field(r.json, "last_reason") : NULL;
+	success = r.json ? json_object_get(r.json, "last_ok") : NULL;
+	if (!str_eq(why, "discovery started") || !success ||
+	    success->type != JSON_BOOL || !success->u.boolean) {
+		fprintf(stderr, "FAIL: refusal %s changed schedule after %lldms, last_reason=%s\n",
+		        phase, discovery_clock_ms() - began, why ? why : "(unavailable)");
+		ok = 0;
+	}
+	cix_response_free(&r);
+	return ok;
+}
+
+/* A catalogue change can precede the last helper's exit. Wait for
+ * the run's own outcome, including a run that reached its limit. */
+static int wait_discovery_finish(const struct cix_client *c, char *out, size_t size)
+{
+	long long began = discovery_clock_ms();
+
+	do {
+		struct cix_response r;
+		const char *why;
+
+		get_schedule(c, "discover-test", &r);
+		why = r.json ? json_str_field(r.json, "last_reason") : NULL;
+		if (why && (strstr(why, "discovery finished in ") ||
+		            strstr(why, "discovery hit limit in "))) {
+			if (out)
+				snprintf(out, size, "%s", why);
+			cix_response_free(&r);
+			return 0;
+		}
+		cix_response_free(&r);
+		usleep(100000);
+	} while (discovery_clock_ms() - began < DISCOVERY_CEILING_MS);
+	discovery_failure(c, began, "discovery did not finish after updating the catalogue");
+	return -1;
+}
+
+static int discovery_logged(const struct cix_client *c, const char *outcome)
+{
+	struct cix_response r;
+	size_t i;
+	int found = 0;
+
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(c, "GET", "/v1/system/logs?source=cixd&regex=aslow&tail=20",
+	                       NULL, &r) == 0 && r.status == 200 && r.json &&
+	    r.json->type == JSON_ARRAY) {
+		for (i = 0; i < r.json->u.array.count; i++) {
+			const char *msg = json_str_field(r.json->u.array.items[i], "msg");
+			const char *counts;
+			int helpers, skipped;
+			long long ms;
+
+			if (!msg || !strstr(msg, outcome) || !(counts = strstr(msg, "helpers=")))
+				continue;
+			if (sscanf(counts, "helpers=%d skipped=%d skipped_ms=%lld",
+			           &helpers, &skipped, &ms) == 3 &&
+			    skipped > 0 && helpers > skipped && ms >= 0) {
+				fprintf(stderr, "    discovery: %s\n", counts);
+				found = 1;
+				break;
+			}
+		}
+	}
+	cix_response_free(&r);
+	return found;
 }
 
 static int test_schedule_defaults(void)
@@ -10577,17 +10771,12 @@ skip_resume:
 		 */
 		if (stage_ok) {
 			char gsha[65], gtar[PATH_MAX], archive_dir[PATH_MAX], cmd[3 * PATH_MAX];
-			char gurl[256], gtmpl[256], decls[512], grecipe[4096], gpath[PATH_MAX];
+			char grecipe[4096], gpath[PATH_MAX];
 			FILE *fp;
 			int found = 0;
 
 			snprintf(archive_dir, sizeof(archive_dir), "%s/api/v1/repos/o/giteapkg/archive",
 			         forge_dir);
-			snprintf(gurl, sizeof(gurl),
-			         "http://127.0.0.1:%d/api/v1/repos/o/giteapkg/archive/v1.0.tar.gz", forge_port);
-			snprintf(gtmpl, sizeof(gtmpl),
-			         "http://127.0.0.1:%d/api/v1/repos/o/giteapkg/archive/v{version}.tar.gz",
-			         forge_port);
 			if (stage_fixture_tarball(scratch_dir, "giteapkg", "1.0", gtar, sizeof(gtar), gsha,
 			                          sizeof(gsha)) != 0) {
 				fprintf(stderr, "FAIL: ADR-0323 could not stage the giteapkg source\n");
@@ -10608,14 +10797,7 @@ skip_resume:
 					fclose(fp);
 				}
 
-				snprintf(decls, sizeof(decls),
-				         "    upstream \"gitea-tags\" {\n"
-				         "        tag \"v{version}\"\n"
-				         "        source \"%s\"\n"
-				         "        verify origin\n"
-				         "    }\n",
-				         gtmpl);
-				cpdl_upstream_recipe_text(grecipe, sizeof(grecipe), "giteapkg", gurl, gsha, decls);
+				discovery_recipe(grecipe, sizeof(grecipe), "giteapkg", forge_port, gsha);
 				jw_init(&w);
 				jw_obj_open(&w);
 				jw_key(&w, "name");
@@ -10663,9 +10845,10 @@ skip_resume:
 				jw_free(&w);
 			}
 
+			/* Only the explicit POSTs below may start these runs. */
 			memset(&r, 0, sizeof(r));
 			if (cix_client_request(&client, "PUT", "/v1/schedules/discover-test",
-			                       "{\"action\":\"pkg.discover\","
+			                       "{\"enabled\":false,\"action\":\"pkg.discover\","
 			                       "\"params\":{\"kind\":\"gitea-tags\"},"
 			                       "\"schedule\":{\"every\":{\"hours\":24}}}",
 			                       &r) != 0 ||
@@ -10675,17 +10858,8 @@ skip_resume:
 				ok = 0;
 			}
 			cix_response_free(&r);
-			memset(&r, 0, sizeof(r));
-			if (cix_client_request(&client, "POST", "/v1/schedules/discover-test/run", NULL,
-			                       &r) != 0 ||
-			    r.status != 200 || r.body == NULL ||
-			    strstr(r.body, "discovery started") == NULL) {
-				fprintf(stderr, "FAIL: ADR-0323 running the refresh must start discovery "
-				                "part, got %d: %s\n",
-				        r.status, r.body != NULL ? r.body : "");
+			if (!start_discovery(&client))
 				ok = 0;
-			}
-			cix_response_free(&r);
 
 			for (waited = 0; waited < 60 && found != 3; waited++) {
 				const struct json_value *pkgs;
@@ -10739,8 +10913,15 @@ skip_resume:
 				struct json_value *sent;
 				const char *b64;
 				int dn = -1, published = 0, same_seen = 0, started = 0;
+				struct pollfd blocked = { -1, POLLIN, 0 }, tail = { -1, POLLIN, 0 };
+				long long began = 0, elapsed_ms = -1;
+				char outcome[256] = "";
+				const char *stalls[] = { "aslow", "zslow", "ztail" };
+				int si;
 				char gtar2[PATH_MAX], gsha2[65];
 
+				if (wait_discovery_finish(&client, NULL, 0) != 0)
+					ok = 0;
 				snprintf(cmd, sizeof(cmd), "cp '%s' '%s/v1.1.tar.gz'", gtar, archive_dir);
 				snprintf(trust, sizeof(trust), "{\"origins\":[\"http://127.0.0.1:%d\"]}",
 				         forge_port);
@@ -10753,9 +10934,8 @@ skip_resume:
 					ok = 0;
 				}
 				cix_response_free(&r);
-				memset(&r, 0, sizeof(r));
-				cix_client_request(&client, "POST", "/v1/schedules/discover-test/run", NULL, &r);
-				cix_response_free(&r);
+				if (!start_discovery(&client))
+					ok = 0;
 				/*
 				 * cix#856: the forge serves v1.0's bytes under v1.1, as a
 				 * mislabelled upload does. No giteapkg@1.1-1 is written, and
@@ -10798,6 +10978,10 @@ skip_resume:
 					ok = 0;
 				}
 				cix_response_free(&r);
+				/* The rejection is visible before the run finishes scanning.
+				 * Keep this archive fixed until all of its helpers are gone. */
+				if (wait_discovery_finish(&client, NULL, 0) != 0)
+					ok = 0;
 				/* Then the forge serves different bytes under v1.1: it is written. */
 				if (stage_fixture_tarball(scratch_dir, "giteapkg", "1.1", gtar2, sizeof(gtar2),
 				                          gsha2, sizeof(gsha2)) != 0) {
@@ -10811,18 +10995,45 @@ skip_resume:
 					fprintf(stderr, "FAIL: cix#856 could not place the new v1.1 archive\n");
 					ok = 0;
 				}
-				for (waited = 0; waited < 120 && !started; waited++) {
-					memset(&r, 0, sizeof(r));
-					cix_client_request(&client, "POST", "/v1/schedules/discover-test/run", NULL,
-					                   &r);
-					if (r.status == 200 && r.body != NULL &&
-					    strstr(r.body, "discovery started") != NULL)
-						started = 1;
-					cix_response_free(&r);
-					if (!started)
-						usleep(500000);
+				/* Two listings accept connections but send no bytes.
+				 * The last listing has its own listener to prove rotation. */
+				for (si = 0; si < 3; si++) {
+					struct pollfd *listener = si == 2 ? &tail : &blocked;
+					struct sockaddr_in addr;
+					socklen_t len = sizeof(addr);
+
+					memset(&addr, 0, sizeof(addr));
+					addr.sin_family = AF_INET;
+					addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+					if (listener->fd < 0) {
+						listener->fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+						if (listener->fd < 0 ||
+						    bind(listener->fd, (struct sockaddr *)&addr, len) != 0 ||
+						    listen(listener->fd, 8) != 0) {
+							perror("FAIL: silent upstream");
+							ok = 0;
+							break;
+						}
+					}
+					if (getsockname(listener->fd, (struct sockaddr *)&addr, &len) != 0) {
+						perror("FAIL: upstream port");
+						ok = 0;
+						break;
+					}
+					discovery_recipe(grecipe, sizeof(grecipe), stalls[si],
+					                 ntohs(addr.sin_port), gsha);
+					if (publish_cpdl_content_from(&client, stalls[si], "1.0-1",
+					                              grecipe, "forge") != 0) {
+						fprintf(stderr, "FAIL: could not publish silent recipe %s\n", stalls[si]);
+						ok = 0;
+					}
 				}
-				for (waited = 0; waited < 120 && !published; waited++) {
+				began = discovery_clock_ms();
+				started = start_discovery(&client);
+				if (!started || !discovery_refused(&client, began, "at start"))
+					ok = 0;
+				while (started && !published &&
+				       discovery_clock_ms() - began < DISCOVERY_TEST_SECONDS * 1000LL) {
 					memset(&r, 0, sizeof(r));
 					if (cix_client_request(&client, "GET", "/v1/pkg/recipes/giteapkg", NULL, &r) ==
 					        0 &&
@@ -10832,6 +11043,53 @@ skip_resume:
 					if (!published)
 						usleep(500000);
 				}
+				if (!published) {
+					discovery_failure(&client, began,
+					                  "release not published while a listing was silent");
+					ok = 0;
+				}
+				/* Check the refusal immediately, before waiting on the listener. */
+				if (!discovery_refused(&client, began, "after publication"))
+					ok = 0;
+				if (!listing_connected(&blocked, DISCOVERY_TEST_SECONDS * 1000)) {
+					discovery_failure(&client, began, "no silent listing was connected to");
+					ok = 0;
+				}
+				/* The daemon times its own run. The observer can be descheduled
+				 * between the last helper exiting and this GET. */
+				if (wait_discovery_finish(&client, outcome, sizeof(outcome)) != 0 ||
+				    sscanf(outcome, "discovery hit limit in %lldms", &elapsed_ms) != 1 ||
+				    elapsed_ms < DISCOVERY_TEST_SECONDS * 1000LL ||
+				    elapsed_ms >= DISCOVERY_CEILING_MS ||
+				    !strstr(outcome, "ms; slowest ") || !strstr(outcome, "aslow") ||
+				    !strstr(outcome, "zslow") || poll(&tail, 1, 0) != 0) {
+					fprintf(stderr, "FAIL: discovery deadline, slowest listings or deferred tail: %s\n",
+					        outcome);
+					ok = 0;
+				} else if (!discovery_logged(&client, outcome)) {
+					fprintf(stderr, "FAIL: missing discovery outcome or helper counts in log: %s\n",
+					        outcome);
+					ok = 0;
+				}
+				memset(&r, 0, sizeof(r));
+				if (cix_client_request(&client, "POST", "/v1/schedules/discover-test/run",
+				                       NULL, &r) != 0 || r.status != 200 || !listing_connected(&tail, 30000)) {
+					fprintf(stderr, "FAIL: deferred listing did not lead the next discovery\n");
+					ok = 0;
+				}
+				cix_response_free(&r);
+				for (si = 0; si < 3; si++) {
+					snprintf(gpath, sizeof(gpath), "/v1/pkg/recipes/%s", stalls[si]);
+					memset(&r, 0, sizeof(r));
+					if (cix_client_request(&client, "DELETE", gpath, NULL, &r) != 0 ||
+					    r.status != 204) {
+						fprintf(stderr, "FAIL: deleting %s\n", stalls[si]);
+						ok = 0;
+					}
+					cix_response_free(&r);
+				}
+				close(blocked.fd);
+				close(tail.fd);
 				snprintf(vbody, sizeof(vbody), "%s/giteapkg@1.1-1.cbs.request.json", forge_dir);
 				sent = slurp_file(vbody, &posted, &posted_len) == 0
 				           ? json_parse(posted, posted_len)
@@ -10996,6 +11254,8 @@ skip_resume:
 				cix_client_request(&client, "PUT", "/v1/pkg/trusted-origins", "{\"origins\":[]}", &r);
 				cix_response_free(&r);
 			}
+			if (wait_discovery_finish(&client, NULL, 0) != 0)
+				ok = 0;
 			memset(&r, 0, sizeof(r));
 			cix_client_request(&client, "DELETE", "/v1/schedules/discover-test", NULL, &r);
 			cix_response_free(&r);

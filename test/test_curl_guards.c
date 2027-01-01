@@ -36,6 +36,7 @@
  * for the text, not for syntax. There is no parse to get wrong.
  */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* How far BACKWARD from curlfetch_perform( the opts-building guard
@@ -62,11 +63,12 @@ static int is_comment(const char *line)
 
 static void scan(const char *path)
 {
-	static char text[1 << 20];
-	char *lines[40000];
+	/* The whole file, sized from the file. A fixed buffer cut daemon/src/main.c
+	 * and pkg.c at 1 MiB, so whatever lay past the cut was never checked, and a
+	 * change that moved text across it changed the count. */
+	char *text, *p, **lines;
 	int count = 0;
-	size_t n;
-	char *p;
+	size_t n, size, nl_count = 0;
 	int i;
 	FILE *f = fopen(path, "r");
 
@@ -75,9 +77,38 @@ static void scan(const char *path)
 		failures++;
 		return;
 	}
-	n = fread(text, 1, sizeof(text) - 1, f);
+	if (fseek(f, 0, SEEK_END) != 0 || (long)(size = (size_t)ftell(f)) < 0 ||
+	    fseek(f, 0, SEEK_SET) != 0) {
+		fprintf(stderr, "FAIL: cannot size %s\n", path);
+		failures++;
+		fclose(f);
+		return;
+	}
+	text = malloc(size + 1);
+	if (text == NULL) {
+		fprintf(stderr, "FAIL: no memory for %s\n", path);
+		failures++;
+		fclose(f);
+		return;
+	}
+	n = fread(text, 1, size, f);
 	fclose(f);
+	if (n != size) {
+		fprintf(stderr, "FAIL: short read of %s (%zu of %zu bytes)\n", path, n, size);
+		failures++;
+		free(text);
+		return;
+	}
 	text[n] = '\0';
+	for (p = text; (p = strchr(p, '\n')) != NULL; p++)
+		nl_count++;
+	lines = malloc((nl_count + 1) * sizeof(*lines));
+	if (lines == NULL) {
+		fprintf(stderr, "FAIL: no memory for %s\n", path);
+		failures++;
+		free(text);
+		return;
+	}
 
 	/*
 	 * Split by hand rather than with strtok(), which treats a run of
@@ -86,7 +117,7 @@ static void scan(const char *path)
 	 * test_apigen's own identical reasoning.
 	 */
 	p = text;
-	while (p != NULL && *p != '\0' && count < (int)(sizeof(lines) / sizeof(lines[0]))) {
+	while (p != NULL && *p != '\0') {
 		char *nl = strchr(p, '\n');
 
 		lines[count++] = p;
@@ -128,6 +159,8 @@ static void scan(const char *path)
 			failures++;
 		}
 	}
+	free(lines);
+	free(text);
 }
 
 int main(void)

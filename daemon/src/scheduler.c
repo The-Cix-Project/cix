@@ -54,6 +54,8 @@ const char *schedule_strerror(enum schedule_error e)
 		return "invalid schedule";
 	case SCHEDULE_ERR_ACTION_FAILED:
 		return "the action ran and failed";
+	case SCHEDULE_ERR_BUSY:
+		return "action already in progress";
 	case SCHEDULE_ERR_PERSIST:
 	default:
 		return "could not persist the schedule";
@@ -817,11 +819,11 @@ void scheduler_note_action(const char *action, int ok, const char *reason)
 	events_announce(EV_getSchedule);
 }
 
-static void run_one(struct schedule *s, long now)
+static int run_one(struct schedule *s, long now, char *err, size_t size)
 {
 	const struct schedule_action *a = scheduler_action_find(s->action);
 	char reason[SCHEDULE_REASON_MAX];
-	int ok;
+	int result;
 
 	reason[0] = '\0';
 	if (a == NULL) {
@@ -834,15 +836,21 @@ static void run_one(struct schedule *s, long now)
 		snprintf(reason, sizeof(reason), "action \"%s\" is not registered in this build",
 		         s->action);
 		record_outcome(s, now, 0, reason);
-		return;
+		return 0;
 	}
 	g_running_window_end = s->window_minutes > 0 ? now + (long)s->window_minutes * 60 : 0;
-	ok = a->fn(s->params[0] != '\0' ? s->params : NULL, reason, sizeof(reason)) == 0;
+	result = a->fn(s->params[0] != '\0' ? s->params : NULL, reason, sizeof(reason));
 	g_running_window_end = 0;
-	if (ok)
+	if (result == SCHEDULE_ACTION_BUSY) {
+		if (err != NULL && size > 0)
+			snprintf(err, size, "%s", reason);
+		return SCHEDULE_ERR_BUSY;
+	}
+	if (result == 0)
 		record_outcome(s, now, 1, reason[0] != '\0' ? reason : "ok");
 	else
 		record_outcome(s, now, 0, reason[0] != '\0' ? reason : "failed");
+	return 0;
 }
 
 /*
@@ -873,7 +881,7 @@ void scheduler_run_due(long now, int startup)
 
 			if (now < due)
 				continue;
-			run_one(s, now);
+			run_one(s, now, NULL, 0);
 			continue;
 		}
 
@@ -900,7 +908,7 @@ void scheduler_run_due(long now, int startup)
 			record_skip(s, prev);
 			continue;
 		}
-		run_one(s, now);
+		run_one(s, now, NULL, 0);
 	}
 }
 
@@ -940,7 +948,10 @@ enum schedule_error scheduler_run_now(const char *name, char *err, size_t err_si
 	 * enabled flag governs the schedule, not the button.
 	 */
 	g_running_by_hand = 1;
-	run_one(s, (long)time(NULL));
+	if (run_one(s, (long)time(NULL), err, err_size) == SCHEDULE_ERR_BUSY) {
+		g_running_by_hand = 0;
+		return SCHEDULE_ERR_BUSY;
+	}
 	g_running_by_hand = 0;
 	if (!s->last_ok) {
 		snprintf(err, err_size, "%s", s->last_reason);

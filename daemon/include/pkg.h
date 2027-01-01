@@ -543,41 +543,21 @@ int pkg_version_compare(const char *a, const char *b);
  */
 int pkg_recipe_upstream(const char *name, char *out, size_t out_size, char *line, size_t line_size);
 
-/*
- * ADR-0323: one discovery run. Each gitea-tags package has its own
- * repository's tags listed and cached (srcfeed.h); then every package
- * with an upstream, of the run's kind, has a newer release authenticated
- * the way its recipe says -- origin trust (rung 4) or a signed checksum
- * list (rung 2) -- and recorded as a candidate (srcrecord.h). begin
- * refuses when one is running; the caller then runs work in a helper
- * process (network I/O) and done in the parent; abort clears a run
- * whose helper never started. A package that cannot be read or
- * authenticated records why, and the source catalogue shows it.
- */
-int pkg_upstream_refresh_begin(char *err, size_t err_size);
-/* What one run covers: kind "" for every kind, and refresh 0 to authenticate
- * against what is already held without fetching any feed. */
+/* ADR-0323: one helper refreshes and authenticates one package.
+ * Empty kind selects all kinds. With refresh off use the held listing. */
 struct pkg_discover_params {
+	const char *name;
 	char kind[32];
 	int refresh;
 };
-
-/* params: a struct pkg_discover_params *, as helper_run passes it. */
+enum discover_result { DISCOVER_OK, DISCOVER_FAILED, DISCOVER_SKIPPED, DISCOVER_READY };
 int pkg_upstream_refresh_work(void *params);
-void pkg_upstream_refresh_done(int exit_status, void *unused);
-void pkg_upstream_refresh_abort(void);
-/* 1 while a discovery run's helper is running. */
-int pkg_upstream_refresh_running(void);
+void pkg_upstream_refresh_done(int failed);
+int pkg_recipe_commit_running(void);
 
-/*
- * ADR-0323: after a refresh, the author stage for the first
- * authenticated candidate -- written, committed and published through
- * pkg_recipe_revise_start(). One per run (a recipe commit is one at a
- * time). 1 when a commit was staged and the caller must run its helper,
- * 0 when nothing was. A refusal is recorded in that package's catalogue
- * row and the candidate kept for the next run.
- */
-int pkg_discover_author_next(void);
+/* Stage one authenticated candidate, or scan for the next when name is
+ * NULL. A 1 means the caller must run the commit helper. */
+int pkg_discover_author_next(const char *name);
 
 /*
  * ADR-0373 decision 4: authors one rebuild revision of a consumer whose

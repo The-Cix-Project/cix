@@ -6,6 +6,14 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### Discovery can publish a release while another upstream is slow
+
+The [discovery schedule](docs/api/README.md) checks two packages at a time
+and starts one commit at a time as releases authenticate. It reports elapsed
+time and the two slowest packages. After ten minutes it stops and gives
+unreached packages priority on the next run. A duplicate manual request
+returns HTTP 409 and leaves the active run's result unchanged.
+
 ### A full test run takes a third less time: two tests at once, in one guest (#858)
 
 - **Much of a run was waiting:** tests sit through real pauses, one after another, and each of four guests built Cix again first. `cix-gate` now starts one guest and runs two tests at once in it; `cix-gate 8` runs eight. Give two per processor: a test that gets too little of one runs into its own time limits. Measured on one processor: 167 tests in 1753 s, where the two runs before it took 2784 s and 2650 s. With six at once on four processors: 842 s. No test was dropped and no limit was changed.

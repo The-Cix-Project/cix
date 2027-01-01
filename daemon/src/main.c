@@ -205,6 +205,7 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/sysmacros.h>
+#include <sys/time.h>
 #include <sys/timerfd.h>
 #include <sys/utsname.h>
 #include <sys/vfs.h>
@@ -8003,29 +8004,68 @@ static int kernel_releases_fetch_start(char *err_msg, size_t err_msg_size);
  * forks curl and watches it on this same reactor, which is what keeps
  * a scheduled refresh from blocking the control plane.
  */
-/*
- * ADR-0323: the discovery helper has refreshed the release listings
- * and authenticated what it could, for every kind. The author stage
- * runs here, in the parent, because a recipe commit is the parent's
- * job: the first candidate is written and its commit helper started,
- * and when that commit is done the next one is (authored_commit_done()),
- * one commit at a time until no candidate is left.
- */
+/* The reactor owns the run. Two independent listings can make progress
+ * while the single recipe writer drains completed candidates. */
+#define DISCOVER_SECONDS 600
+struct discover_slot {
+	struct pkg_discover_params params;
+	long long started;
+};
+
+static struct {
+	char kind[32];
+	int refresh;
+	long long started, deadline;
+	char names[1024][PKG_IMAGE_NAME_MAX];
+	int count, first, issued, live, failed, authored, skipped;
+	long long skipped_ms;
+	const char *ready[1024];
+	int queued, taken;
+	struct discover_slot slots[2];
+	const char *slow[2];
+	long long ms[2];
+	char *resume;
+} g_discover;
+static int g_discover_after_kernel;
+static int g_discover_pending;
+static long long monotonic_ms(void);
 static void start_authored_commit(const char *who);
 
-/*
- * #735: a run used to write one revision and stop, so packages released
- * together waited one discovery pass, an hour, each. Measured on
- * gibsson-1, 2026-11-23: the 1795400999 pass wrote hibr 0.99.558, and
- * longwire 0.5.81, authenticated in the same pass, waited for the next.
- * The commit helper is still one at a time (pkg_recipe_commit_start()
- * refuses a second), so the next is written only once this one is in.
- */
+/* While workers are active, only touch records they have finished
+ * writing. After the run, include earlier candidates and ABI rebuilds. */
+static void discover_author(void)
+{
+	if (pkg_recipe_commit_running()) {
+		g_discover_pending = 1;
+		return;
+	}
+	g_discover_pending = 0;
+	if (g_discover.deadline) {
+		while (g_discover.taken < g_discover.queued) {
+			if (pkg_discover_author_next(g_discover.ready[g_discover.taken++])) {
+				g_discover.authored = 1;
+				start_authored_commit("pkg discover");
+				return;
+			}
+		}
+	} else if (pkg_discover_author_next(NULL) || pkg_abi_author_next() == 1) {
+		g_discover.authored = 1;
+		start_authored_commit("pkg author");
+	}
+}
+
 static void authored_commit_done(int exit_status, void *ctx)
 {
 	pkg_recipe_commit_done(exit_status, ctx);
-	if (pkg_discover_author_next() == 1 || pkg_abi_author_next() == 1)
-		start_authored_commit("pkg author");
+	discover_author();
+}
+
+/* A manual commit may have held the writer when discovery needed it. */
+static void manual_commit_done(int exit_status, void *ctx)
+{
+	pkg_recipe_commit_done(exit_status, ctx);
+	if (g_discover_pending)
+		discover_author();
 }
 
 /* The commit helper for a revision an author stage has just staged. */
@@ -8041,57 +8081,158 @@ static void start_authored_commit(const char *who)
 	}
 }
 
-static void discover_done(int exit_status, void *ctx)
+/* Use an independent cursor per kind and refresh mode. A name survives
+ * reordering, insertion and deletion between runs. */
+static char *discover_cursor(const char *kind, int refresh)
 {
-	int authored;
-	char outcome[160];
+	static char (*cursors)[PKG_IMAGE_NAME_MAX];
+	size_t n = srcupstream_count(), i;
 
-	pkg_upstream_refresh_done(exit_status, ctx);
-	/* ADR-0373: a discovered release first, then an ABI rebuild; one
-	 * commit at a time, the next when this one is in (#735). */
-	authored = pkg_discover_author_next() == 1 || pkg_abi_author_next() == 1;
-	if (authored)
-		start_authored_commit("pkg discover");
-	/*
-	 * #736: the schedule's reason said only how the run started ("...
-	 * discovery follows") and kept saying it, identically for every run,
-	 * so whether this one had written anything could only be read from
-	 * the source catalogue. The outcome, as #692 records the roll's.
-	 */
-	if (exit_status != 0)
-		snprintf(outcome, sizeof(outcome), "%s",
-		         "discovery finished; some packages could not be refreshed -- "
-		         "pkg source catalogue says which");
-	else
-		snprintf(outcome, sizeof(outcome), "discovery finished; %s",
-		         authored ? "new revisions are being written and published"
-		                  : "nothing new to write");
-	scheduler_note_action("pkg.discover", exit_status == 0, outcome);
+	if (!cursors)
+		cursors = calloc(2 * (n + 1), sizeof(*cursors));
+	if (!cursors)
+		return NULL;
+	for (i = 0; i < n; i++)
+		if (strcmp(kind, srcupstream_at(i)->name) == 0)
+			break;
+	return cursors[2 * i + !!refresh];
 }
 
-/*
- * What this run covers -- which kinds ("" every one), and whether feeds
- * are fetched first -- for the helper. One run at a time, so one copy.
- */
-static struct pkg_discover_params g_discover;
-/* Set while a run waits for kernel.org's release list (see
- * handle_kernel_releases_fetch_event()). */
-static int g_discover_after_kernel;
-
-static void discover_helper_start(void)
+static int discover_compare(const void *a, const void *b)
 {
-	char err[192];
+	return strcmp(a, b);
+}
 
-	if (pkg_upstream_refresh_begin(err, sizeof(err)) != 0) {
-		logstore_write("cixd", "warn", "pkg discover: %s", err);
+/* Bound the entire helper, including retries, downloads and verification.
+ * The timer belongs to this fork only. No commit runs in this process. */
+static int discover_work(void *arg)
+{
+	struct itimerval timer;
+	sigset_t mask;
+	long long left = g_discover.deadline - monotonic_ms();
+
+	if (left <= 0)
+		return DISCOVER_FAILED;
+	memset(&timer, 0, sizeof(timer));
+	timer.it_value.tv_sec = left / 1000;
+	timer.it_value.tv_usec = left % 1000 * 1000;
+	sigemptyset(&mask);
+	sigaddset(&mask, SIGALRM);
+	if (signal(SIGALRM, SIG_DFL) == SIG_ERR ||
+	    sigprocmask(SIG_UNBLOCK, &mask, NULL) != 0 ||
+	    setitimer(ITIMER_REAL, &timer, NULL) != 0)
+		return DISCOVER_FAILED;
+	return pkg_upstream_refresh_work(arg);
+}
+
+static const char *discover_next_name(void)
+{
+	return g_discover.names[(g_discover.first + g_discover.issued) % g_discover.count];
+}
+
+static int discover_finish(char *reason, size_t size)
+{
+	char outcome[SCHEDULE_REASON_MAX], slow[176] = "";
+	long long elapsed = monotonic_ms() - g_discover.started;
+	int limited = elapsed >= g_discover.deadline - g_discover.started;
+	int i, ok = !limited && !g_discover.failed;
+
+	if (g_discover.issued < g_discover.count)
+		snprintf(g_discover.resume, PKG_IMAGE_NAME_MAX, "%s", discover_next_name());
+	else
+		g_discover.resume[0] = '\0';
+	g_discover.deadline = 0;
+	discover_author();
+	for (i = 0; i < 2 && g_discover.slow[i]; i++) {
+		size_t used = strlen(slow);
+
+		snprintf(slow + used, sizeof(slow) - used, "%s%s %lldms",
+		         i ? ", " : "; slowest ", g_discover.slow[i], g_discover.ms[i]);
+	}
+	snprintf(outcome, sizeof(outcome), "discovery %s in %lldms%s; %s",
+	         limited ? "hit limit" : "finished", elapsed, slow,
+	         g_discover.failed ? "some packages could not be refreshed" :
+	         g_discover.authored ? "new revisions started" :
+	         g_discover_pending ? "writer busy" : "nothing new to write");
+	logstore_write("cixd", ok ? "info" : "warn",
+	               "pkg: %s; helpers=%d skipped=%d skipped_ms=%lld", outcome,
+	               g_discover.issued, g_discover.skipped, g_discover.skipped_ms);
+	pkg_upstream_refresh_done(g_discover.failed);
+	if (reason)
+		snprintf(reason, size, "%s", outcome);
+	else
+		scheduler_note_action("pkg.discover", ok, outcome);
+	return ok ? 0 : -1;
+}
+
+static void discover_done(int status, void *ctx);
+
+static void discover_dispatch(struct discover_slot *slot)
+{
+	if (g_discover.issued >= g_discover.count || g_discover.failed < 0)
+		return;
+	slot->started = monotonic_ms();
+	if (slot->started >= g_discover.deadline)
+		return;
+	slot->params.name = discover_next_name();
+	slot->params.refresh = g_discover.refresh;
+	snprintf(slot->params.kind, sizeof(slot->params.kind), "%s", g_discover.kind);
+	if (helper_run_result(discover_work, &slot->params, discover_done, slot,
+	                      "pkg discover") != 0) {
+		logstore_write("cixd", "error", "pkg discover: helper for %s: %s",
+		               slot->params.name, strerror(errno));
+		g_discover.failed = -1;
 		return;
 	}
-	if (helper_run(pkg_upstream_refresh_work, &g_discover, discover_done, NULL,
-	               "pkg discover") != 0) {
-		logstore_write("cixd", "error", "pkg discover: could not start the helper: %s",
-		               strerror(errno));
-		pkg_upstream_refresh_abort();
+	g_discover.issued++;
+	g_discover.live++;
+}
+
+static void discover_done(int status, void *ctx)
+{
+	struct discover_slot *slot = ctx;
+	const char *name = slot->params.name;
+	long long ms = monotonic_ms() - slot->started;
+
+	g_discover.live--;
+	if (status == DISCOVER_SKIPPED) {
+		/* Sum dispatch-to-reap time. The two slots may overlap. */
+		g_discover.skipped++;
+		g_discover.skipped_ms += ms;
+	} else {
+		int i = !g_discover.slow[0] || ms > g_discover.ms[0] ? 0 : 1;
+
+		if (!i) {
+			g_discover.slow[1] = g_discover.slow[0];
+			g_discover.ms[1] = g_discover.ms[0];
+		}
+		if (!g_discover.slow[i] || ms > g_discover.ms[i]) {
+			g_discover.slow[i] = name;
+			g_discover.ms[i] = ms;
+		}
+		if (status == DISCOVER_READY) {
+			g_discover.ready[g_discover.queued++] = name;
+			discover_author();
+		} else if (status != DISCOVER_OK && !g_discover.failed)
+			g_discover.failed = 1;
 	}
+	discover_dispatch(slot);
+	if (!g_discover.live)
+		discover_finish(NULL, 0);
+}
+
+static int discover_helper_start(char *reason, size_t size)
+{
+	g_discover.count = pkg_recipe_list_names(g_discover.names, 1024);
+	qsort(g_discover.names, g_discover.count, sizeof(g_discover.names[0]), discover_compare);
+	while (g_discover.first < g_discover.count &&
+	       strcmp(g_discover.names[g_discover.first], g_discover.resume) < 0)
+		g_discover.first++;
+	discover_dispatch(&g_discover.slots[0]);
+	discover_dispatch(&g_discover.slots[1]);
+	if (!g_discover.live)
+		return discover_finish(reason, size);
+	return 0;
 }
 
 static int action_discover(const char *params, char *reason, size_t reason_size)
@@ -8141,9 +8282,24 @@ static int action_discover(const char *params, char *reason, size_t reason_size)
 		         "no recipe source is configured, so there is nothing to discover for");
 		return 0;
 	}
-	if (pkg_upstream_refresh_running() || g_discover_after_kernel) {
+	if (g_discover.deadline) {
 		snprintf(reason, reason_size, "a discovery run is already in progress");
+		return SCHEDULE_ACTION_BUSY;
+	}
+	memset(&g_discover, 0, sizeof(g_discover));
+	g_discover.resume = discover_cursor(kind, refresh);
+	if (!g_discover.resume) {
+		snprintf(reason, reason_size, "cannot allocate discovery cursors");
 		return -1;
+	}
+	g_discover.started = monotonic_ms();
+	g_discover.deadline = g_discover.started + DISCOVER_SECONDS * 1000LL;
+	{
+		const char *limit = getenv("CIX_DISCOVERY_SECONDS");
+		long seconds = limit ? strtol(limit, NULL, 10) : 0;
+
+		if (seconds > 0 && seconds < DISCOVER_SECONDS)
+			g_discover.deadline = g_discover.started + seconds * 1000LL;
 	}
 	snprintf(g_discover.kind, sizeof(g_discover.kind), "%s", kind);
 	g_discover.refresh = refresh;
@@ -8163,7 +8319,10 @@ static int action_discover(const char *params, char *reason, size_t reason_size)
 			return 0;
 		}
 	}
-	discover_helper_start();
+	if (discover_helper_start(reason, reason_size) != 0)
+		return -1;
+	if (!g_discover.deadline)
+		return 0;
 	if (kerr[0] != '\0') {
 		snprintf(reason, reason_size, "kernel.org: %s; discovery started with the list held",
 		         kerr);
@@ -26131,7 +26290,7 @@ static void recipe_commit_respond(int fd, enum pkg_error perr, char *err, size_t
 		              err[0] != '\0' ? err : "the commit could not be started");
 		return;
 	}
-	if (helper_run(pkg_recipe_commit_work, NULL, pkg_recipe_commit_done, NULL,
+	if (helper_run(pkg_recipe_commit_work, NULL, manual_commit_done, NULL,
 	               "pkg recipe commit") != 0) {
 		snprintf(err, err_size, "could not start the commit helper: %s", strerror(errno));
 		pkg_recipe_commit_abort(err);
@@ -27327,7 +27486,7 @@ static void handle_kernel_releases_fetch_event(struct conn *cc)
 	events_announce(EV_getSourceCatalogue);
 	if (g_discover_after_kernel) {
 		g_discover_after_kernel = 0;
-		discover_helper_start();
+		discover_helper_start(NULL, 0);
 	}
 }
 
@@ -33130,7 +33289,10 @@ static void op_runSchedule(const struct api_ctx *ctx)
 		respond_error(ctx->fd, 404, "Not Found", "no such schedule");
 		return;
 	}
-	scheduler_run_now(ctx->p[0], err, sizeof(err));
+	if (scheduler_run_now(ctx->p[0], err, sizeof(err)) == SCHEDULE_ERR_BUSY) {
+		respond_error(ctx->fd, 409, "Conflict", err);
+		return;
+	}
 	s = scheduler_find(ctx->p[0]);
 	jw_init(&w);
 	scheduler_write_json_one(s, &w);

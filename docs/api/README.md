@@ -1922,7 +1922,13 @@ Each row reports a `stage` and a `status` — ADR-0256's one vocabulary, the sam
 
 **A package stays on its release line.** The line is the front of its version: `3.13` holds 3.13.18 and not 3.14.0. It is the first number of the newest recipe's version, or the recipe's own `line "3.13"` once cbs accepts it (cix-build-system#332); `line "any"` holds every version, and is the default when a version is one number, such as a date (`20261111`). `line` and `newer_line_version` in a row say where it stands and what it is not taking. `kernel.org` has channels instead.
 
-`pkg.discover` refreshes every kind, then authenticates and authors releases (below). An own-forge template carries `{{REPO_TOKEN}}` in its url (cbs v0.1.104 treats `{{...}}` as opaque, cix-build-system#280); a recipe declaring no `source` is told to declare one.
+`pkg.discover` checks two packages at a time. As soon as a release authenticates, the daemon can write it. Recipe commits still run one at a time. A second manual run during discovery returns HTTP 409 and leaves the schedule's result unchanged.
+
+Discovery has ten minutes including the initial kernel feed fetch. The schedule's `last_reason` and the daemon log give elapsed time and the two slowest packages. At the limit, discovery stops outstanding checks and reports an incomplete run. The next run with the same kind and refresh setting starts at the first package it did not reach. This position is held in memory until the daemon restarts. Commits already started finish independently.
+
+The log also gives the number of package helpers started (`helpers`) and how many skipped a recipe because it was unreadable, had no upstream or belonged to another kind (`skipped`). `skipped_ms` adds up the time from starting each skipped helper to collecting its result. Two helpers can overlap, so their times can add up to more than the run's elapsed time.
+
+An own-forge template carries `{{REPO_TOKEN}}` in its url (cbs v0.1.104 treats `{{...}}` as opaque, cix-build-system#280); a recipe declaring no `source` is told to declare one.
 
 **Rung 1, a detached signature.** Most projects publish a `.sig` or `.asc` beside each archive (ADR-0428):
 

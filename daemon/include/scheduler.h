@@ -57,7 +57,8 @@ enum schedule_error {
 	SCHEDULE_ERR_NO_SUCH_ACTION,
 	SCHEDULE_ERR_INVALID_SCHEDULE, /* the body's own shape or values */
 	SCHEDULE_ERR_ACTION_FAILED,    /* it ran, and the action itself did not work */
-	SCHEDULE_ERR_PERSIST
+	SCHEDULE_ERR_PERSIST,
+	SCHEDULE_ERR_BUSY
 };
 
 const char *schedule_strerror(enum schedule_error e);
@@ -114,6 +115,8 @@ struct schedule {
  * scheduled job that silently did nothing is the failure mode this
  * whole module exists to make visible.
  */
+/* No run began. Preserve the previous outcome, including its timestamp. */
+#define SCHEDULE_ACTION_BUSY 1
 typedef int (*schedule_action_fn)(const char *params, char *reason, size_t reason_size);
 
 struct schedule_action {

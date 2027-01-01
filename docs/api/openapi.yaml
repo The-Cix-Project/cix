@@ -14177,6 +14177,8 @@ paths:
                 $ref: "#/components/schemas/Schedule"
         "404":
           description: No such schedule
+        "409":
+          description: Discovery is already in progress. No run began and the schedule is unchanged.
 
   /pipeline:
     get:

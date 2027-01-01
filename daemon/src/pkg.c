@@ -4518,20 +4518,8 @@ int pkg_recipe_upstream(const char *name, char *out, size_t out_size, char *line
  * the catalogue reads. Runs in a helper process (ADR-0278): it is
  * network I/O, one bounded request per package.
  */
-static int g_upstream_refresh_running;
-
 /* Defined with the recipe-version cache, further down. */
 static int recipe_latest_version(const char *name, char *out_version, size_t out_size);
-
-int pkg_upstream_refresh_begin(char *err, size_t err_size)
-{
-	if (g_upstream_refresh_running) {
-		snprintf(err, err_size, "a discovery run is already in progress");
-		return -1;
-	}
-	g_upstream_refresh_running = 1;
-	return 0;
-}
 
 /* `url` with the owning source's token in place of {{REPO_TOKEN}}: a copy
  * for curl, never stored. 0, or -1 when a placeholder has no token. */
@@ -5081,35 +5069,24 @@ static void authenticate_one(const char *name, const struct pkg_recipe *recipe, 
 	store_note(name, e.resolved_version, "authenticate", "blocked", why);
 }
 
-/* The helper's work: refresh every per-package listing of the run's
- * kind, then authenticate every package with an upstream of that kind.
- * Exits with how many listings failed, capped, so done() can say so
- * without a result file. */
 int pkg_upstream_refresh_work(void *params_arg)
 {
-	static char names[1024][PKG_IMAGE_NAME_MAX];
 	const struct pkg_discover_params *params = params_arg;
-	const char *kind = params != NULL ? params->kind : "";
-	int refresh = params == NULL || params->refresh;
+	const char *name = params->name;
 	char recipe_path[PATH_MAX];
 	struct pkg_recipe recipe;
+	struct srcrecord_candidate candidate;
 	long now = (long)time(NULL);
-	int n, i, failed = 0;
 
-	n = pkg_recipe_list_names(names, 1024);
-	for (i = 0; i < n; i++) {
-		if (find_recipe_path(names[i], NULL, recipe_path, sizeof(recipe_path)) != 0 ||
-		    parse_recipe(recipe_path, &recipe) != 0 || recipe.upstream[0] == '\0' ||
-		    (kind[0] != '\0' && strcmp(recipe.upstream, kind) != 0))
-			continue;
-		if (refresh && srcfeed_serves(recipe.upstream) &&
-		    refresh_one_feed(names[i], &recipe, now) != 0) {
-			failed++;
-			continue;
-		}
-		authenticate_one(names[i], &recipe, now);
-	}
-	return failed > 100 ? 100 : failed;
+	if (find_recipe_path(name, NULL, recipe_path, sizeof(recipe_path)) != 0 ||
+	    parse_recipe(recipe_path, &recipe) != 0 || recipe.upstream[0] == '\0' ||
+	    (params->kind[0] != '\0' && strcmp(recipe.upstream, params->kind) != 0))
+		return DISCOVER_SKIPPED;
+	if (params->refresh && srcfeed_serves(recipe.upstream) &&
+	    refresh_one_feed(name, &recipe, now) != 0)
+		return DISCOVER_FAILED;
+	authenticate_one(name, &recipe, now);
+	return srcrecord_candidate(name, &candidate) == 0 ? DISCOVER_READY : DISCOVER_OK;
 }
 
 /*
@@ -5143,22 +5120,22 @@ static int candidate_repeats_source(const char *name, const char *prev,
 	return 1;
 }
 
-/*
- * ADR-0323's author stage, driven by discovery: the first authenticated
- * candidate is written, committed and published through
- * pkg_recipe_revise_start(). One per discovery run, because a recipe
- * commit is one at a time; the rest keep their candidate and are
- * authored on a later run. Returns 1 when a commit was staged (the
- * caller then runs its helper), 0 when nothing was.
- */
-int pkg_discover_author_next(void)
+/* A helper has finished writing this package's record. The parent
+ * rechecks holds and versions even for a freshly authenticated release. */
+int pkg_discover_author_next(const char *name)
 {
 	static char names[1024][PKG_IMAGE_NAME_MAX];
 	char err[PKG_ERROR_MAX], newest[PKG_VERSION_MAX], candidate_version[PKG_VERSION_MAX + 4];
 	struct srcrecord_candidate c;
 	int n, i;
 
-	n = pkg_recipe_list_names(names, 1024);
+	if (pkg_recipe_commit_running())
+		return 0;
+	if (name != NULL) {
+		snprintf(names[0], sizeof(names[0]), "%s", name);
+		n = 1;
+	} else
+		n = pkg_recipe_list_names(names, 1024);
 	for (i = 0; i < n; i++) {
 		if (srcrecord_candidate(names[i], &c) != 0)
 			continue;
@@ -5211,36 +5188,11 @@ static void log_refresh_errors(void)
 			logstore_write("cixd", "warn", "pkg discover: %s: %s", names[i], why);
 }
 
-void pkg_upstream_refresh_done(int exit_status, void *unused)
+void pkg_upstream_refresh_done(int failed)
 {
-	(void)unused;
-	g_upstream_refresh_running = 0;
-	/* ADR-0339: the helper rewrote the tag listings and notes the
-	 * catalogue is computed from, with no API call in front of it. */
 	events_announce(EV_getSourceCatalogue);
-	if (exit_status == 0)
-		logstore_write("cixd", "info", "pkg: discovery run finished (ADR-0323)");
-	else if (exit_status > 0)
-		logstore_write("cixd", "warn",
-		               "pkg: discovery finished; %d release listing(s) could not be "
-		               "refreshed -- each says why "
-		               "in GET /v1/pkg/sources/catalogue (ADR-0323)",
-		               exit_status);
-	else
-		logstore_write("cixd", "error", "pkg: the discovery helper did not finish");
-	if (exit_status > 0)
+	if (failed)
 		log_refresh_errors();
-}
-
-/* Called when the helper could not be started, so done() never runs. */
-void pkg_upstream_refresh_abort(void)
-{
-	g_upstream_refresh_running = 0;
-}
-
-int pkg_upstream_refresh_running(void)
-{
-	return g_upstream_refresh_running;
 }
 
 
@@ -20919,6 +20871,11 @@ static int deployment_version_ok(const char *v)
 		if (!isalnum((unsigned char)v[i]) && strchr(".+~_-", v[i]) == NULL)
 			return 0;
 	return 1;
+}
+
+int pkg_recipe_commit_running(void)
+{
+	return g_recipe_commit.state == RECIPE_COMMIT_RUNNING;
 }
 
 /*
