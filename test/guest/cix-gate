@@ -41,6 +41,8 @@ sed -e "s|@KNOWN@|$(tr '\n' ' ' < "$H/known-tests")|" -e "s|@LANES@|$N|" "$H/job
 	verdict "not run" "the guest's disks could not be made"
 
 T=$SECONDS
+# no_timer_check: the kernel's own test counts timer ticks against the clock and
+# panics when this guest got too little of the processor meanwhile.
 timeout -k 10 7200 qemu-system-x86_64 -machine q35,accel=kvm -cpu host -smp 4 -m 4G \
 	-bios /usr/share/OVMF/OVMF.fd -display none -vga none -nic none -no-reboot \
 	-serial stdio -monitor none \
@@ -49,7 +51,7 @@ timeout -k 10 7200 qemu-system-x86_64 -machine q35,accel=kvm -cpu host -smp 4 -m
 	-drive file="$W/job.img",format=raw,if=virtio,readonly=on \
 	-drive file="$W/src.img",format=raw,if=virtio,readonly=on \
 	-kernel "$H/bzImage" \
-	-append "console=ttyS0 quiet root=/dev/vda rootfstype=squashfs ro init=/build/cbsws/build/guest/init panic=-1" \
+	-append "console=ttyS0 quiet root=/dev/vda rootfstype=squashfs ro init=/build/cbsws/build/guest/init panic=-1 no_timer_check" \
 	< /dev/null > "$W/guest" 2>&1 &
 wait $!
 echo "guest: exit $?, $((SECONDS - T)) s, $(du -m "$W/disk.img" | cut -f1) MB of disk, $(tr -d '\r' < "$W/guest" | grep -aoE 'kvm: (yes|no.*)' | head -1)"

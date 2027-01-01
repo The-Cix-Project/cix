@@ -165,3 +165,4 @@ test_web_palette
 test_web_syntax
 test_web_tree
 test_web_vt
+test_cgroup_pressure
