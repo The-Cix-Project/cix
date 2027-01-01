@@ -98,6 +98,7 @@
 #include "image.h"
 #include "iohelpers.h"
 #include "json.h"
+#include "pressure_json.h"
 #include "linux_compat.h"
 #include "cixinit_table.h"
 #include "namecheck.h"
@@ -9194,37 +9195,6 @@ static void handle_daemon_config_put(int fd, const char *body, size_t body_len)
 	handle_daemon_config_get(fd);
 }
 
-/*
- * Writes one cgroup_pressure as {"some":{...},"full":{...}} -- shared
- * by cpu.pressure/io.pressure/memory.pressure in both host and
- * per-container stats, so the shape only needs defining once.
- */
-static void write_pressure_json(struct json_writer *w, const struct cgroup_pressure *p)
-{
-	jw_key(w, "some");
-	jw_obj_open(w);
-	jw_key(w, "avg10");
-	jw_num(w, p->some_avg10);
-	jw_key(w, "avg60");
-	jw_num(w, p->some_avg60);
-	jw_key(w, "avg300");
-	jw_num(w, p->some_avg300);
-	jw_key(w, "total_usec");
-	jw_int(w, p->some_total);
-	jw_obj_close(w);
-	jw_key(w, "full");
-	jw_obj_open(w);
-	jw_key(w, "avg10");
-	jw_num(w, p->full_avg10);
-	jw_key(w, "avg60");
-	jw_num(w, p->full_avg60);
-	jw_key(w, "avg300");
-	jw_num(w, p->full_avg300);
-	jw_key(w, "total_usec");
-	jw_int(w, p->full_total);
-	jw_obj_close(w);
-}
-
 static void handle_system_stats(int fd)
 {
 	struct json_writer w;
@@ -9322,10 +9292,7 @@ static void handle_system_stats(int fd)
 	jw_int(&w, cpu_softirq);
 	jw_key(&w, "steal_jiffies");
 	jw_int(&w, cpu_steal);
-	jw_key(&w, "pressure");
-	jw_obj_open(&w);
-	write_pressure_json(&w, &cpu_pressure);
-	jw_obj_close(&w);
+	write_pressure_field(&w, &cpu_pressure);
 	jw_obj_close(&w);
 
 	jw_key(&w, "memory");
@@ -9344,10 +9311,7 @@ static void handle_system_stats(int fd)
 	jw_int(&w, swap_total);
 	jw_key(&w, "swap_free_bytes");
 	jw_int(&w, swap_free);
-	jw_key(&w, "pressure");
-	jw_obj_open(&w);
-	write_pressure_json(&w, &mem_pressure);
-	jw_obj_close(&w);
+	write_pressure_field(&w, &mem_pressure);
 	jw_obj_close(&w);
 
 	/*
@@ -9399,10 +9363,7 @@ static void handle_system_stats(int fd)
 			jw_int(&w, wpeak);
 			jw_key(&w, "limit_bytes");
 			jw_int(&w, wmax_unlimited ? -1 : wmax);
-			jw_key(&w, "pressure");
-			jw_obj_open(&w);
-			write_pressure_json(&w, &wpressure);
-			jw_obj_close(&w);
+			write_pressure_field(&w, &wpressure);
 			jw_obj_close(&w);
 		}
 	}
@@ -9415,10 +9376,7 @@ static void handle_system_stats(int fd)
 	jw_int(&w, disk_free);
 	jw_key(&w, "avail_bytes");
 	jw_int(&w, disk_avail);
-	jw_key(&w, "pressure");
-	jw_obj_open(&w);
-	write_pressure_json(&w, &io_pressure);
-	jw_obj_close(&w);
+	write_pressure_field(&w, &io_pressure);
 	jw_obj_close(&w);
 
 	jw_key(&w, "networks");
@@ -24065,10 +24023,7 @@ static void handle_container_stats(int fd, const char *name)
 	jw_int(&w, cpu_nr_throttled);
 	jw_key(&w, "throttled_usec");
 	jw_int(&w, cpu_throttled_usec);
-	jw_key(&w, "pressure");
-	jw_obj_open(&w);
-	write_pressure_json(&w, &cpu_pressure);
-	jw_obj_close(&w);
+	write_pressure_field(&w, &cpu_pressure);
 	jw_obj_close(&w);
 	jw_key(&w, "memory");
 	jw_obj_open(&w);
@@ -24088,10 +24043,7 @@ static void handle_container_stats(int fd, const char *name)
 		jw_null(&w);
 	else
 		jw_int(&w, swap_max);
-	jw_key(&w, "pressure");
-	jw_obj_open(&w);
-	write_pressure_json(&w, &mem_pressure);
-	jw_obj_close(&w);
+	write_pressure_field(&w, &mem_pressure);
 	jw_obj_close(&w);
 	jw_key(&w, "disk");
 	jw_obj_open(&w);
@@ -24156,10 +24108,7 @@ static void handle_container_stats(int fd, const char *name)
 	jw_int(&w, io_rios);
 	jw_key(&w, "write_ios");
 	jw_int(&w, io_wios);
-	jw_key(&w, "pressure");
-	jw_obj_open(&w);
-	write_pressure_json(&w, &io_pressure);
-	jw_obj_close(&w);
+	write_pressure_field(&w, &io_pressure);
 	jw_obj_close(&w);
 	jw_key(&w, "networks");
 	jw_arr_open(&w);

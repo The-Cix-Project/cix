@@ -4,6 +4,8 @@
 
 Accepted
 
+Update: The [Pressure schema](../api/openapi.yaml) supersedes the original zero-fill behavior for missing readings.
+
 ## Context
 
 Raised by the user in the same session as ADR-0073's host stats work: "let's do the fixes claude, also add to our log, we want diskio cpu pressure stall, io pressure stall, and memory pressure stall graphs per container? Also for the host as we discussed? does that make sense?" — explicitly requested alongside host stats, with the same "asap" priority, to help diagnose real resource contention while other work (the `lldap` build) was ongoing.

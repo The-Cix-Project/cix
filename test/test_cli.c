@@ -7,6 +7,7 @@
  * capturing its stdout/stderr and exit code.
  */
 #include "httpclient.h"
+#include "../cli/src/pressure.h"
 #include "test_image_fixture.h"
 #include "test_drift.h"
 
@@ -158,6 +159,27 @@ static void wait_rm_settled(const char *name)
 	                "probably fail, and this line is why\n", name);
 }
 
+/* Feed stats bodies to the same formatter used by both CLI commands,
+ * independently of which PSI files the test kernel provides. */
+static int check_pressure(const char *body, const char *expected)
+{
+	struct json_value *cpu = json_parse(body, strlen(body));
+	char *out = NULL;
+	size_t len = 0;
+	FILE *stream = open_memstream(&out, &len);
+	int ok = 0;
+
+	if (stream) {
+		fprint_pressure_line(stream, "cpu", json_object_get(cpu, "pressure"));
+		ok = fclose(stream) == 0 && cpu && out && strcmp(out, expected) == 0;
+	}
+	if (!ok)
+		fprintf(stderr, "FAIL: expected %sreceived %s\n", expected, out ? out : "(no output)");
+	free(out);
+	json_free(cpu);
+	return ok;
+}
+
 int main(void)
 {
 	pid_t daemon_pid;
@@ -166,6 +188,14 @@ int main(void)
 	char out[4096];
 	int rc;
 	int ok = 1;
+
+	ok &= check_pressure("{}", "cpu.pressure not measured\n");
+	ok &= check_pressure("{\"pressure\":{\"some\":{\"avg10\":0,\"avg60\":0,\"avg300\":0}}}",
+	                     "cpu.pressure some.avg10=0.00 some.avg60=0.00 some.avg300=0.00\n");
+	ok &= check_pressure("{\"pressure\":{\"some\":{\"avg10\":1,\"avg60\":2,\"avg300\":3},"
+	                     "\"full\":{\"avg10\":0,\"avg60\":0,\"avg300\":0}}}",
+	                     "cpu.pressure some.avg10=1.00 some.avg60=2.00 some.avg300=3.00 "
+	                     "full.avg10=0.00 full.avg60=0.00 full.avg300=0.00\n");
 
 	if (test_data_dir_create(g_data_dir, sizeof(g_data_dir)) != 0)
 		return 1;

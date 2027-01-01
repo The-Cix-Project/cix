@@ -4544,10 +4544,12 @@ function drawChart(canvas, series, opts) {
 		ctx.lineWidth = 1.5;
 		ctx.beginPath();
 		vals.forEach((v, i) => {
+			if (v === null)
+				return;
 			const x = marginLeft + (i / (vals.length - 1)) * plotW;
 			const y = marginTop + plotH - (v / maxV) * plotH;
 
-			if (i === 0)
+			if (i === 0 || vals[i - 1] === null)
 				ctx.moveTo(x, y);
 			else
 				ctx.lineTo(x, y);
@@ -4561,6 +4563,24 @@ function stopStatsPolling() {
 		stopLiveRead("container-stats");
 	statsContainerName = null;
 	statsHistory = [];
+}
+
+/* PSI avg10 is a rolling percentage. Keep a gap at the sample time
+ * when the kernel supplied no reading. */
+function pressureAvg10(resource) {
+	return resource?.pressure?.some?.avg10 ?? null;
+}
+
+function drawPressureChart(id, values, times) {
+	const latest = values[values.length - 1];
+
+	drawChart(document.getElementById(id), [{ values, color: seriesColor(1) }], {
+		times,
+		maxY: 100,
+		formatY: (v) => v.toFixed(0) + "%",
+	});
+	document.getElementById(id + "-label").textContent =
+		latest === null ? "not measured" : latest.toFixed(1) + "% (some, avg10)";
 }
 
 function renderStatsCharts() {
@@ -4677,28 +4697,8 @@ function renderStatsCharts() {
 		}
 	}
 
-	/* PSI avg10 is already a 0-100 rolling percentage straight from the
-	 * kernel (cpu.pressure/memory.pressure "some" line) -- a gauge like
-	 * memory usage, not a counter to diff like cpuPercents above. */
-	const cpuPressureValues = h.map((s) => s.cpuPressure);
-
-	drawChart(document.getElementById("cd-stats-cpu-pressure"), [{ values: cpuPressureValues, color: seriesColor(1) }], {
-		times: gaugeTimes,
-		maxY: 100,
-		formatY: (v) => v.toFixed(0) + "%",
-	});
-	document.getElementById("cd-stats-cpu-pressure-label").textContent =
-		cpuPressureValues[cpuPressureValues.length - 1].toFixed(1) + "% (some, avg10)";
-
-	const memPressureValues = h.map((s) => s.memPressure);
-
-	drawChart(document.getElementById("cd-stats-mem-pressure"), [{ values: memPressureValues, color: seriesColor(1) }], {
-		times: gaugeTimes,
-		maxY: 100,
-		formatY: (v) => v.toFixed(0) + "%",
-	});
-	document.getElementById("cd-stats-mem-pressure-label").textContent =
-		memPressureValues[memPressureValues.length - 1].toFixed(1) + "% (some, avg10)";
+	drawPressureChart("cd-stats-cpu-pressure", h.map((s) => s.cpuPressure), gaugeTimes);
+	drawPressureChart("cd-stats-mem-pressure", h.map((s) => s.memPressure), gaugeTimes);
 
 	/* ADR-0349: the container's own load, the figure its /proc/loadavg
 	 * shows. Absent until procfuse has sampled it, which is said rather
@@ -4749,16 +4749,8 @@ function ingestContainerStats(name, stats) {
 		diskSource: stats.disk.usage.source,
 		netRx: netRx,
 		netTx: netTx,
-		cpuPressure: stats.cpu.pressure.some.avg10,
-		memPressure: stats.memory.pressure.some.avg10,
-		/* #279: the workload parent's own memory, which is a different
-		 * question from the host's and was the one nobody could see.
-		 * Absent on a host that has never started a workload. */
-		workloadUsed: stats.workload_memory ? stats.workload_memory.usage_bytes : null,
-		workloadLimit: stats.workload_memory ? stats.workload_memory.limit_bytes : null,
-		workloadPressure: stats.workload_memory
-			? stats.workload_memory.pressure.some.avg10
-			: null,
+		cpuPressure: pressureAvg10(stats.cpu),
+		memPressure: pressureAvg10(stats.memory),
 		load: stats.load || null,
 	});
 	if (statsHistory.length > STATS_HISTORY_MAX)
@@ -4874,7 +4866,8 @@ function renderHostStatsCharts() {
 				(limited
 					? " of " + formatBytes(last.workloadLimit) + " limit"
 					: " (no limit set)") +
-				(last.workloadPressure ? " — pressure " + last.workloadPressure.toFixed(1) + "%" : "");
+				" — pressure " + (last.workloadPressure === null
+					? "not measured" : last.workloadPressure.toFixed(1) + "%");
 		}
 	}
 
@@ -4929,28 +4922,8 @@ function renderHostStatsCharts() {
 	document.getElementById("hs-stats-load").textContent = formatLoadAverage(last);
 	document.getElementById("hs-stats-headroom").textContent = last.headroom;
 
-	/* PSI avg10 is already a 0-100 rolling percentage straight from the
-	 * kernel (cgroup-root cpu.pressure/memory.pressure "some" line) --
-	 * a gauge, not a counter to diff. */
-	const cpuPressureValues = h.map((s) => s.cpuPressure);
-
-	drawChart(document.getElementById("hs-stats-cpu-pressure"), [{ values: cpuPressureValues, color: seriesColor(1) }], {
-		times: gaugeTimes,
-		maxY: 100,
-		formatY: (v) => v.toFixed(0) + "%",
-	});
-	document.getElementById("hs-stats-cpu-pressure-label").textContent =
-		cpuPressureValues[cpuPressureValues.length - 1].toFixed(1) + "% (some, avg10)";
-
-	const memPressureValues = h.map((s) => s.memPressure);
-
-	drawChart(document.getElementById("hs-stats-mem-pressure"), [{ values: memPressureValues, color: seriesColor(1) }], {
-		times: gaugeTimes,
-		maxY: 100,
-		formatY: (v) => v.toFixed(0) + "%",
-	});
-	document.getElementById("hs-stats-mem-pressure-label").textContent =
-		memPressureValues[memPressureValues.length - 1].toFixed(1) + "% (some, avg10)";
+	drawPressureChart("hs-stats-cpu-pressure", h.map((s) => s.cpuPressure), gaugeTimes);
+	drawPressureChart("hs-stats-mem-pressure", h.map((s) => s.memPressure), gaugeTimes);
 }
 
 /* #810: the two things that stop the whole host when they run out. */
@@ -4989,8 +4962,14 @@ function ingestHostStats(stats) {
 		load5: stats.load.load5,
 		load15: stats.load.load15,
 		headroom: formatHeadroom(stats.headroom),
-		cpuPressure: stats.cpu.pressure.some.avg10,
-		memPressure: stats.memory.pressure.some.avg10,
+		cpuPressure: pressureAvg10(stats.cpu),
+		memPressure: pressureAvg10(stats.memory),
+		/* #279: the workload parent's own memory, which is a different
+		 * question from the host's and was the one nobody could see.
+		 * Absent on a host that has never started a workload. */
+		workloadUsed: stats.workload_memory ? stats.workload_memory.usage_bytes : null,
+		workloadLimit: stats.workload_memory ? stats.workload_memory.limit_bytes : null,
+		workloadPressure: pressureAvg10(stats.workload_memory),
 	});
 	if (hostStatsHistory.length > HOST_STATS_HISTORY_MAX)
 		hostStatsHistory.shift();

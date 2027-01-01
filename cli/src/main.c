@@ -18,6 +18,7 @@
  */
 #include "generated/cix_api.h"
 #include "json.h"
+#include "pressure.h"
 
 #include <arpa/inet.h>
 #include <ctype.h>
@@ -5210,25 +5211,9 @@ static int cmd_unpause(const struct cix_client *c, int json_mode, int argc, char
 	return emit(&r, json_mode, fmt_health);
 }
 
-/*
- * Prints one cpu.pressure/io.pressure/memory.pressure object's own
- * "some"/"full" avg10/avg60/avg300 (percentages) -- shared by host and
- * per-container stats output.
- */
 static void print_pressure_line(const char *label, const struct json_value *pressure)
 {
-	const struct json_value *some = json_object_get(pressure, "some");
-	const struct json_value *full = json_object_get(pressure, "full");
-
-	printf("%s.pressure some.avg10=%.2f some.avg60=%.2f some.avg300=%.2f "
-	       "full.avg10=%.2f full.avg60=%.2f full.avg300=%.2f\n",
-	       label,
-	       json_as_number(json_object_get(some, "avg10")),
-	       json_as_number(json_object_get(some, "avg60")),
-	       json_as_number(json_object_get(some, "avg300")),
-	       json_as_number(json_object_get(full, "avg10")),
-	       json_as_number(json_object_get(full, "avg60")),
-	       json_as_number(json_object_get(full, "avg300")));
+	fprint_pressure_line(stdout, label, pressure);
 }
 
 /*

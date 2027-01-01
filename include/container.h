@@ -821,27 +821,25 @@ int cgroup_read_cpuset(int cgroup_fd, char *out, size_t out_size);
  * (cpu.pressure/io.pressure/memory.pressure) -- avg10/avg60/avg300 are
  * percentages (0-100, e.g. "3.03" means 3.03% of the last 10s some/all
  * tasks were stalled), total is cumulative stalled microseconds since
- * boot. "full" is meaningless for cpu.pressure specifically (a single
- * task can't be the only one running AND have every task stalled at
- * once) and the kernel simply omits that line there -- left zeroed,
- * not an error, same convention as every other missing-key case in
- * this file.
+ * cgroup creation. A complete "some" line makes pressure available.
+ * The optional "full" line has its own validity flag because a missing
+ * line and a measured zero have different meanings.
  */
 struct cgroup_pressure {
 	double some_avg10, some_avg60, some_avg300;
 	long long some_total;
 	double full_avg10, full_avg60, full_avg300;
 	long long full_total;
+	int known;
+	int full_known;
 };
 
 /*
- * Reads cgroup_fd's own filename (one of cpu.pressure/io.pressure/
- * memory.pressure). Best-effort like the three readers above: *out is
- * left fully zeroed (not an error) if the file doesn't exist at all --
- * a kernel built without CONFIG_PSI, or a cgroup v1 host, has no such
- * file, and that's a real, non-fatal case this platform must run on.
+ * Read cpu.pressure, io.pressure or memory.pressure. Returns 0 for a
+ * complete "some" reading, -1 with known clear otherwise. Only report
+ * "full" when both known and full_known are set.
  */
-void cgroup_read_pressure(int cgroup_fd, const char *filename, struct cgroup_pressure *out);
+int cgroup_read_pressure(int cgroup_fd, const char *filename, struct cgroup_pressure *out);
 
 /*
  * The child's final execve() reports its errno in the exit status, as

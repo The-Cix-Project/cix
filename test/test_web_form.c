@@ -309,6 +309,75 @@ static void expect(JSContext *ctx, const char *what, const char *expr, const cha
 	free(got);
 }
 
+/* Run the dashboard stats functions without starting the rest of the page.
+ * Count data segments separately from the canvas grid. */
+static void check_stats(JSContext *ctx)
+{
+	static const char before[] = "(() => {\n";
+	static const char after[] =
+	    "const elements = {};\n"
+	    "const document = { getElementById(id) {\n"
+	    "  if (!elements[id]) elements[id] = {replaceChildren() {}, width:300, height:150,\n"
+	    "    getContext() { return ctx; }};\n"
+	    "  return elements[id];\n"
+	    "}};\n"
+	    "let segments = 0;\n"
+	    "const ctx = { clearRect(){}, beginPath(){}, moveTo(){}, stroke(){}, fillText(){},\n"
+	    "  measureText(){return {width:10};}, lineTo(){if(this.lineWidth === 1.5) segments++;} };\n"
+	    "const getComputedStyle = () => ({getPropertyValue: () => ''});\n"
+	    "const formatRelativeTime = String, formatBytes = String, seriesKey = String, seriesColor = String;\n"
+	    "const statsContainerName = 'sample', statsHistory = [], STATS_HISTORY_MAX = 60;\n"
+	    "hostStatsLive = true;\n"
+	    "const sample = {cpu:{usage_usec:1}, memory:{current:7,total_bytes:10,available_bytes:3},\n"
+	    "  workload_memory:{usage_bytes:2,limit_bytes:5}, disk:{usage:{bytes:1},total_bytes:5,avail_bytes:4},\n"
+	    "  load:{load1:1,load5:2,load15:3}, headroom:{}};\n"
+	    "for (const value of [null, 0, 2]) {\n"
+	    "  if (value !== null) sample.cpu.pressure = {some:{avg10:value}};\n"
+	    "  ingestContainerStats('sample', sample);\n"
+	    "  if (value !== null) sample.workload_memory.pressure = sample.cpu.pressure;\n"
+	    "  ingestHostStats(sample);\n"
+	    "  const workload = elements['hs-stats-workload-label'].textContent;\n"
+	    "  if (!workload.endsWith(value === null ? 'not measured' : value.toFixed(1)+'%'))\n"
+	    "    throw Error('workload pressure label');\n"
+	    "  for (const prefix of ['hs','cd']) {\n"
+	    "    const label = key => elements[prefix+'-stats-'+key+'-label'].textContent;\n"
+	    "    const want = value === null ? 'not measured' : value.toFixed(1)+'% (some, avg10)';\n"
+	    "    if (label('cpu-pressure') !== want || label('mem-pressure') !== 'not measured')\n"
+	    "      throw Error(prefix+' pressure labels');\n"
+	    "    if (!label('mem').startsWith('7')) throw Error(prefix+' memory stopped');\n"
+	    "  }\n"
+	    "}\n"
+	    "if (statsHistory.length !== 3 || hostStatsHistory.length !== 3 ||\n"
+	    "    statsHistory[0].cpuPressure !== null || hostStatsHistory[0].cpuPressure !== null)\n"
+	    "  throw Error('missing sample');\n"
+	    "segments = 0;\n"
+	    "drawChart(document.getElementById('chart'), [{values:[1,null,0,2]}], {maxY:100,formatY:String});\n"
+	    "return segments;\n"
+	    "})();\n";
+	char *app = read_file("web/app.js", NULL);
+	char *start = app ? strstr(app, "function drawChart(") : NULL;
+	char *end = start ? strstr(start, "function startHostStatsPolling(") : NULL;
+	char *script;
+
+	if (!end) {
+		fail("cannot find dashboard stats functions");
+		free(app);
+		return;
+	}
+	*end = '\0';
+	script = malloc(sizeof(before) + strlen(start) + sizeof(after));
+	if (script) {
+		strcpy(script, before);
+		strcat(script, start);
+		strcat(script, after);
+		expect(ctx, "pressure gaps preserve stats and measured zeros", script, "1");
+		free(script);
+	} else {
+		fail("cannot allocate stats script");
+	}
+	free(app);
+}
+
 int main(void)
 {
 	JSRuntime *rt = JS_NewRuntime();
@@ -336,6 +405,7 @@ int main(void)
 	 * then refused to shut down, which reads as a test failure and is
 	 * a leak in the test.
 	 */
+	check_stats(ctx);
 	shim = JS_Eval(ctx, DOM_SHIM, strlen(DOM_SHIM), "<dom>", JS_EVAL_TYPE_GLOBAL);
 	shim_bad = JS_IsException(shim);
 	JS_FreeValue(ctx, shim);

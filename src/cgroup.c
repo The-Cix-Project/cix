@@ -810,18 +810,20 @@ int cgroup_read_io_totals(int cgroup_fd, long long *out_rbytes, long long *out_w
 	return 0;
 }
 
-void cgroup_read_pressure(int cgroup_fd, const char *filename, struct cgroup_pressure *out)
+int cgroup_read_pressure(int cgroup_fd, const char *filename, struct cgroup_pressure *out)
 {
 	char buf[512];
 	char *line, *saveptr;
 
 	memset(out, 0, sizeof(*out));
 	if (read_whole_file_at(cgroup_fd, filename, buf, sizeof(buf)) < 0)
-		return;
+		return -1;
 
 	for (line = strtok_r(buf, "\n", &saveptr); line != NULL; line = strtok_r(NULL, "\n", &saveptr)) {
 		char *tok, *tsave;
 		int is_full;
+		enum { AVG10 = 1, AVG60 = 2, AVG300 = 4, TOTAL = 8 };
+		int seen = 0;
 		double avg10 = 0, avg60 = 0, avg300 = 0;
 		long long total = 0;
 
@@ -834,30 +836,61 @@ void cgroup_read_pressure(int cgroup_fd, const char *filename, struct cgroup_pre
 
 		for (tok = strtok_r(NULL, " ", &tsave); tok != NULL; tok = strtok_r(NULL, " ", &tsave)) {
 			char *eq = strchr(tok, '=');
+			char *end, *value;
+			int field;
 
 			if (eq == NULL)
 				continue;
 			*eq = '\0';
 			if (strcmp(tok, "avg10") == 0)
-				avg10 = strtod(eq + 1, NULL);
+				field = AVG10;
 			else if (strcmp(tok, "avg60") == 0)
-				avg60 = strtod(eq + 1, NULL);
+				field = AVG60;
 			else if (strcmp(tok, "avg300") == 0)
-				avg300 = strtod(eq + 1, NULL);
+				field = AVG300;
 			else if (strcmp(tok, "total") == 0)
-				total = strtoll(eq + 1, NULL, 10);
+				field = TOTAL;
+			else
+				continue;
+
+			value = eq + 1;
+			if ((seen & field) || *value < '0' || *value > '9')
+				break;
+			errno = 0;
+			if (field == TOTAL) {
+				total = strtoll(value, &end, 10);
+			} else {
+				double avg = strtod(value, &end);
+
+				if (avg > 100)
+					break;
+				if (field == AVG10)
+					avg10 = avg;
+				else if (field == AVG60)
+					avg60 = avg;
+				else
+					avg300 = avg;
+			}
+			if (errno || *end != '\0')
+				break;
+			seen |= field;
 		}
+		if (tok != NULL || seen != (AVG10 | AVG60 | AVG300 | TOTAL))
+			continue;
 
 		if (is_full) {
 			out->full_avg10 = avg10;
 			out->full_avg60 = avg60;
 			out->full_avg300 = avg300;
 			out->full_total = total;
+			out->full_known = 1;
 		} else {
 			out->some_avg10 = avg10;
 			out->some_avg60 = avg60;
 			out->some_avg300 = avg300;
 			out->some_total = total;
+			out->known = 1;
 		}
 	}
+	return out->known ? 0 : -1;
 }

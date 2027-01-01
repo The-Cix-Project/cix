@@ -214,7 +214,7 @@ Runbooks: [`kernel-build-and-ab-updates.md`](kernel-build-and-ab-updates.md) and
 
 | Command | |
 |---|---|
-| `host-stats` | Host-wide uptime, load, CPU, memory, disk and network, including pressure-stall (PSI) figures (ADR-0073, ADR-0074). `uptime.host` is seconds since boot, `uptime.daemon` seconds since `cixd` started |
+| `host-stats` | Host-wide uptime, load, CPU, memory, disk and network, including pressure-stall (PSI) figures (ADR-0073, ADR-0074). Unavailable pressure reads `not measured`. The `full` averages appear only when measured. `uptime.host` is seconds since boot, `uptime.daemon` seconds since `cixd` started |
 | `stalls` | Times the control plane stopped going round its loop, with the kernel function it was sleeping in and the request it was serving (#100). Recorded by a separate watchdog process |
 | `events [status]` | The box's boot epoch and the generation of every read it announces when it changes ([ADR-0339](../adr/0339-the-dashboard-is-told-what-changed.md)) |
 | `events verify` | Check now whether anything changed that the box did not announce |
@@ -291,7 +291,7 @@ Every container operation is a subcommand of `container`. `console NAME` is also
 | `container pause NAME` / `container unpause NAME` | Freeze / thaw through the cgroup v2 freezer |
 | `container rm NAME` | Stop it if running, and delete it and its definition |
 | `container service start\|stop\|restart NAME SERVICE` | Act on one declared service. A stop holds until the next container start |
-| `container stats NAME` | Host-side CPU, memory, disk and network usage, including pressure-stall figures (ADR-0074) |
+| `container stats NAME` | Host-side CPU, memory, disk and network usage, including pressure-stall figures with the same availability rules as `host-stats` (ADR-0074) |
 | `container rootfs changes NAME` | What the container wrote outside its volumes since its image, each path marked staged or not (ADR-0421) |
 | `container console NAME [--console=NAME]` | Attach to a console the container **declares** (#248). `--console=` picks which; the default is the first declared. A container that declares none says so. There is no free-text command ([ADR-0261](../adr/0261-reaching-inside-a-container.md)) |
 | `container files show NAME --path=/some/path [--output=PATH]` | Read one file's bytes out of the container; stdout if `--output=` is omitted |
