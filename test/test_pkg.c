@@ -1239,9 +1239,9 @@ static int write_stalling_recipe(const struct cix_client *c, const char *name,
                                   const char *version, const char *tarball_path,
                                   const char *sha256)
 {
-	/* The build goes quiet on purpose and never finishes, so the
-	 * install phase is never reached -- it exists only because a
-	 * staged tree that is empty is refused. */
+	/* #832 cancels this build after checking image deletion. A timed
+	 * sleep can expire while the intervening tests run. The install
+	 * phase is unreachable but must declare a nonempty staged tree. */
 	return publish_cpdl_recipe(c, name, version, tarball_path, sha256, "",
 	                            "            tool \"bash\"\n"
 	                            "            tool \"coreutils\"\n",
@@ -1250,7 +1250,7 @@ static int write_stalling_recipe(const struct cix_client *c, const char *name,
 	                            "            \"starting\"\n"
 	                            "        }\n"
 	                            "        run \"sleep\" {\n"
-	                            "            \"90\"\n"
+	                            "            \"infinity\"\n"
 	                            "        }\n",
 	                            "        mkdir \"${dest}/usr/share/stalled\"\n");
 }
