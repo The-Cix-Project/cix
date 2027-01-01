@@ -105,7 +105,7 @@ static int build_esp_image(const char *esp_img, const char *workdir)
 	         "sort-key cix\n"
 	         "version 2\n"
 	         "linux /cix-bzImage-a\n"
-	         "options console=ttyS0 root=/dev/vda2 rw init=/bin/cixd -- "
+	         "options " QEMU_TEST_KERNEL_ARGS " root=/dev/vda2 rw init=/bin/cixd -- "
 	         "--init-mode --slot=a --simulate-unhealthy-boot\n");
 	if (write_text_file(loader_conf_path, entry) != 0)
 		return -1;
@@ -117,7 +117,7 @@ static int build_esp_image(const char *esp_img, const char *workdir)
 	         "sort-key cix\n"
 	         "version 1\n"
 	         "linux /cix-bzImage-b\n"
-	         "options console=ttyS0 root=/dev/vda3 rw init=/bin/cixd -- "
+	         "options " QEMU_TEST_KERNEL_ARGS " root=/dev/vda3 rw init=/bin/cixd -- "
 	         "--init-mode --slot=b\n");
 	if (write_text_file(loader_conf_path, entry) != 0)
 		return -1;
@@ -283,6 +283,14 @@ int main(void)
 		if (outcome != QEMU_BOOT_SUCCESS) {
 			fprintf(stderr, "attempt %d: did not reach a healthy boot (outcome=%d)\n",
 			        attempt, (int)outcome);
+			ok = 0;
+			break;
+		}
+
+		/* Check what reached the kernel on every boot, including fallback. */
+		if (strstr(captured, " no_timer_check ") == NULL) {
+			fprintf(stderr, "attempt %d: missing guest timer option on kernel command line\n",
+			        attempt);
 			ok = 0;
 			break;
 		}

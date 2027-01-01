@@ -83,7 +83,7 @@ static int build_esp_image(const char *esp_img, const char *workdir)
 	snprintf(loader_conf, sizeof(loader_conf),
 	         "title Cix\n"
 	         "linux /cix-bzImage-a\n"
-	         "options console=ttyS0 root=/dev/vda2 rw init=/bin/cixd -- --init-mode\n");
+	         "options " QEMU_TEST_KERNEL_ARGS " root=/dev/vda2 rw init=/bin/cixd -- --init-mode\n");
 	if (write_text_file(loader_conf_path, loader_conf) != 0)
 		return -1;
 	if (esp_mcopy_in(esp_img, loader_conf_path, "::/loader/entries/cix.conf") != 0)

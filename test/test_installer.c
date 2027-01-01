@@ -672,7 +672,7 @@ int main(void)
 		char direct_args[512];
 
 		snprintf(direct_args, sizeof(direct_args),
-		         "console=ttyS0 root=/dev/sr0 rootfstype=iso9660 ro init=/bin/cix-install "
+		         QEMU_TEST_KERNEL_ARGS " root=/dev/sr0 rootfstype=iso9660 ro init=/bin/cix-install "
 		         "-- %s",
 		         kernel_args);
 
@@ -882,9 +882,9 @@ int main(void)
 			return 1;
 		}
 
-		/* No "-- <args>" at all: exactly what a shipped ISO boots. */
+		/* As on the shipped ISO, pass no arguments to the installer. */
 		snprintf(interactive_args, sizeof(interactive_args),
-		         "console=ttyS0 root=/dev/sr0 rootfstype=iso9660 ro init=/bin/cix-install");
+		         QEMU_TEST_KERNEL_ARGS " root=/dev/sr0 rootfstype=iso9660 ro init=/bin/cix-install");
 
 		memset(&opts, 0, sizeof(opts));
 		opts.disk_img = installer_iso;

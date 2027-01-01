@@ -136,7 +136,7 @@ static int build_esp_image(const char *esp_img, const char *workdir)
 	         "sort-key cix\n"
 	         "version 1\n"
 	         "linux /cix-bzImage-a\n"
-	         "options console=ttyS0 root=/dev/vda2 rw init=/bin/cixd -- "
+	         "options " QEMU_TEST_KERNEL_ARGS " root=/dev/vda2 rw init=/bin/cixd -- "
 	         "--init-mode --slot=a --bind=127.0.0.1 --test-update-image=/dev/vda4 "
 	         "--test-update-kernel=/dev/vda5 --test-switch-after=5\n");
 	if (write_text_file(loader_conf_path, entry) != 0)

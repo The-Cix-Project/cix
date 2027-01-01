@@ -13,6 +13,20 @@
 #define BZIMAGE_PATH "build-inputs/bzImage"
 
 /*
+ * A descheduled vCPU can see too few ticks during the early IRQ0 routing
+ * probe even with a working timer. Linux sets no_timer_check itself in
+ * KVM guest setup, which our allnoconfig fragment does not enable.
+ * Limit this to command lines the tests supply to their own guests.
+ *
+ * In test_installer the ISO's GRUB boot and both boots of the installed
+ * disk use the product's own entries. All three still run the probe and
+ * can panic with "8254 timer not connected to IO-APIC". Leave those
+ * entries intact. Enabling CONFIG_KVM_GUEST in the next kernel will
+ * cover these boots when the guest detects KVM.
+ */
+#define QEMU_TEST_KERNEL_ARGS "console=ttyS0 no_timer_check"
+
+/*
  * 0 if the kernel is present, -1 with an actionable message if not.
  * Call it before doing anything expensive.
  */
