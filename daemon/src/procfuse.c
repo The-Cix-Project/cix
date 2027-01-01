@@ -770,8 +770,7 @@ static double container_cpu_allowance(const char *cg)
 	char path[PATH_MAX];
 	char buf[64];
 	FILE *f;
-	long long quota, period;
-	char *end;
+	double quota_cpus;
 
 	if (cg == NULL)
 		return cpus;
@@ -785,16 +784,35 @@ static double container_cpu_allowance(const char *cg)
 		return cpus;
 	}
 	fclose(f);
-	/* "max <period>" is the unlimited form: the cpuset alone decides. */
-	if (strncmp(buf, "max", 3) == 0)
+	/* Unlimited: the cpuset alone decides. */
+	if (procfuse_cpu_max_parse(buf, &quota_cpus) != 0)
 		return cpus;
-	quota = strtoll(buf, &end, 10);
+	if (quota_cpus < cpus)
+		cpus = quota_cpus;
+	return cpus;
+}
+
+/*
+ * cpu.max's text ("<quota> <period>" in microseconds, or "max <period>")
+ * as a number of CPUs. This is the one place that reads that format: the
+ * /proc renderers above and GET /containers/{name}/stats both use it.
+ * Returns 0 and sets *cpus when a limit is set; -1 when there is none
+ * ("max") or the text is not a positive quota and period, so a caller
+ * never gets a 0 that would pass for a limit.
+ */
+int procfuse_cpu_max_parse(const char *text, double *cpus)
+{
+	long long quota, period;
+	char *end;
+
+	if (text == NULL || strncmp(text, "max", 3) == 0)
+		return -1;
+	quota = strtoll(text, &end, 10);
 	period = strtoll(end, NULL, 10);
 	if (quota <= 0 || period <= 0)
-		return cpus;
-	if ((double)quota / (double)period < cpus)
-		cpus = (double)quota / (double)period;
-	return cpus;
+		return -1;
+	*cpus = (double)quota / (double)period;
+	return 0;
 }
 
 /*

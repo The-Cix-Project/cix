@@ -23917,6 +23917,10 @@ static void handle_container_stats(int fd, const char *name)
 	struct registry_entry *e = registry_find(name);
 	struct json_writer w;
 	long long cpu_usage, cpu_user, cpu_system;
+	long long cpu_nr_throttled, cpu_throttled_usec;
+	char cpu_max_text[64];
+	double cpu_limit = 0;
+	int cpu_limited = 0;
 	long long mem_current, mem_peak, mem_max;
 	/* Issue #52: a swap limit with no way to see swap use is half a
 	 * feature -- the number an operator acts on is how close the
@@ -23942,6 +23946,13 @@ static void handle_container_stats(int fd, const char *name)
 	cgroup_read_stat_key(e->handle.cgroup_fd, "cpu.stat", "usage_usec", &cpu_usage);
 	cgroup_read_stat_key(e->handle.cgroup_fd, "cpu.stat", "user_usec", &cpu_user);
 	cgroup_read_stat_key(e->handle.cgroup_fd, "cpu.stat", "system_usec", &cpu_system);
+	cgroup_read_stat_key(e->handle.cgroup_fd, "cpu.stat", "nr_throttled", &cpu_nr_throttled);
+	cgroup_read_stat_key(e->handle.cgroup_fd, "cpu.stat", "throttled_usec", &cpu_throttled_usec);
+	/* The limit in CPUs, read live like memory.max below; no limit (or no
+	 * readable cpu.max) stays unset and is written as null, never 0. */
+	if (cgroup_read_cpu_max(e->handle.cgroup_fd, cpu_max_text, sizeof(cpu_max_text)) == 0 &&
+	    procfuse_cpu_max_parse(cpu_max_text, &cpu_limit) == 0)
+		cpu_limited = 1;
 	cgroup_read_single_value(e->handle.cgroup_fd, "memory.current", &mem_current, &mem_max_unlimited);
 	cgroup_read_single_value(e->handle.cgroup_fd, "memory.peak", &mem_peak, &mem_max_unlimited);
 	cgroup_read_single_value(e->handle.cgroup_fd, "memory.max", &mem_max, &mem_max_unlimited);
@@ -24045,6 +24056,15 @@ static void handle_container_stats(int fd, const char *name)
 	jw_int(&w, cpu_user);
 	jw_key(&w, "system_usec");
 	jw_int(&w, cpu_system);
+	jw_key(&w, "limit");
+	if (cpu_limited)
+		jw_ratio(&w, cpu_limit);
+	else
+		jw_null(&w);
+	jw_key(&w, "nr_throttled");
+	jw_int(&w, cpu_nr_throttled);
+	jw_key(&w, "throttled_usec");
+	jw_int(&w, cpu_throttled_usec);
 	jw_key(&w, "pressure");
 	jw_obj_open(&w);
 	write_pressure_json(&w, &cpu_pressure);

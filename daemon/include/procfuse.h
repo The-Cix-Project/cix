@@ -265,6 +265,13 @@ void procfuse_load_pass(const char *top);
  */
 int procfuse_load_get(const char *cgroup_rel, struct procfuse_load *out);
 
+/*
+ * cpu.max's text ("<quota> <period>" or "max <period>") as a number of
+ * CPUs. Returns 0 and sets *cpus when a limit is set, -1 when there is
+ * none or the text is not a valid limit. The one reader of that format.
+ */
+int procfuse_cpu_max_parse(const char *text, double *cpus);
+
 /* How many cgroups the last pass could not record (ADR-0349 rule 7). */
 long long procfuse_load_unrecorded(void);
 

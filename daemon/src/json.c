@@ -739,13 +739,23 @@ void jw_int(struct json_writer *w, long long v)
  * precision (two decimal places) and every real value in that file is
  * always non-negative, so no sign/exponent handling is needed.
  */
-void jw_num(struct json_writer *w, double v)
+static void jw_decimal(struct json_writer *w, double v, int places)
 {
 	char buf[32];
 
 	jw_value_prefix(w);
-	snprintf(buf, sizeof(buf), "%.2f", v);
+	snprintf(buf, sizeof(buf), "%.*f", places, v);
 	jw_raw_str(w, buf);
+}
+
+void jw_num(struct json_writer *w, double v)
+{
+	jw_decimal(w, v, 2);
+}
+
+void jw_ratio(struct json_writer *w, double v)
+{
+	jw_decimal(w, v, 9);
 }
 
 void jw_bool(struct json_writer *w, int b)

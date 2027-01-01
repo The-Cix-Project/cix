@@ -6,6 +6,12 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A container's stats say its CPU limit and how much it was throttled (#862)
+
+- **`GET /containers/{name}/stats` had no CPU limit**, so nothing could say a container was at its limit; the limit had to be written into each alarm by hand. `cpu` now has `limit`, the limit in CPUs (`cpu.max`'s quota divided by its period, read live), and `null` when there is none, never 0, as `memory.max` is.
+- `cpu.nr_throttled` and `cpu.throttled_usec` are the kernel's `cpu.stat` counters, beside it.
+- The stats endpoint and the container's `/proc` share `procfuse_cpu_max_parse()`. `test_container_stats` checks that the limit follows live changes, including a 0.001 CPU quota that would round to zero at two decimal places, and returns to `null` when removed.
+
 ### A ready command that fails at once is run again only after a pause (#860)
 
 - **A `ready.command` that failed quickly was started again on the next supervision turn,** about ten times a second, for as long as the service was not ready; for a slow start that took most of a small container's CPU. cix-init now waits `ready.interval_seconds` (1-60, default 1) from the end of one try to the start of the next. The first try is still at once, and `ready.timeout_seconds` is checked on every turn, so it ends the wait on time while a pause runs. TCP and socket probes are not paused. `CIXINIT_VERSION` is 6; the field uses one of the reserved ints of `struct cixinit_service`, whose size does not change.

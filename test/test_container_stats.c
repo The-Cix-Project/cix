@@ -104,6 +104,45 @@ static int fetch_stats(const struct cix_client *c, const char *name, struct cix_
 	return cix_client_request(c, "GET", path, NULL, out);
 }
 
+/*
+ * cpu.limit, the container's CPU limit in CPUs: null with no limit (never
+ * 0), else quota / period. Returns 1 and sets *out for a number, 0 for
+ * null, -1 when the stats cannot be read or the field is missing.
+ */
+static int fetch_cpu_limit(const struct cix_client *c, const char *name, double *out)
+{
+	struct cix_response r;
+	const struct json_value *lim;
+	int res = -1;
+
+	if (fetch_stats(c, name, &r) == 0 && r.status == 200) {
+		lim = json_object_get(json_object_get(r.json, "cpu"), "limit");
+		if (lim != NULL && lim->type == JSON_NUMBER) {
+			*out = json_as_number(lim);
+			res = 1;
+		} else if (lim != NULL && lim->type == JSON_NULL) {
+			res = 0;
+		}
+	}
+	cix_response_free(&r);
+	return res;
+}
+
+/* Sets the container's real cpu.max, as an operator or another tool
+ * would; the stats must follow it. */
+static int write_cpu_max(const char *name, const char *value)
+{
+	char path[PATH_MAX];
+	FILE *f;
+
+	snprintf(path, sizeof(path), "/sys/fs/cgroup/cix-workload/%s/cpu.max", name);
+	f = fopen(path, "w");
+	if (f == NULL)
+		return -1;
+	fprintf(f, "%s\n", value);
+	return fclose(f) == 0 ? 0 : -1;
+}
+
 
 /*
  * disk.usage.bytes is measured in the BACKGROUND now (#474/ADR-0293),
@@ -316,6 +355,58 @@ int main(void)
 		}
 	}
 	cix_response_free(&r);
+
+	/*
+	 * 4b. the CPU limit in CPUs, and the throttling counters. statsctr was
+	 * created with no cpu_max: the limit is null, not 0. Then the limit is
+	 * set and changed in the real cgroup, and the stats follow each time;
+	 * and removed again, back to null.
+	 */
+	{
+		double lim = -1;
+		const struct json_value *cpu;
+
+		if (fetch_cpu_limit(&client, "statsctr", &lim) != 0) {
+			fprintf(stderr, "FAIL: cpu.limit should be null for a container with no limit\n");
+			ok = 0;
+		}
+		if (write_cpu_max("statsctr", "50000 100000") != 0 ||
+		    fetch_cpu_limit(&client, "statsctr", &lim) != 1 || lim < 0.499 || lim > 0.501) {
+			fprintf(stderr, "FAIL: cpu.limit should be 0.5 under cpu.max 50000 100000, got %f\n", lim);
+			ok = 0;
+		}
+		if (write_cpu_max("statsctr", "150000 100000") != 0 ||
+		    fetch_cpu_limit(&client, "statsctr", &lim) != 1 || lim < 1.499 || lim > 1.501) {
+			fprintf(stderr, "FAIL: cpu.limit should follow a change to 1.5, got %f\n", lim);
+			ok = 0;
+		}
+		if (write_cpu_max("statsctr", "1000 1000000") != 0 ||
+		    fetch_cpu_limit(&client, "statsctr", &lim) != 1 || lim < 0.000999 || lim > 0.001001) {
+			fprintf(stderr, "FAIL: cpu.limit should preserve 0.001 CPU, got %f\n", lim);
+			ok = 0;
+		}
+		if (write_cpu_max("statsctr", "max 100000") != 0 ||
+		    fetch_cpu_limit(&client, "statsctr", &lim) != 0) {
+			fprintf(stderr, "FAIL: cpu.limit should be null again once the limit is removed\n");
+			ok = 0;
+		}
+
+		memset(&r, 0, sizeof(r));
+		if (fetch_stats(&client, "statsctr", &r) != 0 || r.status != 200) {
+			fprintf(stderr, "FAIL: GET statsctr/stats for the throttling counters, status=%d\n", r.status);
+			ok = 0;
+		} else {
+			cpu = json_object_get(r.json, "cpu");
+			if (json_object_get(cpu, "nr_throttled") == NULL ||
+			    json_object_get(cpu, "nr_throttled")->type != JSON_NUMBER ||
+			    json_object_get(cpu, "throttled_usec") == NULL ||
+			    json_object_get(cpu, "throttled_usec")->type != JSON_NUMBER) {
+				fprintf(stderr, "FAIL: cpu.nr_throttled and cpu.throttled_usec should be numbers\n");
+				ok = 0;
+			}
+		}
+		cix_response_free(&r);
+	}
 
 	/* Real wall-clock time for another CPU-burn + disk-append cycle. */
 	usleep(400000);

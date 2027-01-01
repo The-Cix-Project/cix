@@ -104,6 +104,8 @@ void jw_int(struct json_writer *w, long long v);
  * value this project has ever needed to write with it is
  * non-negative). Not a general-purpose float writer. */
 void jw_num(struct json_writer *w, double v);
+/* Preserve fractional ratios such as a 0.001 CPU quota. */
+void jw_ratio(struct json_writer *w, double v);
 void jw_bool(struct json_writer *w, int b);
 void jw_null(struct json_writer *w);
 

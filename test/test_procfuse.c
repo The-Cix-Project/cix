@@ -405,6 +405,23 @@ int main(void)
 		put("cpu.max", "max 100000");
 	}
 
+	printf("1b2. cpu.max as a number of CPUs (the stats endpoint's limit)\n");
+	{
+		double cpus = -1;
+
+		CHECK(procfuse_cpu_max_parse("50000 100000\n", &cpus) == 0 && cpus > 0.499 && cpus < 0.501,
+		      "50000 of 100000 is half a CPU");
+		CHECK(procfuse_cpu_max_parse("250000 100000", &cpus) == 0 && cpus > 2.499 && cpus < 2.501,
+		      "a quota above one period is more than one CPU");
+		cpus = -1;
+		CHECK(procfuse_cpu_max_parse("max 100000", &cpus) != 0 && cpus == -1,
+		      "\"max\" is no limit, and sets nothing: never a 0");
+		CHECK(procfuse_cpu_max_parse("0 100000", &cpus) != 0, "a zero quota is no limit");
+		CHECK(procfuse_cpu_max_parse("50000 0", &cpus) != 0, "a zero period is no limit");
+		CHECK(procfuse_cpu_max_parse("", &cpus) != 0, "an empty file is no limit");
+		CHECK(procfuse_cpu_max_parse(NULL, &cpus) != 0, "no text is no limit");
+	}
+
 	printf("1c. the idle counter never goes backwards\n");
 	{
 		/*

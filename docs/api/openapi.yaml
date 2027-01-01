@@ -23313,8 +23313,8 @@ components:
       properties:
         cpu:
           type: object
-          required: [usage_usec, user_usec, system_usec, pressure]
-          description: Straight from this container's own cgroup v2 cpu.stat -- cumulative since it started.
+          required: [usage_usec, user_usec, system_usec, limit, nr_throttled, throttled_usec, pressure]
+          description: Live CPU limit, cumulative cpu.stat counters and pressure from the container's cgroup v2.
           properties:
             usage_usec:
               type: integer
@@ -23323,6 +23323,19 @@ components:
               type: integer
             system_usec:
               type: integer
+            limit:
+              type: number
+              nullable: true
+              description: >
+                The CPU limit in CPUs (quota divided by period of cpu.max,
+                for example 0.5), read live, or null if there is no limit.
+                Never 0.
+            nr_throttled:
+              type: integer
+              description: Periods in which the container was throttled (cpu.stat nr_throttled), cumulative.
+            throttled_usec:
+              type: integer
+              description: Time the container was throttled, microseconds (cpu.stat throttled_usec), cumulative.
             pressure:
               $ref: "#/components/schemas/Pressure"
               description: This container's own cpu.pressure (ADR-0074).
