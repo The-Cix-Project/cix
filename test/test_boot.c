@@ -3,8 +3,8 @@
  * kernel -> cix-boot -> cixd --init-mode -- not just that each piece
  * builds. Assembles a throwaway 3-partition disk (ESP, one squashfs root
  * slot and cix-config; the real 5-partition A/B layout is part 3's
- * installer output, not this test's job), boots it in QEMU (software-emulated -- no /dev/kvm in
- * this dev LXC), and scrapes the serial console for the exact same
+ * installer output, not this test's job), boots it in QEMU (emulated where there is no /dev/kvm, as in
+ * the dev LXC), and scrapes the serial console for the exact same
  * "cixd listening on ..." line every other test in this suite already
  * treats as daemon-ready (daemon/src/main.c) -- proof this is the real
  * startup sequence running for real, not a special-cased boot-mode stub.
@@ -214,8 +214,8 @@ int main(void)
 	if (config_partition_write(disk_img, config_img, config_start_sec, config_size_sec) != 0)
 		return 1;
 
-	/* 5. Boot it. Software-emulated (no /dev/kvm in this dev LXC) --
-	 * correct but slow, acceptable for a boot-correctness smoke test. */
+	/* 5. Boot it. With /dev/kvm the processor runs it; emulated, it is
+	 * correct but slow. */
 	if (test_image_fixture_copy_file(OVMF_VARS_TEMPLATE, ovmf_vars) != 0)
 		return 1;
 

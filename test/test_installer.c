@@ -137,8 +137,8 @@
 /*
  * That first boot now does real work before it is ready -- unpacking a
  * ~50 MB C library into the default image -- so it gets its own budget
- * rather than the ordinary boot timeout. This sandbox has no /dev/kvm
- * (documented), so QEMU is software-emulated and every second of real
+ * rather than the ordinary boot timeout. Without /dev/kvm
+ * QEMU emulates the processor and every second of real
  * work costs several here; on real hardware this is far quicker.
  *
  * A failed install does NOT consume this budget: the daemon prints

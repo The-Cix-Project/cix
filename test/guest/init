@@ -24,6 +24,11 @@ $M tmpfs $R/run tmpfs
 $M tmpfs $R/tmp tmpfs
 mkdir -p $R/build/cbsws/build/selftest-tmp
 $M /run/w/tmp $R/build/cbsws/build/selftest-tmp bind
+# The boot tests start a machine of their own in here. With these the
+# processor runs it; without them qemu emulates one, many times slower.
+case $(grep -m1 -oE ' (svm|vmx) ' /proc/cpuinfo) in *svm*) V=kvm-amd ;; *vmx*) V=kvm-intel ;; *) V= ;; esac
+[ -z "$V" ] || for m in irqbypass kvm $V; do $M /build/cbsws/build/guest/$m.ko module; done
+[ -c /dev/kvm ] && say "kvm: yes" || say "kvm: no, the boot tests are emulated"
 ip link set lo up
 $M $R pivot; cd /
 say "memory: $(grep MemTotal /proc/meminfo) processors: $(nproc)"

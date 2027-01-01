@@ -6,6 +6,12 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### A full test run takes a third less time: two tests at once, in one guest (#858)
+
+- **Much of a run was waiting:** tests sit through real pauses, one after another, and each of four guests built Cix again first. `cix-gate` now starts one guest and runs two tests at once in it; `cix-gate 8` runs eight. Give two per processor: a test that gets too little of one runs into its own time limits. Measured on one processor: 167 tests in 1753 s, where the two runs before it took 2784 s and 2650 s. With six at once on four processors: 842 s. No test was dropped and no limit was changed.
+- Each test has a network, a cgroup tree, a `/run` and a `/tmp` of its own (`test/guest/lane.c`). `test_headroom` and `test_events` run alone, after the others: one uses up the process table, the other needs a quiet log.
+- The boot tests start their machines on the processor (`-accel kvm`) where there is a `/dev/kvm`, and the guest now loads it; without one they are emulated, as before.
+
 ### A container's stats say its CPU limit and how much it was throttled (#862)
 
 - **`GET /containers/{name}/stats` had no CPU limit**, so nothing could say a container was at its limit; the limit had to be written into each alarm by hand. `cpu` now has `limit`, the limit in CPUs (`cpu.max`'s quota divided by its period, read live), and `null` when there is none, never 0, as `memory.max` is.

@@ -208,8 +208,8 @@ struct qemu_boot_opts {
 };
 
 /*
- * Runs one QEMU power-on attempt per opts (software-emulated -- no
- * /dev/kvm in this dev LXC), streaming captured serial output live to
+ * Runs one QEMU power-on attempt per opts (run by the processor with
+ * /dev/kvm, emulated without), streaming captured serial output live to
  * stdout while also copying it into out (truncated at out_size, always
  * NUL-terminated) so the caller can inspect the full text afterward --
  * not just the marker that stopped the wait. Stops as soon as
