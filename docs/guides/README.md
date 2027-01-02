@@ -9,6 +9,7 @@ Task-oriented "how do I do X" instructions for building, installing, operating, 
 | [`quickstart.md`](quickstart.md) | The fastest real path to a first running container |
 | [`installing.md`](installing.md) | Building and using the installer ISO: Secure Boot, partitioning, first boot |
 | [`building-cix.md`](building-cix.md) | What a Cix build needs, how a release is cut and reaches a host as a publish, and building an installer ISO on a running box |
+| [`maintaining-cix.md`](maintaining-cix.md) | What maintainers need to know about changing, testing and releasing Cix |
 
 **Operating** — running and administering an installed box day to day:
 
