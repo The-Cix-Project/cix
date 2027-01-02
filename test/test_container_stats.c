@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 extern char **environ;
@@ -210,6 +211,67 @@ static long long poll_usage_bytes(const struct cix_client *client, const char *n
 		usleep(200000);
 		waited += 200;
 	}
+}
+
+/* Step 4b already changed the quota. Require fresh stalls and throttling
+ * under this limit so an earlier nonzero sample cannot pass the test. */
+static int check_cpu_pressure(struct cix_client client)
+{
+	struct timespec now, deadline;
+	struct cix_response r;
+	long long first = -1, total = 0, initial_throttled = 0, throttled = 0;
+	double avg10 = 0;
+
+	clock_gettime(CLOCK_MONOTONIC, &deadline);
+	deadline.tv_sec += 30;
+	for (;;) {
+		const struct json_value *cpu, *some, *avg, *usec, *count;
+		long remaining;
+
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		remaining = (deadline.tv_sec - now.tv_sec) * 1000 +
+		            (deadline.tv_nsec - now.tv_nsec) / 1000000;
+		if (remaining <= 0)
+			break;
+		client.timeout_ms = remaining;
+		if (fetch_stats(&client, "statsctr", &r) != 0 || r.status != 200) {
+			fprintf(stderr, "FAIL: GET statsctr/stats for CPU pressure, status=%d\n", r.status);
+			cix_response_free(&r);
+			return -1;
+		}
+		cpu = json_object_get(r.json, "cpu");
+		some = json_object_get(json_object_get(cpu, "pressure"), "some");
+		avg = json_object_get(some, "avg10");
+		usec = json_object_get(some, "total_usec");
+		count = json_object_get(cpu, "nr_throttled");
+		if (!some || !avg || avg->type != JSON_NUMBER || !usec || usec->type != JSON_NUMBER ||
+		    !count || count->type != JSON_NUMBER) {
+			fprintf(stderr, "FAIL: statsctr under CPU limit: %s\n",
+			        !some ? "cpu.pressure.some is absent" :
+			        "expected numeric cpu.pressure.some.avg10, total_usec and cpu.nr_throttled");
+			cix_response_free(&r);
+			return -1;
+		}
+		avg10 = json_as_number(avg);
+		total = json_as_number(usec);
+		throttled = json_as_number(count);
+		cix_response_free(&r);
+		if (first < 0) {
+			first = total;
+			initial_throttled = throttled;
+		}
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		if (now.tv_sec > deadline.tv_sec ||
+		    (now.tv_sec == deadline.tv_sec && now.tv_nsec > deadline.tv_nsec))
+			break;
+		if (avg10 > 0 && total > first && throttled > initial_throttled)
+			return 0;
+		usleep(200000);
+	}
+	fprintf(stderr, "FAIL: expected fresh CPU pressure and throttling within 30 s, "
+	        "cpu.pressure.some present (avg10=%g total_usec=%lld -> %lld), nr_throttled=%lld -> %lld\n",
+	        avg10, first, total, initial_throttled, throttled);
+	return -1;
 }
 
 int main(void)
@@ -445,6 +507,19 @@ int main(void)
 		}
 	}
 	cix_response_free(&r);
+
+	/* 5b. Hold the running CPU burner at one tenth of a CPU. */
+	if (write_cpu_max("statsctr", "10000 100000") != 0) {
+		fprintf(stderr, "FAIL: could not set cpu.max for the pressure check\n");
+		ok = 0;
+	} else {
+		if (check_cpu_pressure(client) != 0)
+			ok = 0;
+		if (write_cpu_max("statsctr", "max 100000") != 0) {
+			fprintf(stderr, "FAIL: could not restore cpu.max after the pressure check\n");
+			ok = 0;
+		}
+	}
 
 	/*
 	 * 6. a container that exits ON ITS OWN (not via POST .../stop, which
