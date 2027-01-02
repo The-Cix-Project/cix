@@ -1721,32 +1721,55 @@ static int install_expect_queued(const struct cix_client *c, const char *body,
  * times across real builds for free, in both directions, which is
  * worth more than one dedicated test of a single package.
  *
- * NOTE: test_pkg is NOT in the Makefile's SELFTESTS list, so nothing
- * here runs in a release gate (#224 -- the suite's build container
- * cannot create containers). The live half of this field was verified
- * by reading GET /v1/pkg/{name} mid-build on 192.168.15.95; this
- * assertion is the regression net for anyone editing the serializer.
+ * The guest gate runs test_pkg through the Makefile's FLOOR_SELFTESTS.
  */
 static int g_build_container_gate_fails;
 
-static int poll_pkg_state(const struct cix_client *c, const char *name, char *out_state,
-                           size_t out_state_size, int max_attempts)
+struct poll_report {
+	char reason[192];
+	int exhausted;
+};
+
+struct poll_reply {
+	int status;
+	const char *body;
+};
+
+/* A script supplies one reply per attempt in the poller's own tests. */
+static int poll_pkg_state_detail(const struct cix_client *c, const char *name, char *out_state,
+                                 size_t out_state_size, int max_attempts, struct poll_report *report,
+                                 const struct poll_reply *script)
 {
 	int i;
 	char path[256];
 
+	report->exhausted = 0;
 	snprintf(path, sizeof(path), "/v1/pkg/%s", name);
 	for (i = 0; i < max_attempts; i++) {
 		struct cix_response r;
 		const char *state;
+		const char *last = i == 0 ? "never reported" : out_state;
+		int rc = 0;
 
 		memset(&r, 0, sizeof(r));
-		if (cix_client_request(c, "GET", path, NULL, &r) != 0 || r.status != 200) {
+		if (script == NULL) {
+			rc = cix_client_request(c, "GET", path, NULL, &r);
+		} else {
+			r.status = script[i].status;
+			r.json = json_parse(script[i].body, strlen(script[i].body));
+		}
+		if (rc != 0 || r.status != 200) {
+			snprintf(report->reason, sizeof(report->reason),
+			         "reply unreadable on attempt %d of %d (status %d), last state '%s'",
+			         i + 1, max_attempts, r.status, last);
 			cix_response_free(&r);
 			return -1;
 		}
 		state = json_str_field(r.json, "state");
 		if (state == NULL) {
+			snprintf(report->reason, sizeof(report->reason),
+			         "reply has no state on attempt %d of %d, last state '%s'",
+			         i + 1, max_attempts, last);
 			cix_response_free(&r);
 			return -1;
 		}
@@ -1808,11 +1831,74 @@ static int poll_pkg_state(const struct cix_client *c, const char *name, char *ou
 			test_print_daemon_log(c, name, 20);
 		}
 		cix_response_free(&r);
-		if (strcmp(out_state, "fetching") != 0 && strcmp(out_state, "building") != 0)
+		if (strcmp(out_state, "fetching") != 0 && strcmp(out_state, "building") != 0) {
+			snprintf(report->reason, sizeof(report->reason), "settled in '%s' on attempt %d of %d",
+			         out_state, i + 1, max_attempts);
 			return 0;
-		usleep(300000);
+		}
+		if (script == NULL)
+			usleep(300000);
 	}
+	report->exhausted = 1;
+	snprintf(report->reason, sizeof(report->reason),
+	         "wait exhausted after %d attempts, last state '%s'",
+	         max_attempts, i == 0 ? "never reported" : out_state);
 	return -1;
+}
+
+static int poll_pkg_state(const struct cix_client *c, const char *name, char *out_state,
+                          size_t out_state_size, int max_attempts)
+{
+	struct poll_report report;
+
+	return poll_pkg_state_detail(c, name, out_state, out_state_size, max_attempts, &report, NULL);
+}
+
+/* All three failures used to report the same last state. Feed the
+ * poller the same first reply, varying only what comes next. */
+static int test_pkg_poll_failures(void)
+{
+	static const char building[] =
+	        "{\"state\":\"building\",\"build_container\":\"__pkgbuild-0\"}";
+	static const struct {
+		int status;
+		const char *body;
+		const char *reason;
+		int exhausted;
+	} cases[] = {
+		{ 503, "{}", "reply unreadable on attempt 2 of 2 (status 503)", 0 },
+		{ 200, "{}", "reply has no state on attempt 2 of 2", 0 },
+		{ 200, building, "wait exhausted after 2 attempts", 1 }
+	};
+	size_t i;
+	int ok = 1;
+
+	for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		struct poll_reply replies[] = { { 200, building }, { cases[i].status, cases[i].body } };
+		struct poll_report report;
+		char state[32] = "installed";
+
+		if (poll_pkg_state_detail(NULL, "polltest", state, sizeof(state), 2, &report, replies) != -1 ||
+		    report.exhausted != cases[i].exhausted || strcmp(state, "building") != 0 ||
+		    strstr(report.reason, cases[i].reason) == NULL ||
+		    strstr(report.reason, "last state 'building'") == NULL) {
+			fprintf(stderr, "FAIL: expected %s after building, got '%s' (%s)\n",
+			        cases[i].reason, state, report.reason);
+			ok = 0;
+		}
+	}
+	{
+		struct poll_reply first = { 503, "{}" };
+		struct poll_report report;
+		char state[32] = "installed";
+
+		if (poll_pkg_state_detail(NULL, "polltest", state, sizeof(state), 1, &report, &first) != -1 ||
+		    strstr(report.reason, "last state 'never reported'") == NULL) {
+			fprintf(stderr, "FAIL: first read must not reuse an earlier state (%s)\n", report.reason);
+			ok = 0;
+		}
+	}
+	return ok;
 }
 
 /*
@@ -2762,6 +2848,8 @@ int main(void)
 	snprintf(g_images_base_dir, sizeof(g_images_base_dir), "%s/rebuildable/images/base", g_data_dir);
 	snprintf(g_images_router_dir, sizeof(g_images_router_dir), "%s/rebuildable/images/router", g_data_dir);
 
+	if (!test_pkg_poll_failures())
+		ok = 0;
 	if (!test_pkg_config_defaults())
 		ok = 0;
 	if (!test_schedule_defaults())
@@ -5932,6 +6020,7 @@ int main(void)
 	 * (adding the same name again) must actually replace the content;
 	 * DELETE must remove it and make a subsequent install fail again. */
 	{
+		struct poll_report report;
 		char api_tarball[512], api_sha[128];
 		char api_srcdir[160];
 		char api_build[512], api_install[768];
@@ -6031,10 +6120,21 @@ int main(void)
 		}
 		cix_response_free(&r);
 
-		if (poll_pkg_state(&client, "apirecipe", state, sizeof(state), 30) != 0 ||
+		if (poll_pkg_state_detail(&client, "apirecipe", state, sizeof(state), 30, &report, NULL) != 0 ||
 		    strcmp(state, "installed") != 0) {
-			fprintf(stderr, "FAIL: apirecipe ended in state '%s', expected installed\n", state);
 			ok = 0;
+			if (report.exhausted) {
+				/* Keep the failure. Observe the same install before the
+				 * next recipe edit so a late finish is visible in the log. */
+				struct poll_report later;
+				char next[32];
+
+				poll_pkg_state_detail(&client, "apirecipe", next, sizeof(next), 30, &later, NULL);
+				fprintf(stderr, "FAIL: apirecipe expected installed: %s, follow-up: %s\n",
+				        report.reason, later.reason);
+			} else {
+				fprintf(stderr, "FAIL: apirecipe expected installed: %s\n", report.reason);
+			}
 		} else {
 			struct stat st;
 
