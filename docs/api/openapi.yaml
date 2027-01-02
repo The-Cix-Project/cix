@@ -5471,6 +5471,8 @@ paths:
         before anything is changed: the ceiling may not be below
         memory_max (0 is unlimited for both), so raising memory_max above
         the current ceiling needs both in the same request (cix#558).
+        cpu_weight is written to the shared build cgroup at once, so it
+        reaches builds already running.
       operationId: putSystemPkgBuildConfig
       x-cix-invalidates: [getSystemPkgBuildConfig]
       x-cix-permission: packages:write
@@ -5503,6 +5505,11 @@ paths:
                   title: Build CPU (cpu.max)
                   type: string
                   nullable: true
+                cpu_weight:
+                  title: Build CPU weight (cpu.weight)
+                  type: integer
+                  minimum: 1
+                  maximum: 10000
       responses:
         "200":
           description: Updated pkg-build config (same shape as GET)
@@ -5511,7 +5518,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/PkgBuildConfig"
         "400":
-          description: no fields given, or a given field is invalid (max_concurrent_jobs out of 1-10, memory_max or memory_max_ceiling negative, a ceiling below memory_max, cpu_max too long)
+          description: no fields given, or a given field is invalid (max_concurrent_jobs out of 1-10, memory_max or memory_max_ceiling negative, a ceiling below memory_max, cpu_max too long, cpu_weight not an integer from 1 to 10000)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: The daemon could not apply the build CPU weight or save the configuration.
           content:
             application/json:
               schema:
@@ -27047,7 +27060,7 @@ components:
 
     PkgBuildConfig:
       type: object
-      required: [max_concurrent_jobs, memory_max, memory_max_ceiling, memory_max_effective, cpu_max]
+      required: [max_concurrent_jobs, memory_max, memory_max_ceiling, memory_max_effective, cpu_max, cpu_weight]
       properties:
         active_jobs:
           type: integer
@@ -27112,6 +27125,18 @@ components:
             cgroup v2 cpu.max syntax ("QUOTA PERIOD" in microseconds); null
             means unlimited. Same pass-through convention as a regular
             container's own POST /containers cpu_max.
+        cpu_weight:
+          type: integer
+          minimum: 1
+          maximum: 10000
+          description: >
+            Default 100, which is what a cgroup has without one, so nothing
+            changes until it is set. The cpu.weight of the same shared build
+            cgroup as cpu_max, and it takes effect on builds already
+            running. Unlike cpu_max it takes nothing from an idle host: it
+            decides only who yields while the processors are short. A
+            container with cpu_weight 5 beside builds at 100 gets a twentieth
+            of what they get; lower this to let builds give way to it.
 
     TlsThrottleConfig:
       type: object

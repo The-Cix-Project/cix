@@ -29,6 +29,7 @@
 #include <signal.h>
 #include <netinet/in.h>
 #include <poll.h>
+#include <sys/mount.h>
 #include <sys/socket.h>
 
 #define DISCOVERY_TEST_SECONDS 60
@@ -1932,6 +1933,86 @@ static int check_pkg_config(const struct cix_client *c, const char *want_repo_ur
 	return ok;
 }
 
+/* The integer a cgroup file holds, or -1 when it cannot be read. */
+static int read_cgroup_int(const char *path)
+{
+	FILE *f = fopen(path, "r");
+	int value = -1;
+
+	if (f == NULL)
+		return -1;
+	if (fscanf(f, "%d", &value) != 1)
+		value = -1;
+	fclose(f);
+	return value;
+}
+
+static const char build_weight_file[] = "/sys/fs/cgroup/cix-workload/cix-pkgbuild/cpu.weight";
+
+/* The cpu_weight GET pkg-build-config reports, or -1 when it cannot be read. */
+static int build_cpu_weight(struct cix_client *c)
+{
+	struct cix_response r;
+	int weight = -1;
+
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(c, "GET", "/v1/system/pkg-build-config", NULL, &r) == 0 &&
+	    r.status == 200 && r.json != NULL && json_object_get(r.json, "cpu_weight") != NULL)
+		weight = (int)json_as_number(json_object_get(r.json, "cpu_weight"));
+	cix_response_free(&r);
+	return weight;
+}
+
+/* PUT body to pkg-build-config; the status, or -1 when no answer came. */
+static int put_build_config(struct cix_client *c, const char *body)
+{
+	struct cix_response r;
+	int status = -1;
+
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(c, "PUT", "/v1/system/pkg-build-config", body, &r) == 0)
+		status = r.status;
+	cix_response_free(&r);
+	return status;
+}
+
+/* A read-only bind of cpu.weight fails the live update. A bind of the
+ * config file prevents atomic replacement after a successful live update.
+ * In either case the old value must survive in GET and in the kernel. */
+static int check_weight_failure(struct cix_client *c, const char *target, int read_only)
+{
+	int ok = 1;
+
+	if (mount(target, target, NULL, MS_BIND, NULL) != 0) {
+		perror("FAIL: bind build config test target");
+		return 0;
+	}
+	if (read_only && mount(NULL, target, NULL,
+	                       MS_BIND | MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC,
+	                       NULL) != 0) {
+		perror("FAIL: make cpu.weight read-only");
+		ok = 0;
+	} else {
+		int status = put_build_config(c, "{\"cpu_weight\":41}");
+		int weight = build_cpu_weight(c);
+
+		if (status != 500 || weight != 37) {
+			fprintf(stderr, "FAIL: blocked %s returned %d, GET weight %d, expected 500 and 37\n",
+			        read_only ? "cpu.weight" : "config save", status, weight);
+			ok = 0;
+		}
+	}
+	if (umount(target) != 0) {
+		perror("FAIL: unmount build config test target");
+		return 0;
+	}
+	if (read_cgroup_int(build_weight_file) != 37) {
+		fprintf(stderr, "FAIL: live cpu.weight changed on failed PUT\n");
+		ok = 0;
+	}
+	return ok;
+}
+
 static int test_pkg_config_defaults(void)
 {
 	char saved_data_dir[PATH_MAX];
@@ -1962,6 +2043,53 @@ static int test_pkg_config_defaults(void)
 	}
 	ok &= check_pkg_config(&c, "https://github.com/The-Cix-Project/cix-recipes", "github", "main",
 	                       "https://cache.cix.world", "with no saved config");
+
+	/* Reject bad weights before even the first field in a mixed PUT changes. */
+	if (build_cpu_weight(&c) != 100) {
+		fprintf(stderr, "FAIL: cpu_weight is %d with no saved config, expected 100\n",
+		        build_cpu_weight(&c));
+		ok = 0;
+	}
+	{
+		static const char *const invalid[] = {
+		    "{\"cpu_weight\":0}", "{\"cpu_weight\":10001}", "{\"cpu_weight\":\"50\"}",
+		    "{\"cpu_weight\":1.5}", "{\"cpu_weight\":10000.5}",
+		    "{\"max_concurrent_jobs\":2,\"cpu_weight\":0}"
+		};
+		size_t i;
+
+		for (i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
+			int status = put_build_config(&c, invalid[i]);
+
+			if (status != 400) {
+				fprintf(stderr, "FAIL: PUT %s returned %d, expected 400\n", invalid[i], status);
+				ok = 0;
+			}
+		}
+	}
+	memset(&r, 0, sizeof(r));
+	if (cix_client_request(&c, "GET", "/v1/system/pkg-build-config", NULL, &r) != 0 ||
+	    r.status != 200 || r.json == NULL ||
+	    json_as_number(json_object_get(r.json, "max_concurrent_jobs")) != 10) {
+		fprintf(stderr, "FAIL: expected 10 jobs after rejected mixed PUT\n");
+		ok = 0;
+	}
+	cix_response_free(&r);
+	if (build_cpu_weight(&c) != 100) {
+		fprintf(stderr, "FAIL: a refused cpu_weight changed the setting to %d\n",
+		        build_cpu_weight(&c));
+		ok = 0;
+	}
+	if (put_build_config(&c, "{\"cpu_weight\":37}") != 200 || build_cpu_weight(&c) != 37 ||
+	    read_cgroup_int(build_weight_file) != 37) {
+		fprintf(stderr, "FAIL: PUT cpu_weight 37 did not read back 37\n");
+		ok = 0;
+		goto out;
+	}
+	/* Retry only after restart so it cannot hide a premature save. */
+	snprintf(path, sizeof(path), "%s/rebuildable/pkg/build_config.json", dir);
+	ok &= check_weight_failure(&c, build_weight_file, 1);
+	ok &= check_weight_failure(&c, path, 0);
 
 	/* Clear both, as an operator would. */
 	memset(&r, 0, sizeof(r));
@@ -2005,6 +2133,21 @@ static int test_pkg_config_defaults(void)
 		goto out;
 	}
 	ok &= check_pkg_config(&c, "", "github", "main", "", "after clearing and restarting");
+	if (build_cpu_weight(&c) != 37) {
+		fprintf(stderr, "FAIL: cpu_weight is %d after a restart, expected the 37 that was set\n",
+		        build_cpu_weight(&c));
+		ok = 0;
+	}
+	if (read_cgroup_int(build_weight_file) != 37) {
+		fprintf(stderr, "FAIL: live cpu.weight=%d after restart, expected 37\n",
+		        read_cgroup_int(build_weight_file));
+		ok = 0;
+	}
+	if (put_build_config(&c, "{\"cpu_weight\":41}") != 200 || build_cpu_weight(&c) != 41 ||
+	    read_cgroup_int(build_weight_file) != 41) {
+		fprintf(stderr, "FAIL: retry did not set cpu_weight to 41 in GET and cgroup\n");
+		ok = 0;
+	}
 
 out:
 	if (pid > 0 && stop_daemon(pid) != 0) {
@@ -3824,7 +3967,8 @@ int main(void)
 
 		memset(&r, 0, sizeof(r));
 		if (cix_client_request(&client, "PUT", "/v1/system/pkg-build-config",
-		                       "{\"cpu_max\":\"70000 100000\",\"memory_max\":1610612736}", &r) != 0 ||
+		                       "{\"cpu_max\":\"70000 100000\",\"memory_max\":1610612736,"
+			                       "\"cpu_weight\":250}", &r) != 0 ||
 		    r.status != 200) {
 			fprintf(stderr, "FAIL: #85 could not set a distinctive build budget, status=%d\n",
 			        r.status);
@@ -3891,7 +4035,16 @@ int main(void)
 			}
 		}
 
-		/* A cgroup v2 parent has to delegate controllers to its subtree
+		/* The weight the build cgroup carries against every other
+			 * container: read back from the kernel, not from the API. */
+			snprintf(path, sizeof(path), "%s/cpu.weight", parent);
+			if (read_cgroup_int(path) != 250) {
+				fprintf(stderr, "FAIL: build cgroup cpu.weight=%d, configured 250\n",
+				        read_cgroup_int(path));
+				ok = 0;
+			}
+
+			/* A cgroup v2 parent has to delegate controllers to its subtree
 		 * or its children get no accounting under it at all. */
 		snprintf(path, sizeof(path), "%s/cgroup.subtree_control", parent);
 		{
@@ -3918,6 +4071,15 @@ int main(void)
 			ok = 0;
 		}
 		cix_response_free(&r);
+	}
+
+	/* A change reaches the build cgroup at once, with no build starting to
+	 * carry it there: that is how it reaches builds already running. */
+	if (put_build_config(&client, "{\"cpu_weight\":100}") != 200 ||
+	    read_cgroup_int(build_weight_file) != 100) {
+		fprintf(stderr, "FAIL: after PUT cpu_weight 100 the build cgroup has cpu.weight=%d\n",
+		        read_cgroup_int(build_weight_file));
+		ok = 0;
 	}
 
 	if (poll_pkg_state(&client, "concurrent", state, sizeof(state), 200) != 0) {

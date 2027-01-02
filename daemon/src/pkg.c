@@ -892,6 +892,7 @@ static void pkg_build_ensure_parent_cgroup(void)
 	lim.memory_swap_max = -1;
 	lim.memory_max = pkg_build_effective_memory_max(); /* cix#558: memory_max, or a raise */
 	lim.cpu_max = pkg_build_get_cpu_max();
+	lim.cpu_weight = pkg_build_get_cpu_weight();
 	/* Re-applied on every build so a runtime change to the configured
 	 * budget takes effect rather than leaving a stale ceiling behind. */
 	cgroup_create_parent(&lim);
@@ -24402,6 +24403,23 @@ static int g_build_max_jobs = PKG_BUILD_MAX_JOBS_DEFAULT;
 static long long g_build_memory_max = PKG_BUILD_MEMORY_MAX_DEFAULT;
 static char g_build_cpu_max[64] = PKG_BUILD_CPU_MAX_DEFAULT;
 /*
+ * The cgroup v2 cpu.weight of the shared build cgroup, 1 to 10000. 100 is
+ * the kernel's own default, so a box that never sets it behaves as before.
+ * Unlike cpu_max it costs nothing on an idle host: it only decides who
+ * yields when the processors are short.
+ */
+#define PKG_BUILD_CPU_WEIGHT_DEFAULT 100
+#define PKG_BUILD_CPU_WEIGHT_MIN 1
+#define PKG_BUILD_CPU_WEIGHT_MAX 10000
+static int g_build_cpu_weight = PKG_BUILD_CPU_WEIGHT_DEFAULT;
+
+int pkg_build_cpu_weight_valid(double weight)
+{
+	return weight >= PKG_BUILD_CPU_WEIGHT_MIN && weight <= PKG_BUILD_CPU_WEIGHT_MAX &&
+	       weight == (int)weight;
+}
+
+/*
  * cix#558: the most a recipe's declared resources { memory } may raise the
  * shared build budget to. Never below memory_max; equal to it -- no
  * raise at all -- until an operator sets it higher; 0 means no ceiling.
@@ -24426,6 +24444,8 @@ static int save_build_config(void)
 		jw_str(&w, g_build_cpu_max);
 	else
 		jw_null(&w);
+	jw_key(&w, "cpu_weight");
+	jw_int(&w, g_build_cpu_weight);
 	jw_obj_close(&w);
 	w.buf[w.len] = '\0';
 
@@ -24445,7 +24465,7 @@ int pkg_build_config_init(const char *config_path)
 	char *buf;
 	size_t len;
 	struct json_value *root;
-	const struct json_value *mj, *jmem, *jcpu, *jceil;
+	const struct json_value *mj, *jmem, *jcpu, *jceil, *jw;
 
 	if (snprintf(g_build_config_path, sizeof(g_build_config_path), "%s", config_path) >=
 	    (int)sizeof(g_build_config_path))
@@ -24454,6 +24474,7 @@ int pkg_build_config_init(const char *config_path)
 	g_build_memory_max = PKG_BUILD_MEMORY_MAX_DEFAULT;
 	g_build_memory_max_ceiling = PKG_BUILD_MEMORY_MAX_DEFAULT;
 	snprintf(g_build_cpu_max, sizeof(g_build_cpu_max), "%s", PKG_BUILD_CPU_MAX_DEFAULT);
+	g_build_cpu_weight = PKG_BUILD_CPU_WEIGHT_DEFAULT;
 
 	if (persist_read_file(config_path, &buf, &len) != 0 || buf == NULL)
 		return 0; /* no persisted config yet -- the defaults stand */
@@ -24518,6 +24539,10 @@ int pkg_build_config_init(const char *config_path)
 				snprintf(g_build_cpu_max, sizeof(g_build_cpu_max), "%s", s);
 		}
 	}
+	/* Absent from every config saved before the weight existed: the default stands. */
+	jw = json_object_get(root, "cpu_weight");
+	if (jw != NULL && jw->type == JSON_NUMBER && pkg_build_cpu_weight_valid(json_as_number(jw)))
+		g_build_cpu_weight = (int)json_as_number(jw);
 	json_free(root);
 	return 0;
 }
@@ -24698,6 +24723,43 @@ enum pkg_error pkg_build_set_cpu_max(const char *cpu_max)
 	}
 	if (save_build_config() != 0)
 		return PKG_ERR_PERSIST_FAILED;
+	return PKG_OK;
+}
+
+int pkg_build_get_cpu_weight(void)
+{
+	return g_build_cpu_weight;
+}
+
+/*
+ * PKG_ERR_INVALID_NAME outside 1 to 10000, the range cgroup v2 allows.
+ * Written to the shared build cgroup at once, so it reaches builds that
+ * are already running. Only the weight is written: re-applying the whole
+ * budget here would lower memory.max under running builds, which
+ * pkg_build_memory_note_end() explains is never done while one runs.
+ */
+enum pkg_error pkg_build_set_cpu_weight(int weight)
+{
+	struct cgroup_limits lim;
+	int previous = g_build_cpu_weight;
+
+	if (!pkg_build_cpu_weight_valid(weight))
+		return PKG_ERR_INVALID_NAME;
+	memset(&lim, 0, sizeof(lim));
+	lim.name = PKG_BUILD_CGROUP_PARENT;
+	lim.memory_swap_max = -1;
+	lim.cpu_weight = weight;
+	if (cgroup_create_parent(&lim) != 0)
+		return PKG_ERR_PERSIST_FAILED;
+
+	g_build_cpu_weight = weight;
+	if (save_build_config() != 0) {
+		g_build_cpu_weight = previous;
+		lim.cpu_weight = previous;
+		if (cgroup_create_parent(&lim) != 0)
+			fprintf(stderr, "could not restore build cpu.weight to %d\n", previous);
+		return PKG_ERR_PERSIST_FAILED;
+	}
 	return PKG_OK;
 }
 

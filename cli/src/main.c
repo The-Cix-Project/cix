@@ -7840,6 +7840,7 @@ static void fmt_pkg_build_config(const struct json_value *v)
 	printf("memory_max_effective=%.0f\n",
 	       json_as_number(json_object_get(v, "memory_max_effective")));
 	printf("cpu_max=%s\n", cpu_max != NULL ? cpu_max : "(none)");
+	printf("cpu_weight=%ld\n", (long)json_as_number(json_object_get(v, "cpu_weight")));
 }
 
 

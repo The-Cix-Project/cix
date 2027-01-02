@@ -446,6 +446,15 @@ int cgroup_create_parent(const struct cgroup_limits *lim)
 	 * the whole build subsystem.
 	 */
 	delegate_controllers(dir);
+	/* The weight against sibling cgroups while the processors are short:
+	 * what lets the builds below yield to containers of low weight. */
+	if (lim->cpu_weight > 0) {
+		snprintf(value, sizeof(value), "%lld", lim->cpu_weight);
+		if (write_cgroup_file(dir, "cpu.weight", value) != 0) {
+			perror("cgroup_create_parent: write cpu.weight");
+			return -1;
+		}
+	}
 	return 0;
 }
 

@@ -6,6 +6,20 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### Package builds have a `cpu_weight` (#864)
+
+`pkg-build-config` has a `cpu_weight`, 1 to 10000, default 100. It is the
+`cpu.weight` of the shared build cgroup (`cix-workload/cix-pkgbuild`), beside
+`cpu.max`. A build used to run at weight 100 with nothing to change it, so on
+a full server it went ahead of every container of lower weight. Lower it and
+the builds give way to them while the processors are short; on an idle host
+it takes nothing. It is written at once, so running builds take it, and again
+at every build start. A box that never sets it behaves as before. It is in
+the contract, `cixctl pkg-build-config` and the dashboard. Invalid weights
+return 400 before any setting changes. If the kernel refuses the weight,
+the request returns 500 and the previous weight stays configured.
+`test_pkg` checks the live and saved values across failure, restart and retry.
+
 ### A withdrawn recipe version is discovered again (#863)
 
 Discovery authenticates a release again if its recipe was withdrawn or its

@@ -1882,6 +1882,14 @@ long long pkg_build_effective_memory_max(void);
 const char *pkg_build_get_cpu_max(void);
 enum pkg_error pkg_build_set_cpu_max(const char *cpu_max);
 
+/* The cgroup v2 cpu.weight of the shared build cgroup, 1 to 10000, default
+ * 100 (what a cgroup has without one). Set: PKG_ERR_INVALID_NAME outside the
+ * range. It is written to the cgroup at once, so running builds take it, and
+ * again at every build start. */
+int pkg_build_get_cpu_weight(void);
+int pkg_build_cpu_weight_valid(double weight);
+enum pkg_error pkg_build_set_cpu_weight(int weight);
+
 /* ---- package repositories (ADR-0122, ADR-0324 step B) ----
  * The artifact servers a host pulls from and pushes to are a list:
  * pkgrepo.h. Nothing here holds a server of its own. */

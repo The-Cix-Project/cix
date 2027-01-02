@@ -15578,6 +15578,8 @@ async function refreshBuildOverview() {
 	    config.cpu_max
 	        ? "shared by every build at once -- cgroup v2 quota period: " + config.cpu_max
 	        : "no cgroup cpu.max is set"));
+	cap.appendChild(boCard("CPU weight", String(Number(config.cpu_weight) || 100),
+	    "builds against other containers while the processors are short -- 100 is the default"));
 
 	/* Fan out over the running jobs. Failures are per-card rather than
 	 * fatal: one job disappearing between the two reads -- which is

@@ -27002,6 +27002,8 @@ static void handle_pkg_build_config_get(int fd)
 		jw_str(&w, cpu_max);
 	else
 		jw_null(&w);
+	jw_key(&w, "cpu_weight");
+	jw_int(&w, pkg_build_get_cpu_weight());
 	jw_obj_close(&w);
 	respond_json(fd, 200, "OK", &w);
 	jw_free(&w);
@@ -27015,9 +27017,10 @@ static void handle_pkg_build_config_get(int fd)
 static void handle_pkg_build_config_put(int fd, const char *body, size_t body_len)
 {
 	static const char required[] =
-	    "at least one of max_concurrent_jobs/memory_max/memory_max_ceiling/cpu_max is required";
+	    "at least one of max_concurrent_jobs/memory_max/memory_max_ceiling/cpu_max/cpu_weight "
+	    "is required";
 	struct json_value *root;
-	const struct json_value *mj, *jmem, *jceil, *jcpu;
+	const struct json_value *mj, *jmem, *jceil, *jcpu, *jweight;
 	enum pkg_error perr;
 
 	if (body_len == 0) {
@@ -27033,9 +27036,16 @@ static void handle_pkg_build_config_put(int fd, const char *body, size_t body_le
 	jmem = json_object_get(root, "memory_max");
 	jceil = json_object_get(root, "memory_max_ceiling");
 	jcpu = json_object_get(root, "cpu_max");
-	if (mj == NULL && jmem == NULL && jceil == NULL && jcpu == NULL) {
+	jweight = json_object_get(root, "cpu_weight");
+	if (mj == NULL && jmem == NULL && jceil == NULL && jcpu == NULL && jweight == NULL) {
 		json_free(root);
 		respond_error(fd, 400, "Bad Request", required);
+		return;
+	}
+	if (jweight != NULL && (jweight->type != JSON_NUMBER ||
+	                        !pkg_build_cpu_weight_valid(json_as_number(jweight)))) {
+		json_free(root);
+		respond_error(fd, 400, "Bad Request", "cpu_weight must be an integer from 1 to 10000");
 		return;
 	}
 	/*
@@ -27093,6 +27103,14 @@ static void handle_pkg_build_config_put(int fd, const char *body, size_t body_le
 		if (perr != PKG_OK) {
 			json_free(root);
 			respond_pkg_error(fd, perr);
+			return;
+		}
+	}
+	if (jweight != NULL) {
+		perr = pkg_build_set_cpu_weight((int)json_as_number(jweight));
+		if (perr != PKG_OK) {
+			json_free(root);
+			respond_error(fd, 500, "Internal Server Error", "could not apply or save cpu_weight");
 			return;
 		}
 	}
