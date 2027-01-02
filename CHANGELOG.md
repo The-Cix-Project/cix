@@ -6,6 +6,18 @@ All notable changes to this project are recorded here, **newest first**. Format 
 
 **Finding things.** Entries are titled by what changed and cite their issue number, so searching for `#347` or for a symbol name is the fastest route in. This file is long by design — it is a history, not a summary.
 
+### The dashboard commits a deployment that lives in a repository (#742)
+
+On Add or Edit, Save opens the commit form with the draft intact when the
+daemon reports that a source owns the name (409, ADR-0396). Enter a version
+if none is held. Otherwise the default is the next patch above the held
+version or, when there is no patch to raise, a prompt to increase it. After
+the commit the dashboard reads `GET /pkg/recipes/commit` and says where it went
+(source, path, commit) or gives the failure in the daemon's own words. A refusal
+shows its HTTP status and message. A deployment no source owns is added and
+edited as before. `commitDeployment` and `getPkgRecipeCommit` are exposed to
+the web; their permissions are unchanged ([API](docs/api/README.md)).
+
 ### Package builds have a `cpu_weight` (#864)
 
 `pkg-build-config` has a `cpu_weight`, 1 to 10000, default 100. It is the

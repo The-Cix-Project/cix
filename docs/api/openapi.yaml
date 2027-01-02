@@ -10108,7 +10108,7 @@ paths:
       x-cix-invalidates: [getPkgRecipeCommit, listDeployments, getDeployment]
       x-cix-permission: containers:write
       x-cix-mcp: tool
-      x-cix-expose: [cli]
+      x-cix-expose: [cli, web]
       parameters:
         - $ref: "#/components/parameters/ContainerName"
       requestBody:
@@ -10125,6 +10125,7 @@ paths:
                   description: The version it is committed at, above the one this host holds.
                 content:
                   type: string
+                  x-cix-ui: textarea
                   description: A complete POST /containers body, as raw JSON text, whose "name" is name; may embed {{SECRET:KEY}} tokens.
                 source:
                   type: string
@@ -12976,7 +12977,7 @@ paths:
       x-cix-read: state
       x-cix-permission: packages:read
       x-cix-mcp: tool
-      x-cix-expose: [cli]
+      x-cix-expose: [cli, web]
       responses:
         "200":
           description: The last recipe commit

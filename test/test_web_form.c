@@ -378,8 +378,131 @@ static void check_stats(JSContext *ctx)
 	free(app);
 }
 
-/* Exercise the real tree click and generated paths. Load only the named
- * top-level functions (closing brace in column one), as for stats above. */
+/* Load named top-level dashboard functions (closing brace in column one). */
+static void load_actions(JSContext *ctx, const char *const functions[])
+{
+	char *app = read_file("web/app.js", NULL);
+	int i;
+
+	for (i = 0; functions[i]; i++) {
+		char *start = app ? strstr(app, functions[i]) : NULL;
+		char *end = start ? strstr(start, "\n}\n") : NULL;
+
+		if (!end) {
+			fail("cannot find %s", functions[i]);
+			continue;
+		}
+		end[2] = '\0';
+		free(eval_str(ctx, start, functions[i]));
+		end[2] = '\n';
+	}
+	free(app);
+}
+
+/* Exercise the actual generated submit and deployment handlers (#742). */
+static void deployment_forms(JSContext *ctx)
+{
+	static const char *functions[] = {
+		"async function submitForm(", "function loadDeploymentDetail(",
+		"async function editDeployment(", "function openDeploymentForm(",
+		"async function reportDeploymentCommit(", NULL
+	};
+	JSContext *pending;
+	int rc;
+	static const char exercise[] =
+	    "globalThis.deploymentResult = 'unfinished';\n"
+	    "(async () => {\n"
+	    "  const f = document.getElementById('generated-form');\n"
+	    "  const name = 'demo-app', content = '{\\n  \"name\": \"demo-app\"\\n}';\n"
+	    "  const field = key => f.querySelectorAll('[data-field]').find(el => el.dataset.field === key);\n"
+	    "  const refused = (status, message) => Object.assign(new Error(message), {status});\n"
+	    "  const job = {state:'running', kind:'deployment', name, version:'1.2.4', source:'demo-src', started_at:12};\n"
+	    "  let busy = true, owned = false, version = '1.2.3', saved = false, polls = 0;\n"
+	    "  let latest = {...job, state:'done', path:'recipes/deployment/demo-app@1.2.4.json'};\n"
+	    "  globalThis.clearStatus = () => {};\n"
+	    "  globalThis.closeModal = () => {};\n"
+	    "  globalThis.refreshDeploymentsList = async () => {};\n"
+	    "  globalThis.setTimeout = fn => fn();\n"
+	    "  globalThis.apiRequest = async (method, url, body) => {\n"
+	    "    if (method === 'POST' && url === CIX_API.addDeployment() && body.name === name) {\n"
+	    "      if (owned) throw refused(409, 'source owns it');\n"
+	    "      saved = body.content === content;\n"
+	    "      return;\n"
+	    "    }\n"
+	    "    if (method === 'GET' && url === CIX_API.getDeployment(name)) {\n"
+	    "      if (version === undefined) throw refused(404, 'missing');\n"
+	    "      return {version, content:stored};\n"
+	    "    }\n"
+	    "    if (method === 'POST' && url === CIX_API.commitDeployment(name)) {\n"
+	    "      if (body.content !== content || body.version !== job.version) throw Error('wrong commit body');\n"
+	    "      if (busy) throw refused(409, 'busy');\n"
+	    "      return job;\n"
+	    "    }\n"
+	    "    if (method === 'GET' && url === CIX_API.getPkgRecipeCommit()) { polls++; return latest; }\n"
+	    "    throw Error(method + ' ' + url);\n"
+	    "  };\n"
+	    "  let stored = 'old';\n"
+	    "  await editDeployment(name);\n"
+	    "  if (generatedFormBody(f).content !== stored) throw Error('first edit');\n"
+	    "  stored = content;\n"
+	    "  await editDeployment(name);\n"
+	    "  if (generatedFormBody(f).content !== content) throw Error('stale edit after sync');\n"
+	    "  await submitForm(f);\n"
+	    "  if (!saved) throw Error('unowned edit with retained version: ' + status_said);\n"
+	    "  saved = false;\n"
+	    "  openDeploymentForm('Add');\n"
+	    "  field('name').value = name;\n"
+	    "  field('content').value = content;\n"
+	    "  await submitForm(f);\n"
+	    "  if (!saved) throw Error('unowned Add');\n"
+	    "  owned = true;\n"
+	    "  version = null;\n"
+	    "  await editDeployment(name);\n"
+	    "  stored = 'changed during edit';\n"
+	    "  await submitForm(f);\n"
+	    "  if (f._cix.opId !== 'commitDeployment' || field('version').value ||\n"
+	    "      generatedFormBody(f).content !== content) throw Error('owned edit without version: ' + status_said);\n"
+	    "  version = undefined;\n"
+	    "  const previous = opened;\n"
+	    "  await editDeployment(name);\n"
+	    "  if (opened !== previous || status_said !== 'Failed to read deployment demo-app (HTTP 404): missing')\n"
+	    "    throw Error('failed read opened a form or lost status: ' + status_said);\n"
+	    "  openDeploymentForm('Add');\n"
+	    "  field('name').value = name;\n"
+	    "  field('content').value = content;\n"
+	    "  await submitForm(f);\n"
+	    "  if (f._cix.opId !== 'commitDeployment' || field('version').value ||\n"
+	    "      generatedFormBody(f).content !== content) throw Error('owned Add without local copy');\n"
+	    "  version = '1.2.3';\n"
+	    "  openDeploymentForm('Add');\n"
+	    "  field('name').value = name;\n"
+	    "  field('content').value = content;\n"
+	    "  await submitForm(f);\n"
+	    "  if (f._cix.opId !== 'commitDeployment' || generatedFormBody(f).version !== '1.2.4' ||\n"
+	    "      generatedFormBody(f).content !== content) throw Error('owned Add: ' + status_said);\n"
+	    "  await submitForm(f);\n"
+	    "  if (status_said !== 'Failed to commit the deployment (HTTP 409): busy') throw Error(status_said);\n"
+	    "  busy = false;\n"
+	    "  await submitForm(f);\n"
+	    "  if (!status_said.includes('demo-src, ' + latest.path)) throw Error(status_said);\n"
+	    "  for (const change of [{kind:'package'}, {name:'other'}, {version:'2'}, {source:'other'}, {started_at:13}]) {\n"
+	    "    latest = {...job, state:'done', ...change};\n"
+	    "    polls = 0;\n"
+	    "    await reportDeploymentCommit(name, job);\n"
+	    "    if (polls !== 1 || !status_said.includes('could not be confirmed')) throw Error(status_said);\n"
+	    "  }\n"
+	    "  deploymentResult = 'ok';\n"
+	    "})().catch(e => { deploymentResult = String(e); });\n";
+	load_actions(ctx, functions);
+	free(eval_str(ctx, exercise, "deployment submissions"));
+	while ((rc = JS_ExecutePendingJob(JS_GetRuntime(ctx), &pending)) > 0)
+		;
+	if (rc < 0)
+		fail("deployment submission job failed");
+	expect(ctx, "deployment submissions and outcome", "deploymentResult", "ok");
+}
+
+/* Exercise the real tree click and generated paths. */
 static void check_removal(JSContext *ctx)
 {
 	static const char *functions[] = {
@@ -387,6 +510,8 @@ static void check_removal(JSContext *ctx)
 		"async function refreshDeploymentsList(", "async function removeContainer(",
 		"async function removeDeployment(", "function removalFailure(", NULL
 	};
+	JSContext *job;
+	int rc;
 	static const char script[] =
 	    "var removalResult = 'pending';\n"
 	    "(async () => {\n"
@@ -398,7 +523,6 @@ static void check_removal(JSContext *ctx)
 	    "    const calls = [], prompts = [];\n"
 	    "    let notice = '', failed = false;\n"
 	    "    globalThis.cache = {containers:[{name, status}], deployments:[]};\n"
-	    "    globalThis.deploymentContentCache = {};\n"
 	    "    globalThis.onPageOf = () => false;\n"
 	    "    globalThis.refreshContainers = globalThis.renderTree = () => {};\n"
 	    "    globalThis.confirm = q => { prompts.push(q); return answers.shift(); };\n"
@@ -440,6 +564,8 @@ static void check_removal(JSContext *ctx)
 	    "  globalThis.showStatus = s => { message = s; };\n"
 	    "  removalFailure('Delete', {status:409, message:'request failed (HTTP 409)'});\n"
 	    "  if (message.split('HTTP 409').length !== 2) throw Error(message);\n"
+	    "  removalFailure('Delete', {status:403, message:'(HTTP 403) refused', permission:'containers:write'});\n"
+	    "  if (message !== 'Delete: (HTTP 403) refused. Ask an administrator for containers:write.') throw Error(message);\n"
 	    "  await click('stopped', true, [false], null, [list]);\n"
 	    "  await click('stopped', true, [true,false], null, [list,deployment,list]);\n"
 	    "  await click('stopped', true, [true], deployment, [list,deployment]);\n"
@@ -447,23 +573,8 @@ static void check_removal(JSContext *ctx)
 	    "  await click('running', false, [true], container, [list,container]);\n"
 	    "  await click('stopped', false, [], list, [list]);\n"
 	    "})().then(() => removalResult = 'ok', e => removalResult = String(e));\n";
-	char *app = read_file("web/app.js", NULL);
-	JSContext *job;
-	int i, rc;
 
-	for (i = 0; functions[i]; i++) {
-		char *start = app ? strstr(app, functions[i]) : NULL;
-		char *end = start ? strstr(start, "\n}\n") : NULL;
-
-		if (!end) {
-			fail("cannot find %s", functions[i]);
-			continue;
-		}
-		end[2] = '\0';
-		free(eval_str(ctx, start, functions[i]));
-		end[2] = '\n';
-	}
-	free(app);
+	load_actions(ctx, functions);
 	free(eval_str(ctx, script, "container removal"));
 	while ((rc = JS_ExecutePendingJob(JS_GetRuntime(ctx), &job)) > 0)
 		;
@@ -506,7 +617,7 @@ int main(void)
 		if (!actions)
 			fail("cannot create dashboard action context");
 		else {
-			if (run_file(actions, "web/api.js") == 0)
+			if (run_file(actions, "web/api.js") == 0 && run_file(actions, "web/form.js") == 0)
 				check_removal(actions);
 			JS_FreeContext(actions);
 		}
@@ -1927,6 +2038,36 @@ int main(void)
 		       "  return String(SV.stream.subscribed(\"k\")); })()",
 		       "false");
 	}
+
+	/* A deployment a source owns is committed, not added (#742). */
+	expect(ctx, "the next patch above a held version",
+	       "nextPatchVersion(\"1.2.3\")", "1.2.4");
+	expect(ctx, "no patch to raise in a date version or a short one",
+	       "[\"2026-12-05-3\", \"7\", \"1.2\", \"\"].map(v => String(nextPatchVersion(v))).join(\"|\")",
+	       "null|null|null|null");
+	expect(ctx, "a version with no bump stays visible with a prompt",
+	       "(() => { const p = deploymentCommitPlan({version:'2026-12-05-3'}, '{}');"
+	       " return p.values.version + p.prompt; })()",
+	       "2026-12-05-3 -- held at 2026-12-05-3, give a version above it");
+	deployment_forms(ctx);
+	expect(ctx, "a finished commit says where it went",
+	       "deploymentCommitOutcome(\"demo-app\", { state: \"done\", version: \"1.2.4\", source: \"demo-src\","
+	       " path: \"recipes/deployment/demo-app@1.2.4.json\", commit: \"0123456789abcdef\" }).text",
+	       "Committed deployment demo-app@1.2.4 to source demo-src, recipes/deployment/demo-app@1.2.4.json (commit 0123456789ab).");
+	expect(ctx, "a failed commit gives the daemon's own words",
+	       "(() => { const o = deploymentCommitOutcome(\"demo-app\", { state: \"failed\", version: \"1.2.4\", error: \"push refused\" });\n"
+	       "  return o.failed + \" \" + o.text; })()",
+	       "true Commit of deployment demo-app@1.2.4 failed: push refused");
+	expect(ctx, "a running commit is not reported as done",
+	       "(() => { const o = deploymentCommitOutcome(\"demo-app\", { state: \"running\", version: \"1.2.4\" });\n"
+	       "  return o.done + \" \" + o.failed; })()",
+	       "false false");
+	expect(ctx, "a refusal shows its status and message",
+	       "refusalWithStatus(\"Failed to commit\", Object.assign(new Error(\"version not above\"), { status: 409 }))",
+	       "Failed to commit (HTTP 409): version not above");
+	expect(ctx, "the web contract carries the commit operation",
+	       "typeof CIX_API.commitDeployment + \" \" + typeof CIX_API.getPkgRecipeCommit",
+	       "function function");
 
 	JS_FreeContext(ctx);
 	JS_FreeRuntime(rt);

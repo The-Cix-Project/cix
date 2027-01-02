@@ -523,7 +523,14 @@ async function submitForm(form) {
 		 * the form open with everything still in it. */
 		if (c.before !== null && !(await c.before(body)))
 			return;
-		result = await apiRequest(shape.method, CIX_API[c.opId](...args), body);
+		try {
+			result = await apiRequest(shape.method, CIX_API[c.opId](...args), body);
+		} catch (e) {
+			if (e.status !== 409 || !c.opts.onConflict || form._cix !== c)
+				throw e;
+			await c.opts.onConflict(form, body);
+			return;
+		}
 		clearStatus();
 		/* Saved: what is on screen is the box's again, so the next
 		 * read may refill it (syncForm()). */
@@ -550,7 +557,7 @@ async function submitForm(form) {
 		if (c.after !== null)
 			await c.after(body, result);
 	} catch (e) {
-		showStatus(c.failed + ": " + e.message, true);
+		showStatus(refusalWithStatus(c.failed, e), true);
 	}
 }
 
@@ -3856,10 +3863,7 @@ function removalFailure(what, e) {
 	           : e.status === 403 ? "Ask an administrator for " + (e.permission || "access") + "."
 	           : "Check the current state before retrying.";
 
-	const status = "(HTTP " + e.status + ")";
-	const suffix = e.status && !e.message.includes(status) ? " " + status : "";
-
-	showStatus(what + suffix + ": " + e.message + ". " + next, true);
+	showStatus(refusalWithStatus(what, e) + ". " + next, true);
 }
 
 async function removeDeployment(deployment, fromContainer) {
@@ -3883,7 +3887,6 @@ async function removeDeployment(deployment, fromContainer) {
 		return false;
 	}
 	showStatus("Deleted the deployment for " + name);
-	deploymentContentCache = { name: null, content: null };
 	try {
 		await refreshDeploymentsList();
 	} catch (e) {
@@ -5354,9 +5357,8 @@ function formatExitStatus(c) {
  * an error, and it is said in those words -- which is why apiRequest()
  * now carries the HTTP status on the errors it throws.
  *
- * Fetched through loadDeploymentContent(), the same accessor the
- * recipes page uses, rather than a second copy of the request: it also
- * caches by name, so switching tabs back and forth costs nothing.
+ * The catalogue and this tab share loadDeploymentDetail(). A sync can
+ * replace the document under the same name between reads.
  *
  * The text goes into a <pre> via textContent. The daemon returns it
  * UNSUBSTITUTED, so {{SECRET:...}} and {{LDAP:BIND_PASSWORD}} appear as
@@ -5371,7 +5373,7 @@ async function loadDeployment(name) {
 	statusEl.textContent = "Reading\u2026";
 	textEl.hidden = true;
 	try {
-		const content = await loadDeploymentContent(name);
+		const { content } = await loadDeploymentDetail(name);
 
 		/* Moved on to another container while this was in flight. */
 		if (currentContainerDetailName !== name)
@@ -11672,15 +11674,20 @@ function renderImageRecipesTable() {
 	});
 }
 
-let deploymentContentCache = { name: null, content: null };
+function loadDeploymentDetail(name) {
+	return apiRequest("GET", CIX_API.getDeployment(name));
+}
 
-async function loadDeploymentContent(name) {
-	if (deploymentContentCache.name === name)
-		return deploymentContentCache.content;
-	const data = await apiRequest("GET", CIX_API.getDeployment(name));
+async function editDeployment(name) {
+	let held;
 
-	deploymentContentCache = { name: name, content: data.content };
-	return deploymentContentCache.content;
+	try {
+		held = await loadDeploymentDetail(name);
+	} catch (e) {
+		showStatus(refusalWithStatus("Failed to read deployment " + name, e), true);
+		return;
+	}
+	openDeploymentForm("Edit deployment " + name, name, held.content);
 }
 
 function renderDeploymentsTable() {
@@ -11710,16 +11717,7 @@ function renderDeploymentsTable() {
 
 			edit.textContent = "Edit";
 			gateAction(edit, "addDeployment");
-			edit.addEventListener("click", async () => {
-				let content = "";
-
-				try {
-					content = await loadDeploymentContent(r.name);
-				} catch (e) {
-					/* Shouldn't happen for a name the list just returned. */
-				}
-				openDeploymentForm("Edit deployment " + r.name, r.name, content);
-			});
+			edit.addEventListener("click", () => editDeployment(r.name));
 
 			rm.textContent = "Delete";
 			rm.className = "button-danger";
@@ -11754,6 +11752,10 @@ document.getElementById("recipes-image-add").addEventListener("click", () => {
  * the container the recipe creates, so typing over it would write a
  * different recipe rather than rename this one. The content field is a
  * document, so it can be filled from a file.
+ *
+ * addDeployment's 409 means exactly that a source owns the submitted
+ * name (#742). This checks ownership at save time even for a new name.
+ * The ownership list only reports conflicts and explicit choices.
  */
 function openDeploymentForm(title, name, content) {
 	openForm("addDeployment", {
@@ -11761,11 +11763,67 @@ function openDeploymentForm(title, name, content) {
 		fixed: name ? { name: name } : {},
 		values: content ? { content: content } : {},
 		failed: "Failed to save the deployment",
-		after: async () => {
-			deploymentContentCache = { name: null, content: null };
-			await refreshDeploymentsList();
+		after: refreshDeploymentsList,
+		onConflict: async (form, body) => {
+			const binding = form._cix;
+			let held = null;
+
+			try {
+				held = await loadDeploymentDetail(body.name);
+			} catch (e) {
+				/* An offered name may have no local copy yet. */
+				if (e.status !== 404)
+					throw e;
+			}
+			if (form._cix !== binding || !form.children.length)
+				return;
+			const draft = generatedFormBody(form);
+
+			if (draft.name !== body.name) {
+				showStatus("Deployment name changed. Save again to check it.", true);
+				return;
+			}
+			const plan = deploymentCommitPlan(held, draft.content);
+
+			openForm("commitDeployment", {
+				title: "Commit deployment " + body.name + " to its source" + plan.prompt,
+				submit: "Commit",
+				args: [body.name], values: plan.values,
+				failed: "Failed to commit the deployment",
+				after: (_, started) => reportDeploymentCommit(body.name, started),
+			});
 		},
 	});
+}
+
+/*
+ * Says where a deployment commit went. The commit is a job the box runs
+ * (202), so its outcome is read back from GET /pkg/recipes/commit until it
+ * is no longer running -- a minute at most, after which it says it is still
+ * running rather than waiting for ever. A refusal of that read is said too,
+ * with its status: the commit was started, and the operator is told so.
+ */
+async function reportDeploymentCommit(name, started) {
+	let c = started;
+
+	try {
+		for (let i = 0; i < 60 && c && c.state === "running"; i++) {
+			await new Promise((resolve) => setTimeout(resolve, 1000));
+			c = await apiRequest("GET", CIX_API.getPkgRecipeCommit());
+			if (!sameDeploymentCommit(started, c)) {
+				c = null;
+				break;
+			}
+		}
+	} catch (e) {
+		showStatus(refusalWithStatus("Commit of deployment " + name +
+		    " started, but its outcome could not be read", e), true);
+		return;
+	}
+	const said = deploymentCommitOutcome(name, c);
+
+	showStatus(said.text, said.failed);
+	await refreshDeploymentsList();
 }
 
 document.getElementById("recipes-container-add").addEventListener("click",

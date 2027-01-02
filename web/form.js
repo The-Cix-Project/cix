@@ -916,6 +916,7 @@ function setFieldValue(el, f, v) {
  *               one not given is asked for, as a field of its own
  * opts.before   (body) => bool: a question before sending (authored)
  * opts.after    what to refresh once it succeeds   (authored)
+ * opts.onConflict  (form, body) => handle a 409 with the draft still open
  * opts.failed   what to say if it does not         (authored)
  * opts.values   starting values, by field name -- a draft to edit
  * opts.fixed    values that IDENTIFY the resource, so not editable
@@ -1921,4 +1922,78 @@ function renderDetailRows(bodyEl, schema, obj, opts) {
 			continue;
 		bodyEl.appendChild(fieldBlock(fieldLabel(f), fieldText(f, obj[f.name])));
 	}
+}
+
+/*
+ * The version above the one held, when there is a sensible one: the next
+ * patch of a MAJOR.MINOR.PATCH number. Anything else -- a date, a single
+ * number, a suffix -- has no "next patch" that is not a guess, and a guess
+ * the daemon then refuses is worse than asking, so it answers null and the
+ * caller asks the operator.
+ */
+function nextPatchVersion(held) {
+	const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(held));
+
+	if (m === null || m[3].length > 12)
+		return null;
+	return m[1] + "." + m[2] + "." + (Number(m[3]) + 1);
+}
+
+/* Only the version suggestion depends on the local copy (#742). */
+function deploymentCommitPlan(held, content) {
+	const version = held && held.version;
+	const next = nextPatchVersion(version);
+	const values = { content: content };
+
+	if (!version)
+		return { values, prompt: " -- give a version" };
+	values.version = next || version;
+	return { values, prompt: " -- held at " + version +
+	         (next ? "" : ", give a version above it") };
+}
+
+/* The status endpoint is shared by all package and deployment commits. */
+function sameDeploymentCommit(started, current) {
+	return current && started.kind === "deployment" &&
+	       ["kind", "name", "version", "source", "started_at"].every(
+	           key => current[key] === started[key]);
+}
+
+/*
+ * What the last recipe commit came to, in words (GET /pkg/recipes/commit):
+ * where it went, or the daemon's own reason it did not. `failed` is for
+ * the status line's colour.
+ */
+function deploymentCommitOutcome(name, c) {
+	if (!c)
+		return { failed: true, done: true,
+		         text: "The outcome of the commit of deployment " + name + " could not be confirmed." };
+	const what = (c.name || name) + (c.version ? "@" + c.version : "");
+
+	if (c.state === "running")
+		return { failed: false, done: false,
+		         text: "Committing deployment " + what + " is still running." };
+	if (c.state === "failed" || (c.state === "done" && c.error))
+		return { failed: true, done: true,
+		         text: "Commit of deployment " + what + " failed: " +
+		               (c.error || "no reason given") };
+	if (c.state === "done")
+		return { failed: false, done: true,
+		         text: "Committed deployment " + what + " to source " + c.source + ", " + c.path +
+		               (c.commit ? " (commit " + String(c.commit).slice(0, 12) + ")" : "") + "." };
+	return { failed: true, done: true,
+	         text: "No commit of deployment " + what + " has run on this host." };
+}
+
+/*
+ * A refusal in words, with the status the API answered: "HTTP 409: ...".
+ * A commit has more ways to be refused than an add (no writable source,
+ * a version not above the held one, a commit already running), and the
+ * status tells which kind of refusal it is.
+ */
+function refusalWithStatus(what, e) {
+	const message = e && e.message ? e.message : String(e);
+	const status = e && e.status ? "(HTTP " + e.status + ")" : "";
+
+	return what + (status && !message.includes(status) ? " " + status : "") + ": " + message;
 }
