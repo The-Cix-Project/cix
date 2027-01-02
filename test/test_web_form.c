@@ -378,6 +378,100 @@ static void check_stats(JSContext *ctx)
 	free(app);
 }
 
+/* Exercise the real tree click and generated paths. Load only the named
+ * top-level functions (closing brace in column one), as for stats above. */
+static void check_removal(JSContext *ctx)
+{
+	static const char *functions[] = {
+		"function containerActionEligibility(", "function contextMenuItemsFor(",
+		"async function refreshDeploymentsList(", "async function removeContainer(",
+		"async function removeDeployment(", "function removalFailure(", NULL
+	};
+	static const char script[] =
+	    "var removalResult = 'pending';\n"
+	    "(async () => {\n"
+	    "  const name = 'sample';\n"
+	    "  const list = 'GET ' + CIX_API.listDeployments();\n"
+	    "  const container = 'DELETE ' + CIX_API.deleteContainer(name);\n"
+	    "  const deployment = 'DELETE ' + CIX_API.deleteDeployment(name);\n"
+	    "  async function click(status, owned, answers, refused, expected) {\n"
+	    "    const calls = [], prompts = [];\n"
+	    "    let notice = '', failed = false;\n"
+	    "    globalThis.cache = {containers:[{name, status}], deployments:[]};\n"
+	    "    globalThis.deploymentContentCache = {};\n"
+	    "    globalThis.onPageOf = () => false;\n"
+	    "    globalThis.refreshContainers = globalThis.renderTree = () => {};\n"
+	    "    globalThis.confirm = q => { prompts.push(q); return answers.shift(); };\n"
+	    "    globalThis.showStatus = (s, error) => { notice = s; failed = error; };\n"
+	    "    globalThis.apiRequest = async (method, path) => {\n"
+	    "      const call = method + ' ' + path;\n"
+	    "      calls.push(call);\n"
+	    "      if (call === refused) throw Object.assign(Error('hold active'), {status:409});\n"
+	    "      if (call === deployment && owned !== 'recreated') owned = false;\n"
+	    "      if (call === list) return {recipes:[{name:owned ? name : 'other',\n"
+	    "        source:owned === 'source' ? 'forge' : undefined}]};\n"
+	    "    };\n"
+	    "    const menu = contextMenuItemsFor('containers', name);\n"
+	    "    if (menu.some(i => i.label === 'Stop') !== (status === 'running'))\n"
+	    "      throw Error('wrong menu for ' + status);\n"
+	    "    await menu.find(i => i.label === 'Remove').action();\n"
+	    "    if (calls.join() !== expected.join() || answers.length)\n"
+	    "      throw Error(status + ': expected ' + expected + ', saw ' + calls + ' / ' + prompts);\n"
+	    "    if (refused && (!failed || !notice.includes('409') || !notice.includes('hold active')))\n"
+	    "      throw Error('missing refusal: ' + notice);\n"
+	    "    if (calls.includes(container) && !refused && (failed || !notice.includes(name)))\n"
+	    "      throw Error('missing success: ' + notice);\n"
+	    "    if (owned === 'recreated' && (!failed || !notice.includes('still exists')))\n"
+	    "      throw Error('missing recreation warning: ' + notice);\n"
+	    "    return prompts;\n"
+	    "  }\n"
+	    "  for (const state of ['stopped','running'])\n"
+	    "    await click(state, false, [true], null, [list,container]);\n"
+	    "  const questions = await click('stopped', true, [true,true], null,\n"
+	    "                                [list,deployment,list,container]);\n"
+	    "  if (questions.length !== 2 || !questions[0].includes('belongs to deployment') ||\n"
+	    "      !questions[0].includes('kept secrets') || questions[0].includes('next sync') ||\n"
+	    "      !questions[0].includes('sample') || !questions[1].includes('Remove container'))\n"
+	    "    throw Error('separate confirmations: ' + questions);\n"
+	    "  const [warning] = await click('stopped', 'source', [false], null, [list]);\n"
+	    "  for (const word of ['forge', 'next sync', 'Remove it from', 'kept secrets'])\n"
+	    "    if (!warning.includes(word)) throw Error('missing ' + word + ' in ' + warning);\n"
+	    "  let message;\n"
+	    "  globalThis.showStatus = s => { message = s; };\n"
+	    "  removalFailure('Delete', {status:409, message:'request failed (HTTP 409)'});\n"
+	    "  if (message.split('HTTP 409').length !== 2) throw Error(message);\n"
+	    "  await click('stopped', true, [false], null, [list]);\n"
+	    "  await click('stopped', true, [true,false], null, [list,deployment,list]);\n"
+	    "  await click('stopped', true, [true], deployment, [list,deployment]);\n"
+	    "  await click('stopped', 'recreated', [true], null, [list,deployment,list]);\n"
+	    "  await click('running', false, [true], container, [list,container]);\n"
+	    "  await click('stopped', false, [], list, [list]);\n"
+	    "})().then(() => removalResult = 'ok', e => removalResult = String(e));\n";
+	char *app = read_file("web/app.js", NULL);
+	JSContext *job;
+	int i, rc;
+
+	for (i = 0; functions[i]; i++) {
+		char *start = app ? strstr(app, functions[i]) : NULL;
+		char *end = start ? strstr(start, "\n}\n") : NULL;
+
+		if (!end) {
+			fail("cannot find %s", functions[i]);
+			continue;
+		}
+		end[2] = '\0';
+		free(eval_str(ctx, start, functions[i]));
+		end[2] = '\n';
+	}
+	free(app);
+	free(eval_str(ctx, script, "container removal"));
+	while ((rc = JS_ExecutePendingJob(JS_GetRuntime(ctx), &job)) > 0)
+		;
+	if (rc < 0)
+		fail("container removal job failed");
+	expect(ctx, "container removal", "removalResult", "ok");
+}
+
 int main(void)
 {
 	JSRuntime *rt = JS_NewRuntime();
@@ -405,6 +499,18 @@ int main(void)
 	 * then refused to shut down, which reads as a test failure and is
 	 * a leak in the test.
 	 */
+	/* Keep the action's fake transport out of the form and event tests. */
+	{
+		JSContext *actions = JS_NewContext(rt);
+
+		if (!actions)
+			fail("cannot create dashboard action context");
+		else {
+			if (run_file(actions, "web/api.js") == 0)
+				check_removal(actions);
+			JS_FreeContext(actions);
+		}
+	}
 	check_stats(ctx);
 	shim = JS_Eval(ctx, DOM_SHIM, strlen(DOM_SHIM), "<dom>", JS_EVAL_TYPE_GLOBAL);
 	shim_bad = JS_IsException(shim);

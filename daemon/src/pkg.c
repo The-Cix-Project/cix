@@ -27780,6 +27780,15 @@ void deployment_write_json_list(struct json_writer *w)
 			jw_obj_open(w);
 			jw_key(w, "name");
 			jw_str(w, namebuf);
+			{
+				char item[PKG_SOURCE_ITEM_MAX], owner[PKG_SOURCE_NAME_MAX];
+
+				snprintf(item, sizeof(item), "deployment:%s", namebuf);
+				if (pkgsource_owner_of(item, owner, sizeof(owner)) == PKGSOURCE_OWNER_ONE) {
+					jw_key(w, "source");
+					jw_str(w, owner);
+				}
+			}
 			jw_obj_close(w);
 		}
 		closedir(d);

@@ -135,6 +135,8 @@ Host             (a group: no page of its own)
 
 Container leaves are colored by live status (running/paused/stopped -- tinted icon, not a separate dot); network leaves are tinted by whether the network is up. Right-clicking a container, network, disk, partition or volume leaf opens a context menu with the relevant quick actions (a container's own menu is status-aware: `Start` only appears when stopped, `Pause`/`Unpause`/`Stop` only when applicable, `Remove` always last and marked destructive).
 
+**Remove** checks for a deployment with the container's name. Applying that deployment could bring the container back, so the dashboard asks first whether to delete the deployment. Deleting a deployment also deletes its kept secrets. If the prompt names a recipe source, cancel and remove the deployment from that source first. Otherwise the next sync can restore the deployment without its secrets. If you delete the deployment, the container stays until you confirm its removal separately. For a running container the daemon handles stopping it as part of removal. Mounted volumes are kept.
+
 
 ## Why the tree is shaped this way
 

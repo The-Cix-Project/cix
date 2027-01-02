@@ -26475,6 +26475,12 @@ components:
         name:
           type: string
           description: Also the container's own name this recipe creates when applied (ADR-0151).
+        source:
+          type: string
+          description: >
+            In listDeployments, the recipe source that owns this deployment
+            (ADR-0396). Absent when no source owns it or an ownership conflict
+            holds sync. A sync can restore a locally deleted deployment.
 
     DeploymentDetail:
       allOf:

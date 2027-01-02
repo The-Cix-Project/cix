@@ -3818,19 +3818,83 @@ async function refreshContainers() {
  * can skip it; each question says what the contract says goes.
  */
 async function removeContainer(name) {
+	/* listDeployments keys each recipe by the container it creates.
+	 * The recipes page may never have been opened in this session. */
+	try {
+		await refreshDeploymentsList();
+	} catch (e) {
+		removalFailure("Could not check deployments for " + name, e);
+		return;
+	}
+	const owned = cache.deployments.find((r) => r.name === name);
+
+	if (owned && !await removeDeployment(owned, true))
+		return;
 	if (!confirm("Remove container \"" + name + "\"? It is stopped and deleted with its own "
 	             + "files. Volumes it mounts are kept."))
 		return;
 	try {
 		await apiRequest("DELETE", CIX_API.deleteContainer(name));
-		showStatus("Removed container " + name);
+	} catch (e) {
+		removalFailure((owned ? "Deployment deleted. " : "") +
+		               "Failed to remove container " + name, e);
+		return;
+	}
+	showStatus("Removed container " + name);
+	try {
 		if (onPageOf("containers") && parseHash().name === name)
 			location.hash = "#containers";
 		await refreshContainers();
 		renderTree();
 	} catch (e) {
-		showStatus("Failed to remove " + name + ": " + e.message, true);
+		removalFailure("Removed " + name + " but could not refresh containers", e);
 	}
+}
+
+function removalFailure(what, e) {
+	const next = e.status === 401 ? "Log in and try again."
+	           : e.status === 403 ? "Ask an administrator for " + (e.permission || "access") + "."
+	           : "Check the current state before retrying.";
+
+	const status = "(HTTP " + e.status + ")";
+	const suffix = e.status && !e.message.includes(status) ? " " + status : "";
+
+	showStatus(what + suffix + ": " + e.message + ". " + next, true);
+}
+
+async function removeDeployment(deployment, fromContainer) {
+	const { name, source } = deployment;
+	const warning = source
+		? "Source " + source + " owns this deployment. The next sync can restore it. " +
+		  "Remove it from " + source + " first to keep it from returning.\n\n"
+		: "";
+	const reason = fromContainer
+		? "Container " + name + " belongs to deployment " + name + ". Applying it can bring the " +
+		  "container back. You will be asked separately about removing the container.\n\n"
+		: "";
+
+	if (!confirm(reason + warning + "Delete deployment " + name + " and its kept secrets " +
+	             "from this host? This leaves any existing container in place."))
+		return false;
+	try {
+		await apiRequest("DELETE", CIX_API.deleteDeployment(name));
+	} catch (e) {
+		removalFailure("Failed to remove deployment for " + name, e);
+		return false;
+	}
+	showStatus("Deleted the deployment for " + name);
+	deploymentContentCache = { name: null, content: null };
+	try {
+		await refreshDeploymentsList();
+	} catch (e) {
+		removalFailure("Deleted deployment for " + name + " but could not refresh deployments", e);
+		return false;
+	}
+	if (fromContainer && cache.deployments.some((r) => r.name === name)) {
+		showStatus("Deployment " + name + " still exists. Check Deployments before removing the container.", true);
+		return false;
+	}
+	return true;
 }
 
 async function stopContainer(name) {
@@ -11660,20 +11724,7 @@ function renderDeploymentsTable() {
 			rm.textContent = "Delete";
 			rm.className = "button-danger";
 			gateAction(rm, "deleteDeployment");
-			rm.addEventListener("click", async () => {
-				if (!confirm("Delete the deployment for " + r.name + "? A container already "
-				             + "created from it is not affected."))
-					return;
-				try {
-					await apiRequest("DELETE", CIX_API.deleteDeployment(r.name));
-					showStatus("Deleted the deployment for " + r.name);
-					deploymentContentCache = { name: null, content: null };
-					await refreshDeploymentsList();
-				} catch (e) {
-					showStatus("Failed to remove deployment for " +
-					    r.name + ": " + e.message, true);
-				}
-			});
+			rm.addEventListener("click", () => removeDeployment(r, false));
 			return [apply, edit, rm];
 		} },
 	], {

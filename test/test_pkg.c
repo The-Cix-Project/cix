@@ -10310,6 +10310,32 @@ skip_resume:
 			}
 			cix_response_free(&r);
 
+			/* The dashboard must name the source that can restore this deployment. */
+			memset(&r, 0, sizeof(r));
+			{
+				int found = 0;
+				size_t k;
+
+				if (cix_client_request(&client, "GET", "/v1/deployments", NULL, &r) == 0 &&
+				    r.status == 200 && r.json != NULL) {
+					const struct json_value *a = json_object_get(r.json, "recipes");
+
+					for (k = 0; a && a->type == JSON_ARRAY && k < a->u.array.count; k++) {
+						const struct json_value *row = a->u.array.items[k];
+
+						if (str_eq(json_str_field(row, "name"), "dcommit") &&
+						    str_eq(json_str_field(row, "source"), "forge"))
+							found = 1;
+					}
+				}
+				if (!found) {
+					fprintf(stderr, "FAIL: deployment list missing source for dcommit (%d)\n",
+					        r.status);
+					ok = 0;
+				}
+			}
+			cix_response_free(&r);
+
 			/* The same version again: refused, since a sync would never use it. */
 			memset(&r, 0, sizeof(r));
 			if (cix_client_request(&client, "POST", "/v1/deployments/dcommit/commit", body, &r) !=
