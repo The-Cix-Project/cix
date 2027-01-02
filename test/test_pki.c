@@ -189,7 +189,7 @@ static int json_has_field(const struct json_value *obj, const char *key)
 	return json_object_get(obj, key) != NULL;
 }
 
-static pid_t start_daemon(void)
+static pid_t start_daemon(unsigned int delay_seconds)
 {
 	pid_t pid;
 	char *dargv[4];
@@ -207,6 +207,8 @@ static pid_t start_daemon(void)
 		return -1;
 	}
 	if (pid == 0) {
+		if (delay_seconds != 0)
+			sleep(delay_seconds);
 		execve("build/cixd", dargv, environ);
 		perror("execve build/cixd");
 		_exit(127);
@@ -308,7 +310,7 @@ int main(void)
 		return 1;
 	}
 
-	daemon_pid = start_daemon();
+	daemon_pid = start_daemon(0);
 	if (daemon_pid < 0) {
 		test_data_dir_cleanup(g_data_dir);
 		return 1;
@@ -985,7 +987,7 @@ int main(void)
 		ok = 0;
 	}
 
-	daemon_pid = start_daemon();
+	daemon_pid = start_daemon(0);
 	if (daemon_pid < 0)
 		return 1;
 	if (wait_for_daemon(&client, 50) != 0) {
@@ -2243,9 +2245,20 @@ int main(void)
 				snprintf(cmd, sizeof(cmd), "rm -rf '%s'", g_pki_state_dir);
 				if (system(cmd) != 0)
 					fprintf(stderr, "note: could not remove %s\n", g_pki_state_dir);
-				daemon_pid = start_daemon();
+				/* Keep the listener down past the plain client's three
+				 * connect attempts (two 250 ms gaps). Without the health
+				 * check the wrong-passphrase POST exhausts its retries. */
+				daemon_pid = start_daemon(2);
 				if (daemon_pid <= 0) {
 					fprintf(stderr, "FAIL: daemon did not restart after wipe\n");
+					jw_free(&bw);
+					ok = 0;
+					goto pki_import_done;
+				}
+
+				/* The first import must reach the daemon even on a slow restart. */
+				if (wait_for_daemon(&client, 50) != 0) {
+					fprintf(stderr, "FAIL: daemon never accepted connections after wipe\n");
 					jw_free(&bw);
 					ok = 0;
 					goto pki_import_done;
@@ -2268,7 +2281,8 @@ int main(void)
 					                        badw.buf, &r) != 0 ||
 					    r.status != 400) {
 						fprintf(stderr,
-						        "FAIL: import with a wrong passphrase expected 400, got %d\n",
+						        "FAIL: import with a wrong passphrase expected 400, got status %d "
+						        "(0 means no HTTP status parsed)\n",
 						        r.status);
 						ok = 0;
 					}
