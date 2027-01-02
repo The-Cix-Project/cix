@@ -2,7 +2,9 @@
  * ADR-0431: certificates renew themselves, and whatever runs on one is put
  * on the new one. The daemon is told to take the date to be 300 days on at
  * its first look (--test-cert-renewal), so every year-long certificate is
- * in the last third of its life then, once.
+ * in the last third of its life then, once. The first look waits for a file
+ * the test makes when it has noted what it compares with, so a slow setup
+ * cannot make the look come first; the setup is delayed on purpose to prove it.
  *
  *   - a cert no container owns, and one a container was issued, both get
  *     a new certificate for the same key;
@@ -26,7 +28,12 @@ extern char **environ;
 
 #define TEST_PORT 7857
 #define PORT_ARG "--port=7857"
-#define FIRST_LOOK_SECONDS 12
+/* Exercise the timer while setup is still in progress. Delay the baseline
+ * past even the original 12-second deadline (#865). Only the ready file
+ * permits renewal, however long setup actually takes. */
+#define FIRST_LOOK_SECONDS 5
+#define SETUP_DELAY_SECONDS 13
+#define READY_FILE "test-cert-renewal-ready"
 
 static char g_data_dir[PATH_MAX];
 static int g_failures;
@@ -181,6 +188,10 @@ int main(void)
 	make_container(&client, "uses", "\"pki_cert\":\"shared\"", "always");
 	make_container(&client, "once", "\"pki_cert\":\"shared\"", "no");
 
+	/* A slow machine, made on purpose: the first look is past due before the
+	 * serials below are noted. The daemon must still wait for the ready file. */
+	sleep(SETUP_DELAY_SECONDS);
+
 	for (i = 0; i < 2; i++) {
 		const char *cert = i == 0 ? certs[0] : shared_name;
 
@@ -193,7 +204,23 @@ int main(void)
 		CHECK(pid_before[i] > 0, "%s runs", names[i]);
 	}
 
-	/* The look comes at 12 s, and a restart within 60 s of it. */
+	/* The intermediate was due at the simulated date. Its original serial
+	 * must still be visible immediately before we permit the first look. */
+	{
+		char current[sizeof(issuer_before)];
+		char ready_path[PATH_MAX + sizeof(READY_FILE) + 1];
+
+		ask(&client, "GET", "/v1/pki/intermediate", NULL, 200, "serial", current, sizeof(current));
+		CHECK(current[0] != '\0' && strcmp(current, issuer_before) == 0,
+		      "the intermediate CA keeps its original serial until setup is ready");
+
+		snprintf(ready_path, sizeof(ready_path), "%s/%s", g_data_dir, READY_FILE);
+		FILE *ready = fopen(ready_path, "w");
+
+		CHECK(ready != NULL && fclose(ready) == 0, "make the ready file");
+	}
+
+	/* The look comes within a second of that, and a restart within 60 s of it. */
 	for (k = 0; k < 220; k++) {
 		pid_new[0] = pid_of(&client, names[0]);
 		pid_new[1] = pid_of(&client, names[1]);

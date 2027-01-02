@@ -44165,9 +44165,12 @@ static int rolling_jitter_seconds(int window)
 #define CERT_RESTART_JITTER_SECONDS 60
 
 static struct conn g_cert_renewal_conn = { .fd = -1 };
-/* --test-cert-renewal=N: the first look comes after N seconds and takes
- * the date to be 300 days on. The ones after it come every N seconds and
- * take it as it is. */
+/* --test-cert-renewal=N: the first look comes once N seconds have passed
+ * and the file CERT_RENEWAL_TEST_READY_FILE is in the data directory (the
+ * test makes it when it has noted what it compares with; it is looked for
+ * every second), and takes the date to be 300 days on. The ones after it
+ * come every N seconds and take it as it is. */
+#define CERT_RENEWAL_TEST_READY_FILE "test-cert-renewal-ready"
 static int g_test_cert_renewal;
 /* The certs the last look could not renew, " a b", so a cert that keeps
  * failing is said once and not every hour. */
@@ -44278,8 +44281,18 @@ static void handle_cert_renewal_timer_event(struct conn *cc)
 	if (read(cc->fd, &expirations, sizeof(expirations)) < 0)
 		perror("read (certificate renewal timerfd)");
 	stallwatch_activity("certificate renewal");
-	if (g_test_cert_renewal > 0 && !looked)
+	if (g_test_cert_renewal > 0 && !looked) {
+		char ready[PATH_MAX];
+
+		/* The test gives the sign when it has noted what it compares with;
+		 * until then the look waits, however long that takes. */
+		snprintf(ready, sizeof(ready), "%s/%s", g_base_dir, CERT_RENEWAL_TEST_READY_FILE);
+		if (access(ready, F_OK) != 0) {
+			arm_cert_renewal_timer(1);
+			return;
+		}
 		now += 300LL * 86400;
+	}
 	looked = 1;
 	cert_renewal_look(now);
 	arm_cert_renewal_timer(g_test_cert_renewal > 0 ? g_test_cert_renewal : CERT_RENEWAL_SECONDS);

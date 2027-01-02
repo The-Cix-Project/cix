@@ -39,4 +39,4 @@ An owner-only container renews like any other (ADR-0412): it is the daemon's own
 ## Live checks
 
 - `GET /v1/pki/certs` shows a later `not_after`, and the log says `its certificate was near its end and has been renewed`.
-- `test_cert_renewal` takes the date to be 300 days on, once: both certificates are renewed with their keys kept, both containers restart onto them once, and a `restart: "no"` container keeps running.
+- `test_cert_renewal` delays setup past the old deadline and checks that the intermediate still has its original serial (#865). After recording serials, keys and process IDs, it creates `test-cert-renewal-ready` in the data directory. The daemon then advances the date by 300 days for one check. During that check, both certificates are renewed with their keys kept, both containers restart onto them once, and a `restart: "no"` container keeps running.
